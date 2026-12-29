@@ -1,0 +1,45 @@
+name: Build Release APKs
+
+# Strictly manual trigger — never runs automatically on pushes or PRs.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-releases:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build split debug APKs and replace releases folder
+        run: |
+          chmod +x scripts/build_releases.sh gradlew
+          bash scripts/build_releases.sh
+
+      - name: Commit updated releases folder
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A releases/
+          if git diff --cached --quiet; then
+            echo "No changes in releases/ to commit."
+          else
+            VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+            git commit -m "chore(releases): update LanCast v${VERSION_NAME} APKs [skip ci]"
+            git push
+          fi

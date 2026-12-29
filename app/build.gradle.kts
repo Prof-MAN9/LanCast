@@ -69,6 +69,17 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  // Opt-in ABI splits for on-demand releases (does not affect normal builds or Play bundles).
+  if (providers.gradleProperty("enableAbiSplits").orNull == "true") {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86_64")
+        isUniversalApk = true
+      }
+    }
+  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
