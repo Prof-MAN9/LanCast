@@ -109,19 +109,11 @@ fun CastStatusGraphic(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(cs.surfaceContainerHighest),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_lancast_logo),
-                    contentDescription = if (isActive) "LanCast actively broadcasting" else "LanCast ready to cast",
-                    modifier = Modifier.size(64.dp),
-                )
-            }
+            Image(
+                painter = painterResource(R.drawable.ic_lancast_logo),
+                contentDescription = if (isActive) "LanCast actively broadcasting" else "LanCast ready to cast",
+                modifier = Modifier.size(62.dp),
+            )
         }
 
         Spacer(Modifier.height(14.dp))
@@ -138,7 +130,7 @@ fun CastStatusGraphic(
         )
         Spacer(Modifier.height(4.dp))
         val subtitle = when {
-            status == StreamStatus.LIVE && viewerCount == 0 -> "Waiting for a device to open the URL or sync code"
+            status == StreamStatus.LIVE && viewerCount == 0 -> "Waiting for a device to open the URL or pairing code"
             status == StreamStatus.LIVE && offloadEnabled -> "$transportLabel active · PC-only upscaling enabled"
             status == StreamStatus.LIVE -> "$viewerCount device${if (viewerCount == 1) "" else "s"} watching · $transportLabel"
             status == StreamStatus.CASTING -> "Playing on target receiver"

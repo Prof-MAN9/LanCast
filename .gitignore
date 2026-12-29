@@ -1,7 +1,7 @@
 *.iml
 .gradle
-.kotlin
-/local.properties
+.kotlin/
+local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -10,10 +10,12 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+/app/build
 /captures
 .externalNativeBuild
 .cxx
-local.properties
 .env
 debug.keystore
 .android-preview/
+.build-outputs/
+.aistudio/

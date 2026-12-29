@@ -249,6 +249,9 @@ class LanStreamServer(
     private var castBoardBody: String = ""
 
     @Volatile
+    private var castBoardConfigJson: String = ""
+
+    @Volatile
     private var castLoop: Boolean = false
 
     @Volatile
@@ -532,6 +535,7 @@ class LanStreamServer(
         mediaKind: String = "VIDEO",
         boardTitle: String = "",
         boardBody: String = "",
+        boardConfigJson: String = "",
         loop: Boolean = this.castLoop,
         speed: Float = this.castSpeed,
     ) {
@@ -543,6 +547,7 @@ class LanStreamServer(
         this.castMediaKind = mediaKind
         this.castBoardTitle = boardTitle
         this.castBoardBody = boardBody
+        this.castBoardConfigJson = boardConfigJson
         this.castLoop = loop
         this.castSpeed = speed.coerceIn(0.5f, 2.5f)
         this.castIsRelativeProxy = streamUrl.contains("/api/proxy?") || streamUrl.contains("/api/local/")
@@ -739,7 +744,7 @@ class LanStreamServer(
 
     private fun broadcastState(force: Boolean) {
         if (wsClients.isEmpty()) return
-        val sig = "$currentStatus|$isMirroring|$actualFps|$castActive|$castStreamUrl|$castMediaKind|$castBoardTitle|$castBoardBody|$castLoop|$castSpeed|$localIp|" +
+        val sig = "$currentStatus|$isMirroring|$actualFps|$castActive|$castStreamUrl|$castMediaKind|$castBoardTitle|$castBoardBody|$castBoardConfigJson|$castLoop|$castSpeed|$localIp|" +
             "${resilienceConfig.graceWindow.seconds}|${resilienceConfig.transportMode.name}|" +
             "${resilienceConfig.stunFallbackEnabled}|$receiverOffloadEnabled|$diagnosticsEnabled|${audioQuality.name}|${securityConfig.isLockActive}"
         val now = System.currentTimeMillis()
@@ -849,6 +854,9 @@ class LanStreamServer(
         put("castMediaKind", castMediaKind)
         put("castBoardTitle", castBoardTitle)
         put("castBoardBody", castBoardBody)
+        if (castBoardConfigJson.isNotBlank()) {
+            runCatching { JSONObject(castBoardConfigJson) }.getOrNull()?.let { put("castBoardConfig", it) }
+        }
         put("castLoop", castLoop)
         put("castSpeed", castSpeed.toDouble())
         put("castMimeType", if (castIsHls) "application/vnd.apple.mpegurl" else normalizeProxyMimeType(castDirectUrl.ifBlank { castStreamUrl }, ""))
@@ -1029,10 +1037,28 @@ class LanStreamServer(
             val clientNameParam = params["name"]?.take(32)?.takeIf { it.isNotBlank() }
 
             if (path == "/ws" && headers["upgrade"]?.equals("websocket", ignoreCase = true) == true) {
+                var issuedToken: String? = null
                 if (!isAuthorized(headers, params)) {
-                    writeResponse(output, 401, "Unauthorized", "application/json", """{"error":"PIN required"}""".toByteArray())
-                    socket.close()
-                    return
+                    val submittedPin = params["pin"].orEmpty().trim()
+                    if (securityConfig.isLockActive && submittedPin.isNotEmpty()) {
+                        if (isRateLimited(remoteIp)) {
+                            writeResponse(output, 429, "Too Many Requests", "application/json", """{"error":"Too many attempts. Wait 30s."}""".toByteArray())
+                            socket.close()
+                            return
+                        }
+                        if (verifyPinConstantTime(submittedPin)) {
+                            issuedToken = issueSessionToken()
+                        } else {
+                            recordAuthFailure(remoteIp)
+                            writeResponse(output, 401, "Unauthorized", "application/json", """{"error":"Invalid PIN"}""".toByteArray())
+                            socket.close()
+                            return
+                        }
+                    } else {
+                        writeResponse(output, 401, "Unauthorized", "application/json", """{"error":"PIN required"}""".toByteArray())
+                        socket.close()
+                        return
+                    }
                 }
                 if (_viewerCount.value >= resilienceConfig.maxConcurrentClients && !clientRegistry.containsKey(clientId)) {
                     writeResponse(output, 503, "Service Unavailable", "application/json", """{"error":"Max clients reached"}""".toByteArray())
@@ -1042,7 +1068,7 @@ class LanStreamServer(
                 val isReconnect = params["re"] == "1"
                 if (isReconnect) incrementReconnectEvent()
                 registerOrUpdateMeta(clientId, remoteIp, dcParam, clientNameParam, "Control")
-                handleWebSocketUpgrade(socket, input, output, headers, clientId, remoteIp)
+                handleWebSocketUpgrade(socket, input, output, headers, clientId, remoteIp, issuedToken)
                 return
             }
 
@@ -1483,6 +1509,7 @@ class LanStreamServer(
         headers: Map<String, String>,
         clientId: String,
         remoteIp: String,
+        issuedSessionToken: String? = null,
     ) {
         val key = headers["sec-websocket-key"] ?: run {
             socket.close()
@@ -1517,7 +1544,10 @@ class LanStreamServer(
             }
         }
 
-        wsClient.sendText(buildStatusJson(type = "state").toString().toByteArray(StandardCharsets.UTF_8))
+        val initialState = buildStatusJson(type = "state").apply {
+            if (!issuedSessionToken.isNullOrBlank()) put("sessionToken", issuedSessionToken)
+        }
+        wsClient.sendText(initialState.toString().toByteArray(StandardCharsets.UTF_8))
 
         try {
             while (running.get() && !socket.isClosed) {

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AudioQualityPreset
+import com.example.model.BoardPreset
 import com.example.model.CastStreamMode
 import com.example.model.FrameRatePreset
 import com.example.model.GraceWindowPreset
@@ -59,6 +60,7 @@ class LanCastPreferences(private val context: Context) {
         val KEEP_SCREEN_AWAKE = booleanPreferencesKey("keep_screen_awake")
         val DEFAULT_LOOP = booleanPreferencesKey("default_loop")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
+        val BOARD_PRESETS_JSON = stringPreferencesKey("board_presets_json")
     }
 
     suspend fun runV7DefaultsMigrationIfNeeded() {
@@ -176,6 +178,10 @@ class LanCastPreferences(private val context: Context) {
         raw.split("\n").map { it.trim() }.filter { it.isNotBlank() }.take(6)
     }
 
+    val savedBoardPresets: Flow<List<BoardPreset>> = context.lanCastDataStore.data.map { prefs ->
+        BoardPreset.deserializeList(prefs[Keys.BOARD_PRESETS_JSON].orEmpty())
+    }
+
     suspend fun saveResolution(preset: ResolutionPreset) {
         context.lanCastDataStore.edit { it[Keys.RESOLUTION] = preset.name }
     }
@@ -273,6 +279,12 @@ class LanCastPreferences(private val context: Context) {
                 .filter { it.isNotBlank() && it != clean }
             val updated = (listOf(clean) + existing).take(6)
             prefs[Keys.RECENT_URLS] = updated.joinToString("\n")
+        }
+    }
+
+    suspend fun saveBoardPresets(presets: List<BoardPreset>) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.BOARD_PRESETS_JSON] = BoardPreset.serializeList(presets)
         }
     }
 }

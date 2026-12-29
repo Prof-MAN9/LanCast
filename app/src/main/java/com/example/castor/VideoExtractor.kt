@@ -1,5 +1,6 @@
 package com.example.castor
 
+import android.content.Context
 import com.example.model.ExtractedMedia
 import com.example.model.StreamCandidate
 import kotlinx.coroutines.Dispatchers
@@ -14,12 +15,13 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Inspects direct video URLs (including extension-less yt-dlp / googlevideo / signed CDN streams)
- * or HTML webpages locally on-device using OkHttp, extracts raw .mp4/.webm/.m3u8/.mov streams,
- * avoids sending fake self-pointing CDN Referer/Origin headers that trigger HTTP 403,
- * supports `url|Referer=...|User-Agent=...` pipe syntax, and builds local proxy URLs.
+ * Resolves direct video URLs (OkHttp probe), YouTube & social/video webpages (embedded yt-dlp),
+ * and generic HTML webpages (OkHttp scraper fallback), routing streams through the local proxy
+ * with matching Referer & User-Agent headers.
  */
-class VideoExtractor {
+class VideoExtractor(appContext: Context? = null) {
+
+    private val ytDlpExtractor: YtDlpExtractor? = appContext?.applicationContext?.let { YtDlpExtractor(it) }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -55,15 +57,6 @@ class VideoExtractor {
                 parsed.url
             }
 
-            // Helpful message if user pastes a raw YouTube watch/shorts page URL instead of a yt-dlp direct URL
-            if (isYouTubeWebPage(normalizedUrl)) {
-                return@withContext Result.failure(
-                    IllegalArgumentException(
-                        "YouTube watch pages aren't direct video files. Run yt-dlp -f \"best[ext=mp4]/best\" -g <url> and paste the direct link (or a direct .mp4/.m3u8 URL).",
-                    ),
-                )
-            }
-
             try {
                 val detectedUa = parsed.explicitUserAgent ?: guessUserAgentForUrl(normalizedUrl)
                 val effectiveRef = parsed.explicitReferer
@@ -76,6 +69,29 @@ class VideoExtractor {
                             explicitReferer = effectiveRef,
                             userAgent = detectedUa,
                         ),
+                    )
+                }
+
+                // Try embedded yt-dlp first for YouTube, Shorts, Vimeo, TikTok, Reddit, Twitch, X, etc.
+                var ytDlpError: Throwable? = null
+                if (ytDlpExtractor != null) {
+                    val ytResult = ytDlpExtractor.extract(
+                        sourceUrl = normalizedUrl,
+                        localBaseUrl = localBaseUrl,
+                        buildProxyUrl = ::buildProxyUrl,
+                    )
+                    if (ytResult.isSuccess) {
+                        return@withContext ytResult
+                    }
+                    ytDlpError = ytResult.exceptionOrNull()
+                    if (isYouTubeWebPage(normalizedUrl)) {
+                        return@withContext Result.failure(
+                            ytDlpError ?: IllegalStateException("Could not extract playable stream from YouTube URL."),
+                        )
+                    }
+                } else if (isYouTubeWebPage(normalizedUrl)) {
+                    return@withContext Result.failure(
+                        IllegalArgumentException("yt-dlp is not initialized in this context."),
                     )
                 }
 

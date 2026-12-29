@@ -105,7 +105,7 @@ fun ConnectedDevicesCard(
 
         if (clients.isEmpty()) {
             Text(
-                text = "No viewers connected yet. Open /watch or enter your Sync Code on a receiver.",
+                text = "No viewers connected yet. Open /watch or enter your 6-digit pairing code on a receiver.",
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )
@@ -230,7 +230,7 @@ fun NetlifyFallbackCard(
                 modifier = Modifier.size(20.dp),
             )
             Text(
-                text = "Netlify Fallback & Sync",
+                text = "Web Receiver & Pairing",
                 style = MaterialTheme.typography.titleLarge,
                 color = cs.onSurface,
             )
@@ -238,7 +238,7 @@ fun NetlifyFallbackCard(
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Single-file receiver you can host on Netlify Drop when the local IP is unreachable. Sync using the short code or serverless WebRTC room tokens.",
+            text = "Single-file WebSocket receiver built for networks that block P2P. Re-upload this exported index.html to Netlify Drop so your hosted site uses the 6-digit pairing code.",
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
         )
@@ -260,7 +260,7 @@ fun NetlifyFallbackCard(
                 ) {
                     Column {
                         Text(
-                            text = "LOCAL SYNC CODE",
+                            text = "6-DIGIT PAIRING CODE",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -276,7 +276,7 @@ fun NetlifyFallbackCard(
                     FilledTonalButton(
                         onClick = {
                             copyToClipboard(context, syncCode)
-                            onMessage("Copied Sync Code $syncCode")
+                            onMessage("Copied Pairing Code $syncCode")
                         },
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -329,98 +329,6 @@ fun NetlifyFallbackCard(
                 Spacer(Modifier.width(6.dp))
                 Text("Share HTML", maxLines = 1)
             }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            text = "SERVERLESS WEBRTC ROOM PAIRING",
-            style = MaterialTheme.typography.labelSmall,
-            color = cs.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "For strict networks where HTTP/IP is blocked, exchange Offer & Answer codes with the Netlify page.",
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-        )
-
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(
-                onClick = onGenerateOffer,
-                enabled = !isGeneratingOffer,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("generate_offer_code_button"),
-            ) {
-                Text(if (isGeneratingOffer) "Generating…" else "Generate Offer Code", maxLines = 1)
-            }
-            if (manualOfferCode.isNotBlank()) {
-                OutlinedButton(
-                    onClick = {
-                        copyToClipboard(context, manualOfferCode)
-                        onMessage("Copied WebRTC Offer Code")
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("copy_offer_code_button"),
-                ) {
-                    Text("Copy")
-                }
-            }
-        }
-
-        if (manualOfferCode.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "${manualOfferCode.take(56)}… (${manualOfferCode.length} chars)",
-                fontFamily = JetBrainsMono,
-                fontSize = 10.sp,
-                color = cs.primary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(cs.surfaceContainerHigh)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = answerInput,
-            onValueChange = { answerInput = it },
-            label = { Text("Paste Answer Code (LC1:...)") },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("manual_answer_input"),
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = {
-                val trimmed = answerInput.trim()
-                if (trimmed.isNotEmpty()) {
-                    onAcceptAnswer(trimmed)
-                    answerInput = ""
-                }
-            },
-            enabled = answerInput.isNotBlank(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("accept_answer_button"),
-        ) {
-            Text("Pair Answer Code")
         }
     }
 }

@@ -1,0 +1,5 @@
+* Added built-in yt-dlp stream extraction for YouTube, social, and webpage links.
+* Upgraded Board Studio with themes, animations, countdown/stopwatch/clock timers, live preview, Designer mode, and saved presets.
+* Fixed launcher icon background to solid dark emerald and made in-app/web logos transparent.
+* Simplified the web receiver to a single WebSocket-only join flow with a short 6-digit pairing code.
+* Added F-Droid and Fastlane metadata files.

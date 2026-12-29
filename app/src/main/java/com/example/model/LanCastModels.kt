@@ -111,6 +111,7 @@ data class CastQueueItem(
     val mimeType: String = "",
     val sizeBytes: Long = -1L,
     val boardBody: String = "",
+    val boardConfigJson: String = "",
     val localMediaId: String? = null,
     val isHls: Boolean = false,
 )
@@ -336,6 +337,7 @@ data class CastPlaybackState(
     val activeMediaKind: CastMediaKind = CastMediaKind.VIDEO,
     val boardTitle: String = "",
     val boardBody: String = "",
+    val boardConfigJson: String = "",
     val playbackSpeed: Float = 1.0f,
     val loopEnabled: Boolean = false,
     val activeFailoverIndex: Int = 0,
@@ -413,4 +415,6 @@ data class BroadcastUiState(
     val defaultPlaybackSpeed: Float = 1.0f,
     val appVersionName: String = "",
     val appVersionCode: Long = 0L,
+    val boardDraft: BoardConfig = BoardConfig(),
+    val customBoardPresets: List<BoardPreset> = emptyList(),
 )

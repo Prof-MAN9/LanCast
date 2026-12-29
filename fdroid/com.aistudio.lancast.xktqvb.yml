@@ -1,0 +1,28 @@
+Categories:
+  - Multimedia
+  - Connectivity
+License: Unknown # TODO: Replace with your SPDX license (e.g. GPL-3.0-only, Apache-2.0, MIT) and add a LICENSE file
+SourceCode: https://github.com/YOUR_USERNAME/YOUR_REPO
+IssueTracker: https://github.com/YOUR_USERNAME/YOUR_REPO/issues
+Changelog: https://github.com/YOUR_USERNAME/YOUR_REPO/releases
+
+AutoName: LanCast
+
+RepoType: git
+Repo: https://github.com/YOUR_USERNAME/YOUR_REPO.git
+
+Builds:
+  - versionName: '8.0'
+    versionCode: 8
+    commit: v8.0 # TODO: Tag the matching release commit on GitHub
+    subdir: app
+    gradle:
+      - yes
+    # NOTE: F-Droid requires reproducible builds from FOSS-only dependencies.
+    # Before submitting, review fdroid/README.md regarding the google-services
+    # plugin and youtubedl-android prebuilt Python/native binaries.
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: '8.0'
+CurrentVersionCode: 8

@@ -18,6 +18,9 @@ import com.example.castor.VideoExtractor
 import com.example.data.LanCastPreferences
 import com.example.model.AppMode
 import com.example.model.AudioQualityPreset
+import com.example.model.BoardConfig
+import com.example.model.BoardPreset
+import com.example.model.BoardTimerMode
 import com.example.model.BroadcastUiState
 import com.example.model.CastMediaKind
 import com.example.model.CastPlaybackState
@@ -61,7 +64,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     private val appContext: Context = application.applicationContext
     private val prefs = LanCastPreferences(appContext)
     val server = LanStreamServer(appContext, defaultPort = 8080)
-    private val extractor = VideoExtractor()
+    private val extractor = VideoExtractor(appContext)
     private val dlna = DlnaDiscoveryManager(appContext)
 
     private val _uiState = MutableStateFlow(BroadcastUiState())
@@ -355,6 +358,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefs.recentUrls.collect { recent ->
                 _uiState.update { it.copy(recentUrls = recent) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.savedBoardPresets.collect { presets ->
+                _uiState.update { it.copy(customBoardPresets = presets) }
             }
         }
     }
@@ -1219,6 +1227,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 mediaKind = "VIDEO",
                 boardTitle = "",
                 boardBody = "",
+                boardConfigJson = "",
             )
         } else if (target != null) {
             viewModelScope.launch { dlna.stopDlna(target) }
@@ -1299,23 +1308,133 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun castTextBoard(title: String, body: String) {
-        val cleanTitle = title.trim().ifBlank { "LanCast Notice" }
-        val cleanBody = body.trim()
-        if (cleanBody.isEmpty()) {
-            _uiState.update { it.copy(statusMessage = "Enter a message to display on screen.") }
+    fun updateBoardDraft(draft: BoardConfig) {
+        _uiState.update { it.copy(boardDraft = draft) }
+    }
+
+    fun castBoard(rawConfig: BoardConfig) {
+        val hasContent = rawConfig.title.isNotBlank() ||
+            rawConfig.body.isNotBlank() ||
+            rawConfig.timerMode != BoardTimerMode.NONE
+        if (!hasContent) {
+            _uiState.update { it.copy(statusMessage = "Add text or enable a timer before displaying the board.") }
             return
         }
+        val activeConfig = rawConfig.activateTimers()
+        val displayTitle = activeConfig.title.trim().ifBlank {
+            when (activeConfig.timerMode) {
+                BoardTimerMode.COUNTDOWN -> "Countdown Timer"
+                BoardTimerMode.COUNTDOWN_TO_TIME -> "Until ${activeConfig.formattedTargetTime()}"
+                BoardTimerMode.STOPWATCH -> "Stopwatch"
+                BoardTimerMode.CLOCK -> "Live Clock"
+                BoardTimerMode.NONE -> "LanCast Board"
+            }
+        }
+        val cfgJson = activeConfig.toJsonString()
         val item = CastQueueItem(
             id = UUID.randomUUID().toString(),
-            title = cleanTitle,
+            title = displayTitle,
             kind = CastMediaKind.TEXT,
             streamUrl = "lancast://board/${System.currentTimeMillis()}",
-            boardBody = cleanBody,
+            boardBody = activeConfig.body.trim(),
+            boardConfigJson = cfgJson,
         )
         val startIdx = _uiState.value.castQueue.size
-        _uiState.update { it.copy(castQueue = it.castQueue + item) }
+        _uiState.update { it.copy(boardDraft = rawConfig, castQueue = it.castQueue + item) }
         playQueueItemAt(startIdx)
+    }
+
+    fun saveBoardPreset(name: String, config: BoardConfig) {
+        val cleanName = name.trim().ifBlank { "Custom Board" }
+        val newPreset = BoardPreset(
+            name = cleanName,
+            config = config.copy(timerEndEpochMs = 0L, timerStartEpochMs = 0L, timerRunning = false),
+            isBuiltIn = false,
+        )
+        val updated = (listOf(newPreset) + _uiState.value.customBoardPresets).take(20)
+        _uiState.update { it.copy(customBoardPresets = updated, statusMessage = "Saved board preset \"$cleanName\".") }
+        viewModelScope.launch { prefs.saveBoardPresets(updated) }
+    }
+
+    fun deleteBoardPreset(presetId: String) {
+        val updated = _uiState.value.customBoardPresets.filterNot { it.id == presetId }
+        _uiState.update { it.copy(customBoardPresets = updated, statusMessage = "Removed board preset.") }
+        viewModelScope.launch { prefs.saveBoardPresets(updated) }
+    }
+
+    fun adjustActiveBoardTimer(action: String) {
+        val pb = _uiState.value.castPlayback
+        if (!pb.isActive || pb.activeMediaKind != CastMediaKind.TEXT) return
+        val cfg = BoardConfig.fromJsonString(pb.boardConfigJson) ?: return
+        val now = System.currentTimeMillis()
+        val nextCfg = when (action) {
+            "add60" -> if (cfg.timerMode.isCountdownLike) {
+                if (cfg.timerRunning) {
+                    val base = maxOf(cfg.timerEndEpochMs, now)
+                    cfg.copy(timerEndEpochMs = base + 60_000L, countdownDurationSec = cfg.countdownDurationSec + 60)
+                } else {
+                    cfg.copy(timerPausedRemainingSec = cfg.timerPausedRemainingSec + 60)
+                }
+            } else cfg
+            "sub60" -> if (cfg.timerMode.isCountdownLike) {
+                if (cfg.timerRunning) {
+                    cfg.copy(timerEndEpochMs = maxOf(now + 1000L, cfg.timerEndEpochMs - 60_000L))
+                } else {
+                    cfg.copy(timerPausedRemainingSec = (cfg.timerPausedRemainingSec - 60).coerceAtLeast(0))
+                }
+            } else cfg
+            "reset" -> cfg.activateTimers(now)
+            "toggle" -> when {
+                cfg.timerMode.isCountdownLike -> if (cfg.timerRunning) {
+                    val rem = ((cfg.timerEndEpochMs - now) / 1000L).toInt().coerceAtLeast(0)
+                    cfg.copy(timerRunning = false, timerPausedRemainingSec = rem, timerEndEpochMs = 0L)
+                } else {
+                    val rem = cfg.timerPausedRemainingSec.coerceAtLeast(1)
+                    cfg.copy(timerRunning = true, timerEndEpochMs = now + rem * 1000L)
+                }
+                cfg.timerMode == BoardTimerMode.STOPWATCH -> if (cfg.timerRunning) {
+                    val elapsed = ((now - cfg.timerStartEpochMs) / 1000L).toInt().coerceAtLeast(0)
+                    cfg.copy(timerRunning = false, timerPausedRemainingSec = elapsed)
+                } else {
+                    cfg.copy(timerRunning = true, timerStartEpochMs = now - cfg.timerPausedRemainingSec * 1000L)
+                }
+                else -> cfg
+            }
+            else -> cfg
+        }
+        val nextJson = nextCfg.toJsonString()
+        server.updateCastState(
+            active = true,
+            title = pb.activeTitle,
+            streamUrl = pb.activeStreamUrl,
+            status = StreamStatus.CASTING,
+            directUrl = pb.directStreamUrl,
+            mediaKind = CastMediaKind.TEXT.name,
+            boardTitle = pb.boardTitle,
+            boardBody = pb.boardBody,
+            boardConfigJson = nextJson,
+            loop = pb.loopEnabled,
+            speed = pb.playbackSpeed,
+        )
+        _uiState.update { s ->
+            val qIdx = s.currentQueueIndex
+            val nextQueue = if (qIdx in s.castQueue.indices) {
+                s.castQueue.toMutableList().apply { this[qIdx] = this[qIdx].copy(boardConfigJson = nextJson) }
+            } else s.castQueue
+            s.copy(
+                castQueue = nextQueue,
+                castPlayback = s.castPlayback.copy(boardConfigJson = nextJson),
+            )
+        }
+    }
+
+    fun castTextBoard(title: String, body: String) {
+        castBoard(
+            BoardConfig(
+                title = title.trim().ifBlank { "LanCast Notice" },
+                body = body.trim(),
+            ),
+        )
     }
 
     fun enqueueCurrentExtractedMedia() {
@@ -1378,6 +1497,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 mediaKind = item.kind.name,
                 boardTitle = if (item.kind == CastMediaKind.TEXT) item.title else "",
                 boardBody = item.boardBody,
+                boardConfigJson = if (item.kind == CastMediaKind.TEXT) item.boardConfigJson else "",
                 loop = loop,
                 speed = speed,
             )
@@ -1400,6 +1520,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                         activeMediaKind = item.kind,
                         boardTitle = if (item.kind == CastMediaKind.TEXT) item.title else "",
                         boardBody = item.boardBody,
+                        boardConfigJson = if (item.kind == CastMediaKind.TEXT) item.boardConfigJson else "",
                         playbackSpeed = speed,
                         loopEnabled = loop,
                     ),

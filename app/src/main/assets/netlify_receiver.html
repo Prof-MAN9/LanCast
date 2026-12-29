@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>LanCast Receiver</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23043730'/%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23043730'/%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E" />
   <meta name="theme-color" content="#043730" />
   <style>
     :root {
@@ -133,29 +133,90 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      padding: 72px 8vw 56px;
-      background: radial-gradient(circle at top, #132c27 0%, #0b1110 72%);
-      overflow-y: auto;
+      padding: 72px 8vw 64px;
+      background: radial-gradient(circle at top, #074237 0%, #031410 75%);
+      overflow: hidden;
       user-select: text;
+      --b-accent: #01E1A4;
+      --b-text: #ECFFF9;
+      --b-muted: #84D5BF;
     }
-    #castBoardTitle {
-      color: var(--accent);
-      font-size: clamp(14px, 1.9vw, 22px);
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+    #castTextBoard.align-left { align-items: flex-start; text-align: left; }
+    #boardCornerClock {
+      position: absolute; top: 22px; right: 28px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(16px, 2vw, 26px); font-weight: 700;
+      color: var(--b-muted); display: none; opacity: 0.9;
+    }
+    #boardBadge {
+      display: none; padding: 6px 16px; border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(11px, 1.3vw, 15px); font-weight: 800; letter-spacing: 0.14em;
+      text-transform: uppercase; color: var(--b-accent);
+      background: rgba(255,255,255,0.08); border: 1.5px solid var(--b-accent);
       margin-bottom: 18px;
-      max-width: 960px;
+    }
+    #boardTimer {
+      display: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 900; letter-spacing: 0.04em; color: var(--b-accent);
+      font-size: clamp(46px, 9.5vw, 128px); line-height: 1.05;
+      margin-bottom: 6px; font-variant-numeric: tabular-nums;
+      text-shadow: 0 8px 32px rgba(0,0,0,0.35);
+      transition: color 0.3s ease;
+    }
+    #boardTimerSub {
+      display: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(12px, 1.5vw, 18px); font-weight: 700; letter-spacing: 0.12em;
+      text-transform: uppercase; color: var(--b-muted); margin-bottom: 14px; opacity: 0.9;
+    }
+    #boardProgressWrap {
+      display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 8px;
+      background: rgba(255,255,255,0.12); z-index: 12;
+    }
+    #boardProgressBar {
+      height: 100%; width: 100%; background: var(--b-accent);
+      transition: width 0.45s linear, background-color 0.3s ease;
+    }
+    #boardTimer.warn { color: #FACC15 !important; }
+    #boardTimer.urgent { color: #FF3B30 !important; animation: bPulse 1s ease-in-out infinite; }
+    #castBoardTitle {
+      color: var(--b-text);
+      font-size: clamp(28px, 5vw, 68px);
+      font-weight: 900;
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+      margin-bottom: 16px;
+      max-width: 1120px;
     }
     #castBoardBody {
-      color: var(--text);
-      font-size: clamp(22px, 3.8vw, 48px);
+      color: var(--b-muted);
+      font-size: clamp(18px, 2.8vw, 38px);
       font-weight: 600;
-      line-height: 1.36;
+      line-height: 1.38;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
-      max-width: 980px;
+      max-width: 1020px;
     }
+    #boardFooter {
+      display: none; margin-top: 24px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(12px, 1.4vw, 18px); color: var(--b-muted); opacity: 0.85;
+    }
+    #castTextBoard.sz-compact #castBoardTitle { font-size: clamp(22px, 3.2vw, 44px); }
+    #castTextBoard.sz-compact #castBoardBody { font-size: clamp(15px, 1.9vw, 24px); }
+    #castTextBoard.sz-large #castBoardTitle { font-size: clamp(34px, 6.2vw, 84px); }
+    #castTextBoard.sz-large #castBoardBody { font-size: clamp(22px, 3.4vw, 46px); }
+    #castTextBoard.sz-jumbo #castBoardTitle { font-size: clamp(42px, 8vw, 108px); }
+    #castTextBoard.sz-jumbo #castBoardBody { font-size: clamp(24px, 3.9vw, 52px); }
+    @keyframes bFadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes bSlideUp { from { opacity: 0; transform: translateY(34px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes bPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.03); opacity: 0.9; } }
+    @keyframes bMarquee { from { transform: translateX(100vw); } to { transform: translateX(-100%); } }
+    #castTextBoard.anim-fade #boardInner { animation: bFadeIn 0.7s ease-out both; }
+    #castTextBoard.anim-slide #boardInner { animation: bSlideUp 0.65s cubic-bezier(0.2, 0.85, 0.25, 1) both; }
+    #castTextBoard.anim-pulse #boardTimer, #castTextBoard.anim-pulse #boardBadge { animation: bPulse 2.4s ease-in-out infinite; }
+    #castTextBoard.anim-marquee #castBoardBody { white-space: nowrap; max-width: none; display: inline-block; animation: bMarquee 16s linear infinite; }
+    #boardInner { width: 100%; max-width: 1180px; display: flex; flex-direction: column; align-items: inherit; }
     #castPdfFrame {
       position: absolute;
       inset: 0;
@@ -204,18 +265,13 @@
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
     .mark {
-      width: 60px;
-      height: 60px;
-      border-radius: 17px;
-      background: #043730;
-      border: 1.5px solid rgba(1, 225, 164, 0.45);
-      box-shadow: 0 10px 28px rgba(1, 225, 164, 0.22);
+      width: 64px;
+      height: 64px;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       flex-shrink: 0;
-      overflow: hidden;
     }
     h1 {
       font-size: 22px;
@@ -393,6 +449,7 @@
       line-height: 1.4;
     }
     .https-note.show { display: block; }
+    body.ui-idle { cursor: none; }
     #hud {
       position: fixed;
       top: 14px; left: 14px; right: 14px;
@@ -400,12 +457,16 @@
       align-items: center;
       justify-content: space-between;
       z-index: 25;
-      transition: opacity 0.3s ease;
+      transition: opacity 0.45s ease;
       gap: 8px;
       flex-wrap: wrap;
       pointer-events: none;
     }
     #hud > * { pointer-events: auto; }
+    body.ui-idle #hud, body.ui-idle #hud > *, body.ui-idle #titleToast {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
     .hud-pill {
       display: inline-flex;
       align-items: center;
@@ -486,6 +547,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      transition: opacity 0.45s ease;
     }
     .mini-link {
       background: none;
@@ -516,98 +578,66 @@
       <audio id="castAudio" controls autoplay preload="auto"></audio>
     </div>
     <div id="castTextBoard">
-      <div id="castBoardTitle"></div>
-      <div id="castBoardBody"></div>
+      <div id="boardCornerClock"></div>
+      <div id="boardInner">
+        <div id="boardBadge"></div>
+        <div id="boardTimer"></div>
+        <div id="boardTimerSub"></div>
+        <div id="castBoardTitle"></div>
+        <div id="castBoardBody"></div>
+        <div id="boardFooter"></div>
+      </div>
+      <div id="boardProgressWrap"><div id="boardProgressBar"></div></div>
     </div>
     <iframe id="castPdfFrame" title="Cast document"></iframe>
     <a id="castPdfOpen" target="_blank" rel="noopener noreferrer">Open PDF in Tab</a>
 
     <div id="standby">
       <div class="mark">
-        <svg width="60" height="60" viewBox="0 0 100 100" aria-label="LanCast">
-          <rect width="100" height="100" rx="24" fill="#043730"/>
-          <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/>
-          <circle cx="65" cy="41" r="6.6" fill="#01E1A4"/>
-          <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+        <svg width="64" height="64" viewBox="0 0 100 100" aria-label="LanCast">
+          <g transform="translate(50 50) scale(1.22) translate(-50 -50)">
+            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/>
+            <circle cx="65" cy="41" r="6.6" fill="#01E1A4"/>
+            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+          </g>
         </svg>
       </div>
       <h1>Waiting for stream</h1>
-      <p class="sub" id="standbySub">Start mirroring or cast a video, photo, audio, PDF, or message from LanCast.</p>
+      <p class="sub" id="standbySub">Start mirroring or cast a video, photo, audio, PDF, or board from LanCast.</p>
     </div>
 
     <div id="pairGate" role="dialog" aria-label="LanCast Pairing">
       <div class="mark">
-        <svg width="60" height="60" viewBox="0 0 100 100" aria-label="LanCast">
-          <rect width="100" height="100" rx="24" fill="#043730"/>
-          <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/>
-          <circle cx="65" cy="41" r="6.6" fill="#01E1A4"/>
-          <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+        <svg width="64" height="64" viewBox="0 0 100 100" aria-label="LanCast">
+          <g transform="translate(50 50) scale(1.22) translate(-50 -50)">
+            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/>
+            <circle cx="65" cy="41" r="6.6" fill="#01E1A4"/>
+            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+          </g>
         </svg>
       </div>
       <h1>Lan<span>Cast</span> Receiver</h1>
-      <p class="sub" id="pairSub">Pair using your phone's Sync Code or a serverless WebRTC Room Code.</p>
-
-      <div class="tabs" role="tablist">
-        <button id="tabSync" class="tab-btn active" type="button" role="tab" aria-selected="true">Sync Code</button>
-        <button id="tabRtc" class="tab-btn" type="button" role="tab" aria-selected="false">Room Code</button>
-      </div>
+      <p class="sub" id="pairSub">Enter the 6-digit Pairing Code shown in LanCast to connect directly over WebSocket.</p>
 
       <div id="paneSync" class="pane">
         <label class="field-lbl" for="syncInput">
-          <span>Sync Code or IP:Port</span>
+          <span>6-Digit Pairing Code</span>
           <span id="decodedPreview" class="preview-pill"></span>
         </label>
-        <input id="syncInput" class="text-in sync-in" type="text" placeholder="XXXXX-XXXXX" autocomplete="off" spellcheck="false" />
+        <input id="syncInput" class="text-in sync-in" type="text" inputmode="numeric" maxlength="7" placeholder="000 000" autocomplete="off" spellcheck="false" />
 
         <label class="field-lbl" for="pinInput"><span>Access PIN (optional)</span></label>
         <input id="pinInput" class="text-in pin-in" type="password" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="off" />
 
         <div class="btn-row">
-          <button id="connectBtn" class="primary-btn" type="button">Connect Receiver</button>
-          <button id="openHttpBtn" class="ghost-btn" type="button" style="display:none;">Local /watch</button>
+          <button id="connectBtn" class="primary-btn" type="button">Connect</button>
         </div>
 
         <div id="syncMsg" class="msg"></div>
         <div id="httpsNote" class="https-note">
-          HTTPS pages cannot directly call local HTTP streams in strict browsers. If pairing is blocked, tap <strong>Local /watch</strong> or switch to the <strong>Room Code</strong> tab.
+          If your browser blocks <code>ws://</code> from HTTPS, allow insecure content for this site in your browser settings.
         </div>
-        <div id="recentsList" class="recents" aria-label="Recent hosts"></div>
-      </div>
-
-      <div id="paneRtc" class="pane" style="display:none;">
-        <label class="field-lbl" for="stunSelect"><span>ICE / STUN Relay</span></label>
-        <select id="stunSelect" class="text-in">
-          <option value="google">Google STUN (recommended)</option>
-          <option value="cloudflare">Cloudflare STUN</option>
-          <option value="lan">LAN only (no STUN)</option>
-          <option value="custom">Custom STUN URL</option>
-        </select>
-        <input id="customStunInput" class="text-in" type="text" placeholder="stun:stun.example.com:3478" style="display:none;margin-top:6px;" />
-
-        <label class="field-lbl" for="offerInput">
-          <span>Offer Code (LC1:…)</span>
-          <span id="iceCountBadge" class="preview-pill"></span>
-        </label>
-        <textarea id="offerInput" class="text-in" placeholder="Paste LC1:... Offer Code from LanCast → Settings → Netlify Fallback"></textarea>
-
-        <div class="btn-row">
-          <button id="pasteOfferBtn" class="ghost-btn" type="button">Paste</button>
-          <button id="genAnswerBtn" class="primary-btn" type="button">Generate Answer</button>
-        </div>
-
-        <div id="answerWrap" style="display:none;margin-top:8px;">
-          <label class="field-lbl" for="answerOut"><span>Answer Code (copy to phone)</span></label>
-          <textarea id="answerOut" class="text-in" readonly></textarea>
-          <div class="btn-row">
-            <button id="copyAnswerBtn" class="primary-btn" type="button">Copy Answer Code</button>
-            <button id="resetRtcBtn" class="ghost-btn" type="button">Reset</button>
-          </div>
-        </div>
-
-        <div id="rtcMsg" class="msg"></div>
-        <div class="https-note" style="display:block;">
-          Room Code carries screen mirroring; use <strong>Sync Code</strong> for video casting.
-        </div>
+        <div id="recentsList" class="recents" aria-label="Recent pairing codes"></div>
       </div>
 
       <div id="pairActions" style="display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px;">
@@ -638,7 +668,6 @@
 
   <script>
     (() => {
-      const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
       const RATE_MAP = [48000, 44100, 24000];
       const RECENTS_KEY = 'lancast_nf_recents_v2';
       const $ = (id) => document.getElementById(id);
@@ -658,7 +687,6 @@
       const deviceClass = detectDeviceClass();
       const clientName = deviceClass === 'PC' ? 'Netlify Desktop' : deviceClass === 'MOBILE' ? 'Netlify Mobile' : 'Netlify TV';
       const hasRtc = typeof RTCPeerConnection !== 'undefined';
-      const canCompress = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
 
       const clientId = (() => {
         try {
@@ -802,6 +830,8 @@
           castImage.style.display = 'none';
           castImage.removeAttribute('src');
         }
+        if (boardTickTimer) { clearInterval(boardTickTimer); boardTickTimer = null; }
+        if (boardTypeTimer) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
         castTextBoard.style.display = 'none';
         castPdfFrame.style.display = 'none';
         castPdfFrame.removeAttribute('src');
@@ -859,40 +889,34 @@
         rxLog('INFO', 'CAPS', 'netlify dc=' + deviceClass + ' rtc=' + hasRtc + ' hls=' + hlsSupport + ' mp4=' + mp4Support + ' ua=' + (navigator.userAgent || '').slice(0, 120));
       }
 
-      // --- Crockford Base32 Sync Code Decoder (matches SyncCodeUtils.kt) ---
+      // --- Short 6-Digit Pairing Code Decoder (matches SyncCodeUtils.kt exactly) ---
+      const PORT_BASE = 8080;
+      const PORT_SLOTS = 14;
+      const EXTRA_PREFIXES = ['10.0.0', '10.0.1', '10.0.2', '10.0.4', '10.1.0', '172.20.10', '172.16.0', '172.17.0'];
+      const MAX_CODE_EXCLUSIVE = (256 + EXTRA_PREFIXES.length) * 256 * PORT_SLOTS;
+
       function decodeSyncCode(raw) {
-        const clean = (raw || '').toUpperCase().replace(/[-\s]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-        if (clean.length !== 10) return null;
-        let packed = 0n;
-        for (const ch of clean) {
-          const idx = ALPHABET.indexOf(ch);
-          if (idx < 0) return null;
-          packed = (packed << 5n) | BigInt(idx);
-        }
-        const checksum = Number(packed & 3n);
-        const port = Number((packed >> 2n) & 0xFFFFn);
-        const ipBits = packed >> 18n;
-        const a = Number((ipBits >> 24n) & 0xFFn);
-        const b = Number((ipBits >> 16n) & 0xFFn);
-        const c = Number((ipBits >> 8n) & 0xFFn);
-        const d = Number(ipBits & 0xFFn);
-        const expected = (a + b + c + d + (port & 0xFF) + ((port >> 8) & 0xFF)) & 0x03;
-        if (checksum !== expected || port < 1 || port > 65535) return null;
-        return { ip: `${a}.${b}.${c}.${d}`, port };
+        const digits = (raw || '').replace(/\D/g, '');
+        if (digits.length !== 6) return null;
+        const value = Number(digits);
+        if (!Number.isInteger(value) || value < 0 || value >= MAX_CODE_EXCLUSIVE) return null;
+        const portIdx = value % PORT_SLOTS;
+        const hostVal = Math.floor(value / PORT_SLOTS);
+        const d = hostVal % 256;
+        const subnetIdx = Math.floor(hostVal / 256);
+        const port = PORT_BASE + portIdx;
+        const prefix = subnetIdx < 256 ? ('192.168.' + subnetIdx) : EXTRA_PREFIXES[subnetIdx - 256];
+        if (!prefix) return null;
+        return { ip: prefix + '.' + d, port };
+      }
+
+      function formatSixDigits(raw) {
+        const d = (raw || '').replace(/\D/g, '').slice(0, 6);
+        return d.length > 3 ? (d.slice(0, 3) + ' ' + d.slice(3)) : d;
       }
 
       function parseTarget(input) {
-        const trimmed = (input || '').trim();
-        const ipMatch = trimmed.match(/^https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?/i) || trimmed.match(/^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?$/);
-        if (ipMatch) {
-          const octets = ipMatch[1].split('.').map(Number);
-          const port = Number(ipMatch[2] || 8080);
-          if (octets.length === 4 && octets.every(o => o >= 0 && o <= 255) && port >= 1 && port <= 65535) {
-            return { ip: ipMatch[1], port };
-          }
-          return null;
-        }
-        return decodeSyncCode(trimmed);
+        return decodeSyncCode(input);
       }
 
       async function safeCopy(text) {
@@ -913,19 +937,6 @@
         document.body.removeChild(ta);
         return ok;
       }
-
-      // --- Pairing Gate & Tabs ---
-      function setTab(which) {
-        const isSync = which === 'sync';
-        $('tabSync').classList.toggle('active', isSync);
-        $('tabRtc').classList.toggle('active', !isSync);
-        $('tabSync').setAttribute('aria-selected', isSync ? 'true' : 'false');
-        $('tabRtc').setAttribute('aria-selected', isSync ? 'false' : 'true');
-        $('paneSync').style.display = isSync ? 'block' : 'none';
-        $('paneRtc').style.display = isSync ? 'none' : 'block';
-      }
-      $('tabSync').onclick = () => setTab('sync');
-      $('tabRtc').onclick = () => setTab('rtc');
 
       function disconnectSession() {
         intentionalDisconnect = true;
@@ -1022,32 +1033,29 @@
       renderRecents();
 
       function updateSyncPreview() {
-        const raw = $('syncInput').value.trim();
+        const el = $('syncInput');
+        const formatted = formatSixDigits(el.value);
+        if (el.value !== formatted) el.value = formatted;
+        const raw = formatted.trim();
         const badge = $('decodedPreview');
-        if (/^LC1:/i.test(raw)) {
-          setTab('rtc');
-          $('offerInput').value = raw;
-          $('syncInput').value = '';
-          badge.textContent = '';
-          showMsg($('rtcMsg'), 'Room Offer detected — tap Generate Answer.', 'info');
-          return;
-        }
         if (!raw) {
           badge.textContent = '';
           badge.className = 'preview-pill';
-          $('openHttpBtn').style.display = 'none';
+          return;
+        }
+        const digits = raw.replace(/\D/g, '');
+        if (digits.length < 6) {
+          badge.textContent = digits.length + '/6 digits';
+          badge.className = 'preview-pill';
           return;
         }
         const target = parseTarget(raw);
         if (target) {
-          badge.textContent = `→ ${target.ip}:${target.port}`;
+          badge.textContent = 'Ready · WS (No P2P)';
           badge.className = 'preview-pill';
-          $('openHttpBtn').style.display = 'inline-block';
-          $('openHttpBtn').onclick = () => { location.href = `http://${target.ip}:${target.port}/watch`; };
         } else {
           badge.textContent = 'Invalid code';
           badge.className = 'preview-pill invalid';
-          $('openHttpBtn').style.display = 'none';
         }
       }
       $('syncInput').addEventListener('input', updateSyncPreview);
@@ -1061,13 +1069,17 @@
       }
       function showHudTemporarily() {
         const hud = $('hud');
+        document.body.classList.remove('ui-idle');
         hud.style.opacity = '1';
         if (hudTimer) clearTimeout(hudTimer);
         if (currentMode !== 'IDLE' && pairGate.style.display === 'none') {
-          hudTimer = setTimeout(() => { hud.style.opacity = '0.28'; }, 3500);
+          hudTimer = setTimeout(() => {
+            document.body.classList.add('ui-idle');
+          }, 3500);
         }
       }
       document.addEventListener('mousemove', showHudTemporarily);
+      document.addEventListener('keydown', showHudTemporarily);
       document.addEventListener('touchstart', () => {
         showHudTemporarily();
         if (audioEnabled && audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
@@ -1538,16 +1550,140 @@
         loadCastSource(primaryUrl, directFull, isHls);
       }
 
-      function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody) {
+      let boardTickTimer = null;
+      let boardTypeTimer = null;
+      function fmtBoardClock(totalSec) {
+        const s = Math.max(0, Math.floor(totalSec));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const sec = s % 60;
+        const p2 = (n) => String(n).padStart(2, '0');
+        return h > 0 ? (h + ':' + p2(m) + ':' + p2(sec)) : (p2(m) + ':' + p2(sec));
+      }
+      function renderBoardStudio(cfg, fallbackTitle, fallbackBody) {
+        if (boardTickTimer) { clearInterval(boardTickTimer); boardTickTimer = null; }
+        if (boardTypeTimer) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
+        const c = cfg || {};
+        const bgStart = c.bgStart || '#074237';
+        const bgEnd = c.bgEnd || '#031410';
+        const accent = c.accent || '#01E1A4';
+        const textCol = c.textColor || '#ECFFF9';
+        const mutedCol = c.mutedColor || '#84D5BF';
+        castTextBoard.style.background = 'radial-gradient(circle at top, ' + bgStart + ' 0%, ' + bgEnd + ' 76%)';
+        castTextBoard.style.setProperty('--b-accent', accent);
+        castTextBoard.style.setProperty('--b-text', textCol);
+        castTextBoard.style.setProperty('--b-muted', mutedCol);
+        castTextBoard.className = '';
+        if ((c.alignment || 'CENTER') === 'LEFT') castTextBoard.classList.add('align-left');
+        const sz = (c.fontSize || 'STANDARD').toLowerCase();
+        if (sz !== 'standard') castTextBoard.classList.add('sz-' + sz);
+        const anim = (c.animation || 'FADE_IN').toUpperCase();
+        void castTextBoard.offsetWidth;
+        if (anim === 'FADE_IN') castTextBoard.classList.add('anim-fade');
+        else if (anim === 'SLIDE_UP') castTextBoard.classList.add('anim-slide');
+        else if (anim === 'PULSE_GLOW') castTextBoard.classList.add('anim-pulse');
+        else if (anim === 'MARQUEE') castTextBoard.classList.add('anim-marquee');
+        const badgeEl = document.getElementById('boardBadge');
+        const timerEl = document.getElementById('boardTimer');
+        const timerSubEl = document.getElementById('boardTimerSub');
+        const progressWrapEl = document.getElementById('boardProgressWrap');
+        const progressBarEl = document.getElementById('boardProgressBar');
+        const footerEl = document.getElementById('boardFooter');
+        const cornerEl = document.getElementById('boardCornerClock');
+        const badgeTxt = (c.badge || '').trim();
+        badgeEl.textContent = badgeTxt;
+        badgeEl.style.display = badgeTxt ? 'inline-block' : 'none';
+        const titleTxt = (typeof c.title === 'string' ? c.title : (fallbackTitle || '')).trim();
+        castBoardTitle.textContent = titleTxt;
+        castBoardTitle.style.display = titleTxt ? 'block' : 'none';
+        const bodyTxt = typeof c.body === 'string' ? c.body : (fallbackBody || '');
+        if (anim === 'TYPEWRITER' && bodyTxt.length > 0) {
+          castBoardBody.textContent = '';
+          let ti = 0;
+          boardTypeTimer = setInterval(() => {
+            ti++;
+            castBoardBody.textContent = bodyTxt.slice(0, ti);
+            if (ti >= bodyTxt.length) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
+          }, 28);
+        } else {
+          castBoardBody.textContent = bodyTxt;
+        }
+        castBoardBody.style.display = bodyTxt ? 'block' : 'none';
+        const footerTxt = (c.footer || '').trim();
+        footerEl.textContent = footerTxt;
+        footerEl.style.display = footerTxt ? 'block' : 'none';
+        const tm = (c.timerMode || 'NONE').toUpperCase();
+        const isCountdown = tm === 'COUNTDOWN' || tm === 'COUNTDOWN_TO_TIME';
+        const showCorner = !!c.showClockCorner && tm !== 'CLOCK';
+        const showBar = isCountdown && c.showProgressBar !== false;
+        const useWarn = c.timerWarnings !== false;
+        const allowOt = !!c.allowOvertime;
+        const finishedTxt = (c.timerFinishedText || "Time's Up!").trim();
+        const totalDurSec = Math.max(1, Number(c.countdownDurationSec || 300));
+        cornerEl.style.display = showCorner ? 'block' : 'none';
+        timerEl.style.display = tm !== 'NONE' ? 'block' : 'none';
+        timerEl.className = '';
+        timerSubEl.style.display = (tm === 'COUNTDOWN_TO_TIME' && c.targetTimeLabel) ? 'block' : 'none';
+        timerSubEl.textContent = c.targetTimeLabel ? ('UNTIL ' + c.targetTimeLabel) : '';
+        progressWrapEl.style.display = showBar ? 'block' : 'none';
+        const updateTimers = () => {
+          const now = Date.now();
+          if (showCorner) {
+            cornerEl.textContent = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          }
+          if (tm === 'CLOCK') {
+            timerEl.className = '';
+            timerEl.textContent = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          } else if (isCountdown) {
+            let rem = 0;
+            if (c.timerRunning && c.timerEndEpochMs > 0) {
+              rem = (c.timerEndEpochMs - now) / 1000;
+            } else {
+              rem = Number(c.timerPausedRemainingSec || c.countdownDurationSec || 0);
+            }
+            if (rem <= 0) {
+              timerEl.textContent = allowOt ? ('-' + fmtBoardClock(Math.floor(Math.abs(rem)))) : (finishedTxt || '00:00');
+              timerEl.className = useWarn ? 'urgent' : '';
+              if (showBar) { progressBarEl.style.width = '0%'; progressBarEl.style.backgroundColor = useWarn ? '#FF3B30' : accent; }
+            } else {
+              timerEl.textContent = fmtBoardClock(Math.ceil(rem));
+              if (useWarn && rem <= 15) {
+                timerEl.className = 'urgent';
+                if (showBar) progressBarEl.style.backgroundColor = '#FF3B30';
+              } else if (useWarn && rem <= 60) {
+                timerEl.className = 'warn';
+                if (showBar) progressBarEl.style.backgroundColor = '#FACC15';
+              } else {
+                timerEl.className = '';
+                if (showBar) progressBarEl.style.backgroundColor = accent;
+              }
+              if (showBar) {
+                const pct = Math.max(0, Math.min(100, (rem / totalDurSec) * 100));
+                progressBarEl.style.width = pct.toFixed(2) + '%';
+              }
+            }
+          } else if (tm === 'STOPWATCH') {
+            timerEl.className = '';
+            if (c.timerRunning && c.timerStartEpochMs > 0) {
+              timerEl.textContent = fmtBoardClock((now - c.timerStartEpochMs) / 1000);
+            } else {
+              timerEl.textContent = fmtBoardClock(c.timerPausedRemainingSec || 0);
+            }
+          }
+        };
+        updateTimers();
+        if (showCorner || tm !== 'NONE') boardTickTimer = setInterval(updateTimers, 500);
+        castTextBoard.style.display = 'flex';
+      }
+
+      function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig) {
         const safeKind = (kind || 'VIDEO').toUpperCase();
         currentCastKind = safeKind;
         showBanner('');
         if (safeKind === 'TEXT') {
           hideAllCastMedia(false);
           unmuteOverlay.style.display = 'none';
-          castBoardTitle.textContent = boardTitle || title || 'LanCast Board';
-          castBoardBody.textContent = boardBody || '';
-          castTextBoard.style.display = 'flex';
+          renderBoardStudio(boardConfig, boardTitle || title || 'LanCast Board', boardBody || '');
           currentCastUrl = '';
           return;
         }
@@ -1632,11 +1768,12 @@
             currentCastUrl = ''; currentCastKey = ''; currentCastProxyUrl = ''; currentCastDirectUrl = '';
             hideAllCastMedia(false);
             standby.style.display = 'none'; titleToast.style.display = 'none';
-            const wantMjpeg = transportPreference === 'MJPEG_LEGACY' || (!hasRtc && transportPreference !== 'WEBRTC_ONLY');
+            // Default to WebSocket + MJPEG on the Netlify receiver so networks that block P2P/WebRTC work immediately with zero stall.
+            const wantMjpeg = transportPreference !== 'WEBRTC_ONLY' || !hasRtc;
             switchTransport(wantMjpeg ? 'MJPEG' : 'WEBRTC');
             if (!audioEnabled) unmuteOverlay.style.display = 'block';
             showHudTemporarily();
-          } else if (transportPreference === 'MJPEG_LEGACY' && activeTransport !== 'MJPEG') {
+          } else if (transportPreference !== 'WEBRTC_ONLY' && activeTransport !== 'MJPEG') {
             switchTransport('MJPEG');
           } else if (transportPreference === 'WEBRTC_ONLY' && activeTransport !== 'WEBRTC') {
             switchTransport('WEBRTC');
@@ -1652,12 +1789,13 @@
           const target = d.castStreamUrl || '';
           const normalizedProxy = resolveCastUrl(target);
           const directTarget = d.castDirectUrl || '';
+          const bCfg = d.castBoardConfig || null;
           const nextKey = castKind === 'TEXT'
-            ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || ''))
+            ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || '') + '|' + (bCfg ? JSON.stringify(bCfg) : ''))
             : (castKind + '|' + normalizedProxy + '|' + directTarget);
           if (currentCastKey !== nextKey) {
             currentCastKey = nextKey;
-            startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '');
+            startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg);
           }
           if (d.castTitle && castKind !== 'TEXT') { titleToast.textContent = d.castTitle; titleToast.style.display = 'block'; }
           else { titleToast.style.display = 'none'; }
@@ -1681,66 +1819,24 @@
         }
       }
 
-      // --- Mode 1: Sync Code LAN Pairing ---
-      async function connectLan() {
-        const raw = $('syncInput').value.trim();
+      // --- Direct WebSocket-Only 6-Digit Pairing ---
+      function connectLan() {
+        const raw = formatSixDigits($('syncInput').value);
+        $('syncInput').value = raw;
         const target = parseTarget(raw);
         if (!target) {
-          showMsg($('syncMsg'), 'Enter a valid 10-char Sync Code or IP:Port.', 'err');
+          showMsg($('syncMsg'), 'Enter a valid 6-digit Pairing Code from LanCast.', 'err');
           return;
         }
         activeIp = target.ip; activePort = target.port;
         activeBase = `http://${target.ip}:${target.port}`;
         intentionalDisconnect = false; reconnectAttempt = 0;
-        $('openHttpBtn').style.display = 'inline-block';
-        $('openHttpBtn').onclick = () => { location.href = `${activeBase}/watch`; };
+        sessionMode = 'LAN';
+        diagCapsSent = false;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         $('connectBtn').disabled = true;
-        showMsg($('syncMsg'), `Pairing with ${activeBase}…`, 'info');
-        try {
-          const ctrl = new AbortController();
-          const to = setTimeout(() => ctrl.abort(), 5000);
-          const res = await fetch(`${activeBase}/api/pair`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: ctrl.signal,
-            body: JSON.stringify({ pin: $('pinInput').value.trim(), cid: clientId, deviceClass, name: clientName })
-          });
-          clearTimeout(to);
-          const data = await res.json();
-          if (!res.ok || !data.ok) {
-            showMsg($('syncMsg'), data.error || 'Pairing rejected. Check PIN.', 'err');
-            return;
-          }
-          sessionToken = data.token || '';
-          sessionMode = 'LAN';
-          diagCapsSent = false;
-          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-          saveRecent(raw);
-          requestWakeLock();
-          hidePairGate();
-          applyState(data);
-          connectLanWs();
-          clearInterval(pollTimer); clearInterval(heartbeatTimer);
-          pollTimer = setInterval(pollLanStatus, 2500);
-          heartbeatTimer = setInterval(() => {
-            sendWsJson({ type: 'ping', ts: Date.now(), rtt: rttMs || -1 });
-            if (currentMode === 'LIVE' && audioEnabled && Date.now() - lastAudioPktAt > 2500) {
-              if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-              startAudioHttpFallback();
-            }
-            if (currentMode === 'CASTING' && (currentCastKind === 'VIDEO' || currentCastKind === 'AUDIO')) {
-              const el = getActiveMediaEl();
-              if (!isNaN(el.duration) && el.duration > 0) {
-                sendWsJson({ type: 'progress', position: Math.floor(el.currentTime || 0), duration: Math.floor(el.duration || 0), paused: el.paused });
-              }
-            }
-          }, 3000);
-        } catch (e) {
-          const mixed = location.protocol === 'https:';
-          showMsg($('syncMsg'), mixed ? 'Blocked by HTTPS→HTTP browser policy. Tap Local /watch or use Room Code.' : `Could not reach ${activeBase}. Check Wi-Fi.`, mixed ? 'warn' : 'err');
-        } finally {
-          $('connectBtn').disabled = false;
-        }
+        showMsg($('syncMsg'), 'Connecting via WebSocket…', 'info');
+        connectLanWs($('pinInput').value.trim(), true, raw);
       }
       $('connectBtn').onclick = connectLan;
 
@@ -1755,20 +1851,54 @@
           statusBadge.className = 'hud-pill reconnecting';
           if (audioEnabled) startAudioHttpFallback();
         }
-        reconnectTimer = setTimeout(() => { reconnectTimer = null; connectLanWs(); }, delayMs);
+        reconnectTimer = setTimeout(() => { reconnectTimer = null; connectLanWs($('pinInput').value.trim(), false, ''); }, delayMs);
       }
 
-      function connectLanWs() {
+      function connectLanWs(pinValue, isInitialPair, recentLabel) {
         if (intentionalDisconnect || !activeIp) return;
         if (ws) { try { ws.close(); } catch (e) {} }
         const reFlag = wsConnectedOnce ? '&re=1' : '';
-        const wsUrl = `ws://${activeIp}:${activePort}/ws?cid=${encodeURIComponent(clientId)}&dc=${deviceClass}&name=${encodeURIComponent(clientName)}${reFlag}${tokParam('&')}`;
+        const pinParam = (!sessionToken && pinValue) ? ('&pin=' + encodeURIComponent(pinValue)) : '';
+        const wsUrl = `ws://${activeIp}:${activePort}/ws?cid=${encodeURIComponent(clientId)}&dc=${deviceClass}&name=${encodeURIComponent(clientName)}${reFlag}${tokParam('&')}${pinParam}`;
+        let opened = false;
+        const connectTimeout = isInitialPair ? setTimeout(() => {
+          if (!opened) {
+            try { ws.close(); } catch (e) {}
+            $('connectBtn').disabled = false;
+            const mixed = location.protocol === 'https:';
+            showMsg($('syncMsg'), mixed
+              ? 'Could not open WebSocket (HTTPS→ws:// may be blocked). Allow insecure content in browser settings or verify Wi-Fi.'
+              : 'Could not reach host over WebSocket. Double-check the 6-digit code and Wi-Fi.', mixed ? 'warn' : 'err');
+          }
+        }, 5500) : null;
         try {
           ws = new WebSocket(wsUrl);
           ws.binaryType = 'arraybuffer';
           ws.onopen = () => {
+            opened = true;
+            if (connectTimeout) clearTimeout(connectTimeout);
             wsConnectedOnce = true; reconnectAttempt = 0; disconnectGraceStart = 0;
             stopAudioHttpFallback(); showBanner('');
+            $('connectBtn').disabled = false;
+            if (isInitialPair) {
+              if (recentLabel) saveRecent(recentLabel);
+              requestWakeLock();
+              hidePairGate();
+              clearInterval(heartbeatTimer);
+              heartbeatTimer = setInterval(() => {
+                sendWsJson({ type: 'ping', ts: Date.now(), rtt: rttMs || -1 });
+                if (currentMode === 'LIVE' && audioEnabled && Date.now() - lastAudioPktAt > 2500) {
+                  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+                  startAudioHttpFallback();
+                }
+                if (currentMode === 'CASTING' && (currentCastKind === 'VIDEO' || currentCastKind === 'AUDIO')) {
+                  const el = getActiveMediaEl();
+                  if (!isNaN(el.duration) && el.duration > 0) {
+                    sendWsJson({ type: 'progress', position: Math.floor(el.currentTime || 0), duration: Math.floor(el.duration || 0), paused: el.paused });
+                  }
+                }
+              }, 3000);
+            }
             sendWsJson({ type: 'hello', deviceClass, name: clientName, transport: activeTransport === 'WEBRTC' ? 'WebRTC' : 'MJPEG' });
             sendWsJson({ type: 'ping', ts: Date.now(), rtt: rttMs || -1 });
             if (diagnosticsEnabled) sendCapsLogIfNeeded();
@@ -1776,6 +1906,7 @@
           ws.onmessage = async (ev) => {
             if (ev.data instanceof ArrayBuffer) { playHeaderedPcm(ev.data); return; }
             let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+            if (msg.sessionToken) sessionToken = msg.sessionToken;
             if (msg.type === 'command') {
               const el = getActiveMediaEl();
               if (msg.action === 'play') el.play().catch(() => {});
@@ -1809,110 +1940,6 @@
         } catch (e) { scheduleReconnect(); }
       }
 
-      async function pollLanStatus() {
-        if (sessionMode !== 'LAN' || !activeBase) return;
-        try {
-          const res = await fetch(activeBase + '/api/status' + tokParam('?'), { cache: 'no-store' });
-          if (res.ok) applyState(await res.json());
-        } catch (e) {
-          if (currentMode !== 'IDLE') {
-            if (!disconnectGraceStart) disconnectGraceStart = Date.now();
-            if (Math.floor((Date.now() - disconnectGraceStart) / 1000) > graceWindowSec) {
-              currentMode = 'IDLE'; stopWebRtc(); stopOffloadLoop(); stopAudioHttpFallback();
-              screenFeed.style.display = 'none'; hideAllCastMedia(false);
-              if (pairGate.style.display === 'none') standby.style.display = 'flex';
-              statusLabel.textContent = 'IDLE'; statusBadge.className = 'hud-pill';
-            }
-          }
-        }
-      }
-
-      // --- Mode 2: Serverless Compressed WebRTC Room Code (LC1:) ---
-      $('stunSelect').onchange = () => { $('customStunInput').style.display = $('stunSelect').value === 'custom' ? 'block' : 'none'; };
-      function getIceServers() {
-        const v = $('stunSelect').value;
-        if (v === 'lan') return [];
-        if (v === 'cloudflare') return [{ urls: 'stun:stun.cloudflare.com:3478' }];
-        if (v === 'custom') { const c = $('customStunInput').value.trim(); return c ? [{ urls: c }] : []; }
-        return [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
-      }
-      async function decompressToken(tok) {
-        if (!canCompress) throw new Error('Browser lacks CompressionStream support.');
-        const clean = tok.trim().replace(/^LC1:/i, '').replace(/-/g, '+').replace(/_/g, '/');
-        const pad = clean + '='.repeat((4 - clean.length % 4) % 4);
-        const bin = Uint8Array.from(atob(pad), c => c.charCodeAt(0));
-        return await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-      }
-      async function compressToken(str) {
-        if (!canCompress) throw new Error('Browser lacks CompressionStream support.');
-        const buf = new Uint8Array(await new Response(new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
-        let s = ''; for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
-        return 'LC1:' + btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      }
-      $('pasteOfferBtn').onclick = async () => {
-        try {
-          const txt = await navigator.clipboard.readText();
-          if (txt) { $('offerInput').value = txt.trim(); showMsg($('rtcMsg'), 'Offer pasted — tap Generate Answer.', 'info'); }
-        } catch (e) { showMsg($('rtcMsg'), 'Press Ctrl+V / long-press to paste.', 'warn'); }
-      };
-      $('genAnswerBtn').onclick = async () => {
-        const raw = $('offerInput').value.trim();
-        if (!raw) { showMsg($('rtcMsg'), 'Paste the LC1:... Offer Code first.', 'err'); return; }
-        if (!hasRtc) { showMsg($('rtcMsg'), 'WebRTC unavailable in this browser.', 'err'); return; }
-        $('genAnswerBtn').disabled = true;
-        showMsg($('rtcMsg'), 'Gathering ICE candidates…', 'info');
-        try {
-          const offerObj = JSON.parse(await decompressToken(raw));
-          if (!offerObj || typeof offerObj.sdp !== 'string') throw new Error('Invalid Offer Code.');
-          if (rtcPc) { try { rtcPc.close(); } catch (e) {} }
-          const localPc = new RTCPeerConnection({ iceServers: getIceServers() });
-          rtcPc = localPc;
-          const iceList = [];
-          localPc.onicecandidate = (ev) => {
-            if (rtcPc === localPc && ev.candidate) {
-              iceList.push({ candidate: ev.candidate.candidate, sdpMid: ev.candidate.sdpMid || '0', sdpMLineIndex: ev.candidate.sdpMLineIndex || 0 });
-              $('iceCountBadge').textContent = `${iceList.length} ICE`;
-            }
-          };
-          localPc.ontrack = (ev) => {
-            if (rtcPc !== localPc) return;
-            sessionMode = 'P2P'; currentMode = 'LIVE'; activeTransport = 'WEBRTC';
-            rtcVideo.srcObject = ev.streams && ev.streams[0] ? ev.streams[0] : new MediaStream([ev.track]);
-            hidePairGate(); standby.style.display = 'none'; rtcVideo.style.display = 'block';
-            rtcVideo.play().catch(() => {});
-            statusLabel.textContent = 'LIVE'; statusBadge.className = 'hud-pill live';
-            updateHudMeta(); requestWakeLock();
-          };
-          await localPc.setRemoteDescription({ type: 'offer', sdp: offerObj.sdp });
-          if (Array.isArray(offerObj.ice)) {
-            for (const c of offerObj.ice) await localPc.addIceCandidate(c).catch(() => {});
-          }
-          await localPc.setLocalDescription(await localPc.createAnswer());
-          await new Promise((resolve) => {
-            const t = setTimeout(resolve, 1600);
-            localPc.addEventListener('icegatheringstatechange', () => {
-              if (localPc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
-            });
-          });
-          if (rtcPc !== localPc) return;
-          const ansToken = await compressToken(JSON.stringify({ type: 'answer', sdp: localPc.localDescription.sdp, ice: iceList }));
-          $('answerOut').value = ansToken;
-          $('answerWrap').style.display = 'block';
-          showMsg($('rtcMsg'), 'Copy Answer Code back into LanCast Settings → Netlify Fallback.', 'info');
-        } catch (e) {
-          showMsg($('rtcMsg'), 'Could not decode Offer: ' + (e.message || e), 'err');
-        } finally { $('genAnswerBtn').disabled = false; }
-      };
-      $('copyAnswerBtn').onclick = async () => {
-        const ok = await safeCopy($('answerOut').value);
-        showMsg($('rtcMsg'), ok ? 'Answer Code copied!' : 'Copy manually from the box above.', ok ? 'info' : 'warn');
-      };
-      $('resetRtcBtn').onclick = () => {
-        if (sessionMode === 'P2P') { disconnectSession(); }
-        else if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
-        $('offerInput').value = ''; $('answerOut').value = ''; $('answerWrap').style.display = 'none'; $('rtcMsg').textContent = ''; $('iceCountBadge').textContent = '';
-      };
-
       // --- Keyboard Shortcuts ---
       document.addEventListener('keydown', (e) => {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -1930,17 +1957,13 @@
         }
       });
 
-      // --- Deep-Link Bootstrap (?code=, ?pin=, ?auto=1, #offer=) ---
+      // --- Deep-Link Bootstrap (?code=, ?pin=, ?auto=1) ---
       const qs = new URLSearchParams(location.search);
       if (qs.get('pin')) $('pinInput').value = qs.get('pin').slice(0, 6);
       if (qs.get('code')) {
-        $('syncInput').value = qs.get('code');
+        $('syncInput').value = formatSixDigits(qs.get('code'));
         updateSyncPreview();
         if (qs.get('auto') === '1') setTimeout(connectLan, 180);
-      }
-      if (location.hash.startsWith('#offer=')) {
-        const tok = decodeURIComponent(location.hash.slice(7));
-        if (tok) { setTab('rtc'); $('offerInput').value = tok; showMsg($('rtcMsg'), 'Offer loaded from link.', 'info'); }
       }
     })();
   </script>

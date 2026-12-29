@@ -706,9 +706,7 @@ fun SettingsScreen(
                     androidx.compose.foundation.Image(
                         painter = painterResource(R.drawable.ic_lancast_logo),
                         contentDescription = "LanCast logo",
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
+                        modifier = Modifier.size(28.dp),
                     )
                     Text(
                         text = "About LanCast",

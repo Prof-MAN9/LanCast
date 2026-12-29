@@ -238,7 +238,7 @@ fun ScreenStreamScreen(
                             .background(cs.surfaceContainerHighest)
                             .clickable {
                                 copyToClipboard(context, state.telemetry.syncCode)
-                                onCopyUrl("Copied Sync Code ${state.telemetry.syncCode}")
+                                onCopyUrl("Copied Pairing Code ${state.telemetry.syncCode}")
                             }
                             .heightIn(min = 48.dp)
                             .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -251,7 +251,7 @@ fun ScreenStreamScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "NETLIFY SYNC CODE",
+                                text = "PAIRING CODE",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
                             )

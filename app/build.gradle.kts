@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.lancast.xktqvb"
     minSdk = 24
     targetSdk = 37
-    versionCode = 7
-    versionName = "7.0"
+    versionCode = 9
+    versionName = "9.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -68,6 +68,12 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  packaging {
+    jniLibs {
+      // Required so embedded yt-dlp Python archives extract cleanly to nativeLibraryDir.
+      useLegacyPackaging = true
+    }
   }
   // Opt-in ABI splits for on-demand releases (does not affect normal builds or Play bundles).
   if (providers.gradleProperty("enableAbiSplits").orNull == "true") {
@@ -140,6 +146,7 @@ dependencies {
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)
   implementation(libs.stream.webrtc)
+  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

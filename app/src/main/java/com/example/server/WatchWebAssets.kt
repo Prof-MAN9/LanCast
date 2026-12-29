@@ -13,9 +13,9 @@ package com.example.server
 object WatchWebAssets {
 
     const val FAVICON_SVG =
-        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="24" fill="#043730"/><rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/><circle cx="65" cy="41" r="6.6" fill="#01E1A4"/><path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/></svg>"""
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g transform="translate(50 50) scale(1.22) translate(-50 -50)"><rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/><circle cx="65" cy="41" r="6.6" fill="#01E1A4"/><path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/></g></svg>"""
 
-    private const val LOGO_IMG_TAG = """<img src="/favicon.svg" alt="LanCast" style="width:100%;height:100%;border-radius:inherit;display:block"/>"""
+    private const val LOGO_IMG_TAG = """<img src="/favicon.svg" alt="LanCast" style="width:100%;height:100%;display:block"/>"""
 
     fun buildStudioHomeHtml(
         localIp: String,
@@ -71,7 +71,7 @@ object WatchWebAssets {
       gap: 10px;
     }
     .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-mark { width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0; box-shadow: 0 6px 20px rgba(1, 225, 164, 0.22); }
+    .brand-mark { width: 42px; height: 42px; flex-shrink: 0; }
     h1 { font-size: 25px; letter-spacing: -0.025em; }
     h1 span { color: var(--accent); }
     .badge {
@@ -136,7 +136,7 @@ object WatchWebAssets {
       <span class="mono">$localIp:$port</span>
     </div>
     <div class="meta">
-      <span style="color:var(--muted)">Sync Code</span>
+      <span style="color:var(--muted)">Pairing Code</span>
       <span id="syncCode" class="mono accent">$syncCode</span>
     </div>
     <div class="meta">
@@ -297,29 +297,90 @@ object WatchWebAssets {
       align-items: center;
       justify-content: center;
       text-align: center;
-      padding: 72px 8vw 56px;
-      background: radial-gradient(circle at top, #132c27 0%, #0b1110 72%);
-      overflow-y: auto;
+      padding: 72px 8vw 64px;
+      background: radial-gradient(circle at top, #074237 0%, #031410 75%);
+      overflow: hidden;
       user-select: text;
+      --b-accent: #01E1A4;
+      --b-text: #ECFFF9;
+      --b-muted: #84D5BF;
     }
-    #castBoardTitle {
-      color: var(--accent);
-      font-size: clamp(14px, 1.9vw, 22px);
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+    #castTextBoard.align-left { align-items: flex-start; text-align: left; }
+    #boardCornerClock {
+      position: absolute; top: 22px; right: 28px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(16px, 2vw, 26px); font-weight: 700;
+      color: var(--b-muted); display: none; opacity: 0.9;
+    }
+    #boardBadge {
+      display: none; padding: 6px 16px; border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(11px, 1.3vw, 15px); font-weight: 800; letter-spacing: 0.14em;
+      text-transform: uppercase; color: var(--b-accent);
+      background: rgba(255,255,255,0.08); border: 1.5px solid var(--b-accent);
       margin-bottom: 18px;
-      max-width: 960px;
+    }
+    #boardTimer {
+      display: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 900; letter-spacing: 0.04em; color: var(--b-accent);
+      font-size: clamp(46px, 9.5vw, 128px); line-height: 1.05;
+      margin-bottom: 6px; font-variant-numeric: tabular-nums;
+      text-shadow: 0 8px 32px rgba(0,0,0,0.35);
+      transition: color 0.3s ease;
+    }
+    #boardTimerSub {
+      display: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(12px, 1.5vw, 18px); font-weight: 700; letter-spacing: 0.12em;
+      text-transform: uppercase; color: var(--b-muted); margin-bottom: 14px; opacity: 0.9;
+    }
+    #boardProgressWrap {
+      display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 8px;
+      background: rgba(255,255,255,0.12); z-index: 12;
+    }
+    #boardProgressBar {
+      height: 100%; width: 100%; background: var(--b-accent);
+      transition: width 0.45s linear, background-color 0.3s ease;
+    }
+    #boardTimer.warn { color: #FACC15 !important; }
+    #boardTimer.urgent { color: #FF3B30 !important; animation: bPulse 1s ease-in-out infinite; }
+    #castBoardTitle {
+      color: var(--b-text);
+      font-size: clamp(28px, 5vw, 68px);
+      font-weight: 900;
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+      margin-bottom: 16px;
+      max-width: 1120px;
     }
     #castBoardBody {
-      color: var(--text);
-      font-size: clamp(22px, 3.8vw, 48px);
+      color: var(--b-muted);
+      font-size: clamp(18px, 2.8vw, 38px);
       font-weight: 600;
-      line-height: 1.36;
+      line-height: 1.38;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
-      max-width: 980px;
+      max-width: 1020px;
     }
+    #boardFooter {
+      display: none; margin-top: 24px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: clamp(12px, 1.4vw, 18px); color: var(--b-muted); opacity: 0.85;
+    }
+    #castTextBoard.sz-compact #castBoardTitle { font-size: clamp(22px, 3.2vw, 44px); }
+    #castTextBoard.sz-compact #castBoardBody { font-size: clamp(15px, 1.9vw, 24px); }
+    #castTextBoard.sz-large #castBoardTitle { font-size: clamp(34px, 6.2vw, 84px); }
+    #castTextBoard.sz-large #castBoardBody { font-size: clamp(22px, 3.4vw, 46px); }
+    #castTextBoard.sz-jumbo #castBoardTitle { font-size: clamp(42px, 8vw, 108px); }
+    #castTextBoard.sz-jumbo #castBoardBody { font-size: clamp(24px, 3.9vw, 52px); }
+    @keyframes bFadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes bSlideUp { from { opacity: 0; transform: translateY(34px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes bPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.03); opacity: 0.9; } }
+    @keyframes bMarquee { from { transform: translateX(100vw); } to { transform: translateX(-100%); } }
+    #castTextBoard.anim-fade #boardInner { animation: bFadeIn 0.7s ease-out both; }
+    #castTextBoard.anim-slide #boardInner { animation: bSlideUp 0.65s cubic-bezier(0.2, 0.85, 0.25, 1) both; }
+    #castTextBoard.anim-pulse #boardTimer, #castTextBoard.anim-pulse #boardBadge { animation: bPulse 2.4s ease-in-out infinite; }
+    #castTextBoard.anim-marquee #castBoardBody { white-space: nowrap; max-width: none; display: inline-block; animation: bMarquee 16s linear infinite; }
+    #boardInner { width: 100%; max-width: 1180px; display: flex; flex-direction: column; align-items: inherit; }
     #castPdfFrame {
       position: absolute;
       inset: 0;
@@ -365,17 +426,12 @@ object WatchWebAssets {
       display: none;
     }
     .mark {
-      width: 60px;
-      height: 60px;
-      border-radius: 17px;
-      background: #043730;
-      border: 1.5px solid rgba(1, 225, 164, 0.45);
-      box-shadow: 0 10px 28px rgba(1, 225, 164, 0.22);
+      width: 64px;
+      height: 64px;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 18px;
-      overflow: hidden;
+      margin-bottom: 16px;
     }
     h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px; }
     p.sub { color: var(--muted); font-size: 14px; line-height: 1.45; }
@@ -407,6 +463,7 @@ object WatchWebAssets {
       font-weight: 800;
       cursor: pointer;
     }
+    body.ui-idle { cursor: none; }
     #hud {
       position: fixed;
       top: 14px; left: 14px; right: 14px;
@@ -414,9 +471,13 @@ object WatchWebAssets {
       align-items: center;
       justify-content: space-between;
       z-index: 20;
-      transition: opacity 0.3s ease;
+      transition: opacity 0.45s ease;
       gap: 8px;
       flex-wrap: wrap;
+    }
+    body.ui-idle #hud, body.ui-idle #titleToast {
+      opacity: 0 !important;
+      pointer-events: none;
     }
     .hud-pill {
       display: inline-flex;
@@ -497,6 +558,7 @@ object WatchWebAssets {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      transition: opacity 0.45s ease;
     }
   </style>
 </head>
@@ -518,8 +580,16 @@ object WatchWebAssets {
       <audio id="castAudio" controls autoplay preload="auto"></audio>
     </div>
     <div id="castTextBoard">
-      <div id="castBoardTitle"></div>
-      <div id="castBoardBody"></div>
+      <div id="boardCornerClock"></div>
+      <div id="boardInner">
+        <div id="boardBadge"></div>
+        <div id="boardTimer"></div>
+        <div id="boardTimerSub"></div>
+        <div id="castBoardTitle"></div>
+        <div id="castBoardBody"></div>
+        <div id="boardFooter"></div>
+      </div>
+      <div id="boardProgressWrap"><div id="boardProgressBar"></div></div>
     </div>
     <iframe id="castPdfFrame" title="Cast document"></iframe>
     <a id="castPdfOpen" target="_blank" rel="noopener noreferrer">Open PDF in Tab</a>
@@ -751,6 +821,8 @@ object WatchWebAssets {
         castImage.style.display = 'none';
         castImage.removeAttribute('src');
       }
+      if (boardTickTimer) { clearInterval(boardTickTimer); boardTickTimer = null; }
+      if (boardTypeTimer) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
       castTextBoard.style.display = 'none';
       castPdfFrame.style.display = 'none';
       castPdfFrame.removeAttribute('src');
@@ -807,13 +879,17 @@ object WatchWebAssets {
 
     function showHudTemporarily() {
       const hud = document.getElementById('hud');
+      document.body.classList.remove('ui-idle');
       hud.style.opacity = '1';
       if (hudTimer) clearTimeout(hudTimer);
-      if (currentMode !== 'IDLE') {
-        hudTimer = setTimeout(() => { hud.style.opacity = '0.28'; }, 3500);
+      if (currentMode !== 'IDLE' && pinGate.style.display === 'none') {
+        hudTimer = setTimeout(() => {
+          document.body.classList.add('ui-idle');
+        }, 3500);
       }
     }
     document.addEventListener('mousemove', showHudTemporarily);
+    document.addEventListener('keydown', showHudTemporarily);
     document.addEventListener('touchstart', () => {
       showHudTemporarily();
       if (audioEnabled && audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
@@ -1356,16 +1432,144 @@ object WatchWebAssets {
       loadCastSource(normalizedProxy || currentCastDirectUrl, currentCastDirectUrl, isHls);
     }
 
-    function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody) {
+    let boardTickTimer = null;
+    let boardTypeTimer = null;
+    function fmtBoardClock(totalSec) {
+      const s = Math.max(0, Math.floor(totalSec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = s % 60;
+      const p2 = (n) => String(n).padStart(2, '0');
+      return h > 0 ? (h + ':' + p2(m) + ':' + p2(sec)) : (p2(m) + ':' + p2(sec));
+    }
+    function renderBoardStudio(cfg, fallbackTitle, fallbackBody) {
+      if (boardTickTimer) { clearInterval(boardTickTimer); boardTickTimer = null; }
+      if (boardTypeTimer) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
+      const c = cfg || {};
+      const bgStart = c.bgStart || '#074237';
+      const bgEnd = c.bgEnd || '#031410';
+      const accent = c.accent || '#01E1A4';
+      const textCol = c.textColor || '#ECFFF9';
+      const mutedCol = c.mutedColor || '#84D5BF';
+      castTextBoard.style.background = 'radial-gradient(circle at top, ' + bgStart + ' 0%, ' + bgEnd + ' 76%)';
+      castTextBoard.style.setProperty('--b-accent', accent);
+      castTextBoard.style.setProperty('--b-text', textCol);
+      castTextBoard.style.setProperty('--b-muted', mutedCol);
+      castTextBoard.className = '';
+      if ((c.alignment || 'CENTER') === 'LEFT') castTextBoard.classList.add('align-left');
+      const sz = (c.fontSize || 'STANDARD').toLowerCase();
+      if (sz !== 'standard') castTextBoard.classList.add('sz-' + sz);
+      const anim = (c.animation || 'FADE_IN').toUpperCase();
+      void castTextBoard.offsetWidth;
+      if (anim === 'FADE_IN') castTextBoard.classList.add('anim-fade');
+      else if (anim === 'SLIDE_UP') castTextBoard.classList.add('anim-slide');
+      else if (anim === 'PULSE_GLOW') castTextBoard.classList.add('anim-pulse');
+      else if (anim === 'MARQUEE') castTextBoard.classList.add('anim-marquee');
+      const badgeEl = document.getElementById('boardBadge');
+      const timerEl = document.getElementById('boardTimer');
+      const timerSubEl = document.getElementById('boardTimerSub');
+      const progressWrapEl = document.getElementById('boardProgressWrap');
+      const progressBarEl = document.getElementById('boardProgressBar');
+      const footerEl = document.getElementById('boardFooter');
+      const cornerEl = document.getElementById('boardCornerClock');
+      const badgeTxt = (c.badge || '').trim();
+      badgeEl.textContent = badgeTxt;
+      badgeEl.style.display = badgeTxt ? 'inline-block' : 'none';
+      const titleTxt = (typeof c.title === 'string' ? c.title : (fallbackTitle || '')).trim();
+      castBoardTitle.textContent = titleTxt;
+      castBoardTitle.style.display = titleTxt ? 'block' : 'none';
+      const bodyTxt = typeof c.body === 'string' ? c.body : (fallbackBody || '');
+      if (anim === 'TYPEWRITER' && bodyTxt.length > 0) {
+        castBoardBody.textContent = '';
+        let ti = 0;
+        boardTypeTimer = setInterval(() => {
+          ti++;
+          castBoardBody.textContent = bodyTxt.slice(0, ti);
+          if (ti >= bodyTxt.length) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
+        }, 28);
+      } else {
+        castBoardBody.textContent = bodyTxt;
+      }
+      castBoardBody.style.display = bodyTxt ? 'block' : 'none';
+      const footerTxt = (c.footer || '').trim();
+      footerEl.textContent = footerTxt;
+      footerEl.style.display = footerTxt ? 'block' : 'none';
+      const tm = (c.timerMode || 'NONE').toUpperCase();
+      const isCountdown = tm === 'COUNTDOWN' || tm === 'COUNTDOWN_TO_TIME';
+      const showCorner = !!c.showClockCorner && tm !== 'CLOCK';
+      const showBar = isCountdown && c.showProgressBar !== false;
+      const useWarn = c.timerWarnings !== false;
+      const allowOt = !!c.allowOvertime;
+      const finishedTxt = (c.timerFinishedText || "Time's Up!").trim();
+      const totalDurSec = Math.max(1, Number(c.countdownDurationSec || 300));
+      cornerEl.style.display = showCorner ? 'block' : 'none';
+      timerEl.style.display = tm !== 'NONE' ? 'block' : 'none';
+      timerEl.className = '';
+      timerSubEl.style.display = (tm === 'COUNTDOWN_TO_TIME' && c.targetTimeLabel) ? 'block' : 'none';
+      timerSubEl.textContent = c.targetTimeLabel ? ('UNTIL ' + c.targetTimeLabel) : '';
+      progressWrapEl.style.display = showBar ? 'block' : 'none';
+      const updateTimers = () => {
+        const now = Date.now();
+        if (showCorner) {
+          cornerEl.textContent = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+        if (tm === 'CLOCK') {
+          timerEl.className = '';
+          timerEl.textContent = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        } else if (isCountdown) {
+          let rem = 0;
+          if (c.timerRunning && c.timerEndEpochMs > 0) {
+            rem = (c.timerEndEpochMs - now) / 1000;
+          } else {
+            rem = Number(c.timerPausedRemainingSec || c.countdownDurationSec || 0);
+          }
+          if (rem <= 0) {
+            if (allowOt) {
+              timerEl.textContent = '-' + fmtBoardClock(Math.floor(Math.abs(rem)));
+            } else {
+              timerEl.textContent = finishedTxt || '00:00';
+            }
+            timerEl.className = useWarn ? 'urgent' : '';
+            if (showBar) { progressBarEl.style.width = '0%'; progressBarEl.style.backgroundColor = useWarn ? '#FF3B30' : accent; }
+          } else {
+            timerEl.textContent = fmtBoardClock(Math.ceil(rem));
+            if (useWarn && rem <= 15) {
+              timerEl.className = 'urgent';
+              if (showBar) progressBarEl.style.backgroundColor = '#FF3B30';
+            } else if (useWarn && rem <= 60) {
+              timerEl.className = 'warn';
+              if (showBar) progressBarEl.style.backgroundColor = '#FACC15';
+            } else {
+              timerEl.className = '';
+              if (showBar) progressBarEl.style.backgroundColor = accent;
+            }
+            if (showBar) {
+              const pct = Math.max(0, Math.min(100, (rem / totalDurSec) * 100));
+              progressBarEl.style.width = pct.toFixed(2) + '%';
+            }
+          }
+        } else if (tm === 'STOPWATCH') {
+          timerEl.className = '';
+          if (c.timerRunning && c.timerStartEpochMs > 0) {
+            timerEl.textContent = fmtBoardClock((now - c.timerStartEpochMs) / 1000);
+          } else {
+            timerEl.textContent = fmtBoardClock(c.timerPausedRemainingSec || 0);
+          }
+        }
+      };
+      updateTimers();
+      if (showCorner || tm !== 'NONE') boardTickTimer = setInterval(updateTimers, 500);
+      castTextBoard.style.display = 'flex';
+    }
+
+    function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig) {
       const safeKind = (kind || 'VIDEO').toUpperCase();
       currentCastKind = safeKind;
       showBanner('');
       if (safeKind === 'TEXT') {
         hideAllCastMedia(false);
         unmuteOverlay.style.display = 'none';
-        castBoardTitle.textContent = boardTitle || title || 'LanCast Board';
-        castBoardBody.textContent = boardBody || '';
-        castTextBoard.style.display = 'flex';
+        renderBoardStudio(boardConfig, boardTitle || title || 'LanCast Board', boardBody || '');
         currentCastUrl = '';
         return;
       }
@@ -1502,12 +1706,13 @@ object WatchWebAssets {
         const target = d.castStreamUrl || '';
         const directTarget = d.castDirectUrl || '';
         const normalizedTarget = appendAuthToken(target);
+        const bCfg = d.castBoardConfig || null;
         const nextKey = castKind === 'TEXT'
-          ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || ''))
+          ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || '') + '|' + (bCfg ? JSON.stringify(bCfg) : ''))
           : (castKind + '|' + normalizedTarget + '|' + directTarget);
         if (currentCastKey !== nextKey) {
           currentCastKey = nextKey;
-          startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '');
+          startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg);
         }
         if (d.castTitle && castKind !== 'TEXT') {
           titleToast.textContent = d.castTitle;

@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.BoardConfig
+import com.example.model.BoardTimerMode
 import com.example.model.CastMediaKind
 import com.example.model.CastPlaybackState
 import com.example.model.CastQueueItem
@@ -345,6 +348,7 @@ fun ActiveNonVideoCastCard(
     onNext: () -> Unit,
     onToggleLoop: () -> Unit,
     onStopCast: () -> Unit,
+    onAdjustBoardTimer: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -404,15 +408,67 @@ fun ActiveNonVideoCastCard(
             }
         }
 
-        if (playback.activeMediaKind == CastMediaKind.TEXT && playback.boardBody.isNotBlank()) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = playback.boardBody,
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurface,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (playback.activeMediaKind == CastMediaKind.TEXT) {
+            if (playback.boardBody.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = playback.boardBody,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurface,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val boardCfg = remember(playback.boardConfigJson) {
+                BoardConfig.fromJsonString(playback.boardConfigJson)
+            }
+            if (boardCfg != null && (boardCfg.timerMode.isCountdownLike || boardCfg.timerMode == BoardTimerMode.STOPWATCH)) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = { onAdjustBoardTimer("toggle") },
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("board_timer_toggle_button"),
+                    ) {
+                        Text(if (boardCfg.timerRunning) "Pause" else "Resume", maxLines = 1)
+                    }
+                    if (boardCfg.timerMode.isCountdownLike) {
+                        OutlinedButton(
+                            onClick = { onAdjustBoardTimer("sub60") },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("board_timer_sub60_button"),
+                        ) {
+                            Text("-1m", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onAdjustBoardTimer("add60") },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("board_timer_add60_button"),
+                        ) {
+                            Text("+1m", maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { onAdjustBoardTimer("reset") },
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("board_timer_reset_button"),
+                    ) {
+                        Text("Reset", maxLines = 1)
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(12.dp))

@@ -175,7 +175,6 @@ fun TopBrandHeader(
                 contentDescription = "LanCast logo",
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(9.dp))
                     .testTag("header_brand_logo"),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -468,7 +467,7 @@ fun QrPairingModal(
                         color = cs.surfaceContainerHighest,
                         onClick = {
                             copyToClipboard(context, telemetry.syncCode)
-                            onCopied("Copied Sync Code ${telemetry.syncCode}")
+                            onCopied("Copied Pairing Code ${telemetry.syncCode}")
                         },
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -480,7 +479,7 @@ fun QrPairingModal(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "SYNC CODE",
+                                text = "PAIRING CODE",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
                             )
@@ -494,7 +493,7 @@ fun QrPairingModal(
                             )
                             Icon(
                                 painter = painterResource(R.drawable.ic_copy),
-                                contentDescription = "Copy sync code",
+                                contentDescription = "Copy pairing code",
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
                             )

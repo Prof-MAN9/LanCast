@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.BoardConfig
 import com.example.model.BroadcastUiState
 import com.example.model.CastMediaKind
 import com.example.model.CastSourceTab
@@ -82,6 +83,7 @@ import com.example.model.ReceiverType
 import com.example.model.SlideshowIntervalPreset
 import com.example.model.StreamCandidate
 import com.example.ui.components.ActiveNonVideoCastCard
+import com.example.ui.components.BoardStudioCard
 import com.example.ui.components.CastQueueCard
 import com.example.ui.components.CastRemoteControlCard
 import com.example.ui.components.CastStreamModeSelector
@@ -89,7 +91,6 @@ import com.example.ui.components.EmbeddedCastPlayerCard
 import com.example.ui.components.LocalFilesPickerCard
 import com.example.ui.components.PlaybackExtrasStrip
 import com.example.ui.components.StudioCard
-import com.example.ui.components.TextBoardCard
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.NetworkUtils
@@ -135,7 +136,11 @@ fun CastorScreen(
     onToggleAddPickedToQueue: () -> Unit,
     onSelectSlideshowInterval: (SlideshowIntervalPreset) -> Unit,
     onCastLocalUris: (List<Uri>, CastMediaKind?) -> Unit,
-    onCastTextBoard: (String, String) -> Unit,
+    onUpdateBoardDraft: (BoardConfig) -> Unit,
+    onCastBoard: (BoardConfig) -> Unit,
+    onSaveBoardPreset: (String, BoardConfig) -> Unit,
+    onDeleteBoardPreset: (String) -> Unit,
+    onAdjustBoardTimer: (String) -> Unit,
     onEnqueueExtracted: () -> Unit,
     onPlayQueueIndex: (Int) -> Unit,
     onSkipQueueBy: (Int) -> Unit,
@@ -211,14 +216,20 @@ fun CastorScreen(
             }
         } else if (state.castSourceTab == CastSourceTab.TEXT_BOARD) {
             item {
-                TextBoardCard(
+                BoardStudioCard(
                     localIp = state.telemetry.localIp,
                     serverPort = state.telemetry.serverPort,
-                    onCastBoard = onCastTextBoard,
+                    syncCode = state.telemetry.syncCode,
+                    draft = state.boardDraft,
+                    customPresets = state.customBoardPresets,
+                    onUpdateDraft = onUpdateBoardDraft,
+                    onCastBoard = onCastBoard,
+                    onSavePreset = onSaveBoardPreset,
+                    onDeletePreset = onDeleteBoardPreset,
                 )
             }
         } else {
-        // 1. Clean Tonal URL Extractor Card (no AI raster banner)
+        // 1. Clean Tonal URL Extractor Card (powered by embedded yt-dlp + OkHttp fallback)
         item {
             StudioCard {
                 Row(
@@ -239,7 +250,7 @@ fun CastorScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Paste a webpage link or direct .mp4 / .m3u8 URL to proxy and cast over Wi-Fi.",
+                    text = "Paste any YouTube, Vimeo, TikTok, Reddit, webpage, or direct .mp4 / .m3u8 link — resolved on-device via built-in yt-dlp.",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -248,7 +259,7 @@ fun CastorScreen(
                 OutlinedTextField(
                     value = state.urlInput,
                     onValueChange = onUrlChange,
-                    placeholder = { Text("https://example.com/video.mp4") },
+                    placeholder = { Text("https://youtu.be/... or video link") },
                     singleLine = true,
                     shape = MaterialTheme.shapes.medium,
                     leadingIcon = {
@@ -674,6 +685,7 @@ fun CastorScreen(
                         onNext = { onSkipQueueBy(1) },
                         onToggleLoop = onToggleLoop,
                         onStopCast = onStopCast,
+                        onAdjustBoardTimer = onAdjustBoardTimer,
                     )
                 }
             }
