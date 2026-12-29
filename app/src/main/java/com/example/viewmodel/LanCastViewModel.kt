@@ -1,0 +1,1606 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.os.Build
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.castor.DlnaDiscoveryManager
+import com.example.castor.VideoExtractor
+import com.example.data.LanCastPreferences
+import com.example.model.AppMode
+import com.example.model.AudioQualityPreset
+import com.example.model.BroadcastUiState
+import com.example.model.CastMediaKind
+import com.example.model.CastPlaybackState
+import com.example.model.CastQueueItem
+import com.example.model.CastSourceTab
+import com.example.model.CastStreamMode
+import com.example.model.ExtractedMedia
+import com.example.model.FrameRatePreset
+import com.example.model.GraceWindowPreset
+import com.example.model.MirrorConfig
+import com.example.model.ReceiverDevice
+import com.example.model.ReceiverType
+import com.example.model.ResilienceConfig
+import com.example.model.ResolutionPreset
+import com.example.model.SecurityConfig
+import com.example.model.ServerHealthState
+import com.example.model.SleepTimerPreset
+import com.example.model.SlideshowIntervalPreset
+import com.example.model.StreamCandidate
+import com.example.model.StreamStatus
+import com.example.model.TransportMode
+import com.example.server.LanStreamServer
+import com.example.service.ScreenCaptureService
+import com.example.util.DiagnosticLogger
+import com.example.util.NetworkUtils
+import java.net.URLEncoder
+import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+class LanCastViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext: Context = application.applicationContext
+    private val prefs = LanCastPreferences(appContext)
+    val server = LanStreamServer(appContext, defaultPort = 8080)
+    private val extractor = VideoExtractor()
+    private val dlna = DlnaDiscoveryManager(appContext)
+
+    private val _uiState = MutableStateFlow(BroadcastUiState())
+    val uiState: StateFlow<BroadcastUiState> = _uiState.asStateFlow()
+
+    private var discoveredDlnaDevices: List<ReceiverDevice> = emptyList()
+    private var savedManualDevices: List<ReceiverDevice> = emptyList()
+    private var dlnaPollJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var slideshowJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var failoversCount = 0
+    private var lastHandledCastErrorTs = 0L
+    private var lastHandledCastEndedTs = 0L
+
+    private val connectivityManager =
+        appContext.getSystemService(ConnectivityManager::class.java)
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            handleNetworkChanged(isAvailable = true)
+        }
+
+        override fun onLost(network: Network) {
+            handleNetworkChanged(isAvailable = false)
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+            handleNetworkChanged(isAvailable = true)
+        }
+    }
+
+    init {
+        ScreenCaptureService.sharedServer = server
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.getPackageInfo(
+                    appContext.packageName,
+                    PackageManager.PackageInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            }
+        }.getOrNull()
+        val versionName = pkgInfo?.versionName.orEmpty().ifBlank { "1.0" }
+        val versionCode = if (pkgInfo != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode
+            else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
+        } else 1L
+        _uiState.update {
+            it.copy(
+                hasMicPermission = hasMic,
+                appVersionName = versionName,
+                appVersionCode = versionCode,
+            )
+        }
+
+        startLocalServer()
+        observePreferences()
+        observeServerAndCapture()
+        registerNetworkWatchdog()
+        startSelfHealingWatchdog()
+        refreshDevicesList()
+    }
+
+    private fun startLocalServer(isRestart: Boolean = false) {
+        val ip = NetworkUtils.getLocalIpv4Address(appContext)
+        val res = if (isRestart) server.restart(ip) else server.start(ip)
+        val port = res.getOrDefault(8080)
+        _uiState.update { state ->
+            state.copy(
+                telemetry = state.telemetry.copy(
+                    serverRunning = res.isSuccess,
+                    localIp = ip,
+                    serverPort = port,
+                    syncCode = server.getCurrentSyncCode(),
+                ),
+                serverError = res.exceptionOrNull()?.message,
+            )
+        }
+        rebuildProxyUrlIfNeeded()
+        refreshDevicesList()
+    }
+
+    private fun registerNetworkWatchdog() {
+        try {
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
+            connectivityManager?.registerNetworkCallback(req, networkCallback)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun handleNetworkChanged(isAvailable: Boolean) {
+        viewModelScope.launch {
+            if (!isAvailable) {
+                server.setHealthState(ServerHealthState.NO_WIFI)
+                _uiState.update { s ->
+                    s.copy(
+                        resilienceTelemetry = s.resilienceTelemetry.copy(healthState = ServerHealthState.NO_WIFI),
+                        status = if (s.isMirroring || s.castPlayback.isActive) StreamStatus.RECONNECTING else s.status,
+                    )
+                }
+                return@launch
+            }
+            delay(800L)
+            val newIp = NetworkUtils.getLocalIpv4Address(appContext)
+            val oldIp = _uiState.value.telemetry.localIp
+            val autoReconnect = _uiState.value.resilienceConfig.autoReconnectEnabled
+
+            if (newIp != oldIp || !server.isRunning.value) {
+                if (autoReconnect) {
+                    val res = server.restart(newIp)
+                    server.incrementReconnectEvent()
+                    val port = res.getOrDefault(_uiState.value.telemetry.serverPort)
+                    _uiState.update { s ->
+                        s.copy(
+                            telemetry = s.telemetry.copy(
+                                localIp = newIp,
+                                serverPort = port,
+                                serverRunning = res.isSuccess,
+                            ),
+                            statusMessage = if (newIp != oldIp) "Wi-Fi changed to $newIp — server reconnected." else "Server recovered on $newIp.",
+                        )
+                    }
+                    rebuildProxyUrlIfNeeded()
+                    refreshDevicesList()
+                }
+            } else {
+                server.setHealthState(ServerHealthState.HEALTHY)
+            }
+        }
+    }
+
+    private fun startSelfHealingWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = viewModelScope.launch {
+            while (isActive) {
+                delay(6_000L)
+                val cfg = _uiState.value.resilienceConfig
+                val wifiUp = NetworkUtils.isWifiConnected(appContext)
+                if (!wifiUp && !server.isRunning.value) {
+                    server.setHealthState(ServerHealthState.NO_WIFI)
+                    continue
+                }
+                if (cfg.autoReconnectEnabled && !server.isRunning.value) {
+                    startLocalServer(isRestart = true)
+                    server.incrementReconnectEvent()
+                }
+            }
+        }
+    }
+
+    private fun buildLocalLoopbackUrl(media: ExtractedMedia): String {
+        if (!media.useProxy) return media.streamUrl
+        val port = _uiState.value.telemetry.serverPort
+        val base = extractor.buildProxyUrl("http://127.0.0.1:$port", media.streamUrl, media.refererUrl, media.userAgent)
+        return if (_uiState.value.securityConfig.isLockActive) {
+            val tok = java.net.URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
+            "$base&token=$tok"
+        } else {
+            base
+        }
+    }
+
+    private fun rebuildProxyUrlIfNeeded() {
+        val media = _uiState.value.extractedMedia ?: return
+        val baseUrl = _uiState.value.telemetry.baseUrl
+        val freshProxy = extractor.buildProxyUrl(baseUrl, media.streamUrl, media.refererUrl, media.userAgent)
+        if (freshProxy != media.proxyUrl) {
+            val updated = media.copy(proxyUrl = freshProxy)
+            val loopbackUrl = buildLocalLoopbackUrl(updated)
+            _uiState.update { s ->
+                val pb = if (s.castPlayback.isActive && s.castPlayback.targetDeviceId == "browser_watch" && media.useProxy) {
+                    s.castPlayback.copy(
+                        activeStreamUrl = freshProxy,
+                        localPlayerUrl = loopbackUrl,
+                        directStreamUrl = updated.streamUrl,
+                    )
+                } else s.castPlayback
+                s.copy(extractedMedia = updated, castPlayback = pb)
+            }
+            if (_uiState.value.castPlayback.isActive && _uiState.value.castPlayback.targetDeviceId == "browser_watch") {
+                server.updateCastState(
+                    active = true,
+                    title = updated.title,
+                    streamUrl = updated.effectiveUrl,
+                    status = StreamStatus.CASTING,
+                    directUrl = updated.streamUrl,
+                    isHls = updated.isHls,
+                )
+            }
+        }
+    }
+
+    fun forceRestartServer() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusMessage = "Restarting local server…") }
+            startLocalServer(isRestart = true)
+            server.incrementReconnectEvent()
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Server restarted on ${it.telemetry.watchUrl}",
+                )
+            }
+        }
+    }
+
+    fun refreshNetworkIp() {
+        val ip = NetworkUtils.getLocalIpv4Address(appContext)
+        server.updateNetworkInfo(ip)
+        _uiState.update {
+            it.copy(
+                telemetry = it.telemetry.copy(
+                    localIp = ip,
+                    syncCode = server.getCurrentSyncCode(),
+                ),
+            )
+        }
+        rebuildProxyUrlIfNeeded()
+        refreshDevicesList()
+    }
+
+    private fun observePreferences() {
+        viewModelScope.launch {
+            // One-time v7 migration switches legacy installs to MJPEG default & PC-only offload OFF
+            prefs.runV7DefaultsMigrationIfNeeded()
+
+            val res = prefs.savedResolution.first()
+            val fps = prefs.savedFrameRate.first()
+            val bitrate = prefs.savedBitrate.first()
+            val audioQ = prefs.savedAudioQuality.first()
+            val limiter = prefs.savedSoftLimiter.first()
+            val offload = prefs.savedReceiverOffload.first()
+            val initialCfg = _uiState.value.mirrorConfig.copy(
+                resolution = res,
+                frameRate = fps,
+                bitrateMbps = bitrate,
+                audioQuality = audioQ,
+                softLimiterEnabled = limiter,
+                receiverOffloadEnabled = offload,
+            )
+            ScreenCaptureService.updateConfig(initialCfg)
+            server.updateStreamOptions(audioQ, offload)
+
+            val security = prefs.savedSecurityConfig.first()
+            server.updateSecurityConfig(security)
+
+            val resilience = prefs.savedResilienceConfig.first()
+            server.updateResilienceConfig(resilience)
+            ScreenCaptureService.keepWifiAwake = resilience.keepWifiAwake
+            ScreenCaptureService.multiDeviceOptimizerEnabled = resilience.multiDeviceOptimizerEnabled
+
+            val diagEnabled = prefs.savedDiagnosticsEnabled.first()
+            server.setDiagnosticsEnabled(diagEnabled)
+
+            val streamMode = prefs.savedCastStreamMode.first()
+            val slideshow = prefs.savedSlideshowInterval.first()
+            val keepAwake = prefs.savedKeepScreenAwake.first()
+            val defaultLoop = prefs.savedDefaultLoop.first()
+            val defaultSpeed = prefs.savedDefaultSpeed.first()
+
+            _uiState.update { s ->
+                s.copy(
+                    mirrorConfig = initialCfg,
+                    securityConfig = security,
+                    resilienceConfig = resilience,
+                    diagnosticsEnabled = diagEnabled,
+                    castStreamMode = streamMode,
+                    slideshowInterval = slideshow,
+                    keepScreenAwake = keepAwake,
+                    defaultLoopEnabled = defaultLoop,
+                    defaultPlaybackSpeed = defaultSpeed,
+                    telemetry = s.telemetry.copy(pinRequired = security.isLockActive),
+                )
+            }
+        }
+        viewModelScope.launch {
+            prefs.savedManualDevices.collect { manual ->
+                savedManualDevices = manual
+                refreshDevicesList()
+            }
+        }
+        viewModelScope.launch {
+            prefs.recentUrls.collect { recent ->
+                _uiState.update { it.copy(recentUrls = recent) }
+            }
+        }
+    }
+
+    private fun observeServerAndCapture() {
+        viewModelScope.launch {
+            combine(
+                ScreenCaptureService.captureTelemetry,
+                server.viewerCount,
+                server.isRunning,
+                server.serverPort,
+                server.resilienceTelemetry,
+            ) { cap, viewers, running, port, resTel ->
+                Quintuple(cap, viewers, running, port, resTel)
+            }.collect { (cap, viewers, running, port, resTel) ->
+                val state = _uiState.value
+                val newStatus = when {
+                    cap.isCapturing && !running -> StreamStatus.RECONNECTING
+                    cap.isCapturing -> StreamStatus.LIVE
+                    state.isExtracting -> StreamStatus.EXTRACTING
+                    state.castPlayback.isActive && !running -> StreamStatus.RECONNECTING
+                    state.castPlayback.isActive -> StreamStatus.CASTING
+                    state.extractedMedia != null -> StreamStatus.READY
+                    else -> StreamStatus.IDLE
+                }
+                server.updateAudioHealth(cap.audioSourceLabel)
+                server.updateMirrorState(
+                    mirroring = cap.isCapturing,
+                    fps = cap.fps,
+                    bitrate = cap.bitrateMbps,
+                    status = newStatus,
+                )
+                _uiState.update { s ->
+                    s.copy(
+                        isMirroring = cap.isCapturing,
+                        status = newStatus,
+                        resilienceTelemetry = resTel.copy(failoversTriggered = failoversCount),
+                        telemetry = s.telemetry.copy(
+                            serverRunning = running,
+                            serverPort = port,
+                            syncCode = server.getCurrentSyncCode(),
+                            viewerCount = viewers,
+                            webRtcViewers = resTel.webRtcViewers,
+                            actualFps = cap.fps,
+                            bitrateMbps = cap.bitrateMbps,
+                            uptimeSeconds = cap.uptimeSeconds,
+                            framesSent = cap.framesSent,
+                            audioPeakSystem = cap.audioPeakSystem,
+                            audioPeakMic = cap.audioPeakMic,
+                            audioSourceLabel = cap.audioSourceLabel,
+                            audioPacketsSent = cap.audioPacketsSent,
+                        ),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            server.connectedClients.collect { clients ->
+                _uiState.update { it.copy(connectedClients = clients) }
+            }
+        }
+        viewModelScope.launch {
+            server.serverEvents.collect { events ->
+                _uiState.update { it.copy(serverEvents = events) }
+            }
+        }
+        viewModelScope.launch {
+            server.bitrateHistory.collect { history ->
+                _uiState.update { it.copy(bitrateHistory = history) }
+            }
+        }
+        viewModelScope.launch {
+            ScreenCaptureService.serviceError.collect { err ->
+                if (!err.isNullOrBlank()) {
+                    _uiState.update { it.copy(statusMessage = err) }
+                    ScreenCaptureService.clearError()
+                }
+            }
+        }
+        viewModelScope.launch {
+            ScreenCaptureService.projectionInterrupted.collect { interrupted ->
+                if (interrupted) {
+                    ScreenCaptureService.clearInterruptedFlag()
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = "Screen projection stopped by system. Tap Start Mirroring to resume.",
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            server.receiverProgress.collect { prog ->
+                if (_uiState.value.castPlayback.isActive && _uiState.value.castPlayback.targetDeviceId == "browser_watch") {
+                    _uiState.update { s ->
+                        s.copy(
+                            castPlayback = s.castPlayback.copy(
+                                positionSeconds = prog.positionSeconds,
+                                durationSeconds = prog.durationSeconds,
+                                isPlaying = !prog.isPaused,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            server.castEndedSignal.collect { ts ->
+                if (ts > lastHandledCastEndedTs) {
+                    lastHandledCastEndedTs = ts
+                    handleTrackEndedAutoAdvance()
+                }
+            }
+        }
+        viewModelScope.launch {
+            server.castErrorSignal.collect { ts ->
+                if (ts > lastHandledCastErrorTs) {
+                    lastHandledCastErrorTs = ts
+                    DiagnosticLogger.logApp("WARN", "FAILOVER", "Receiver signaled cast playback error (ts=$ts)")
+                    attemptBackupStreamFailover(reason = "No playable frames on receiver")
+                }
+            }
+        }
+        viewModelScope.launch {
+            DiagnosticLogger.entries.collect { logs ->
+                _uiState.update { it.copy(diagnosticLogs = logs) }
+            }
+        }
+    }
+
+    private fun attemptBackupStreamFailover(reason: String) {
+        val state = _uiState.value
+        if (!state.resilienceConfig.autoFailoverCast) return
+        if (!state.castPlayback.isActive) return
+        val media = state.extractedMedia ?: return
+        val updatedCandidates = media.candidates.map {
+            if (it.url == media.streamUrl) it.copy(failed = true) else it
+        }
+        val nextHealthy = updatedCandidates.firstOrNull { !it.failed && it.url != media.streamUrl }
+        if (nextHealthy == null) {
+            DiagnosticLogger.logApp("ERROR", "FAILOVER", "No healthy backup streams remaining (reason=$reason)")
+            _uiState.update {
+                it.copy(
+                    extractedMedia = media.copy(candidates = updatedCandidates),
+                    statusMessage = "Playback failed: no compatible backup stream remaining. Try a direct .mp4 URL.",
+                )
+            }
+            return
+        }
+        DiagnosticLogger.logApp("INFO", "FAILOVER", "Switching stream -> ${nextHealthy.label} (reason=$reason)")
+
+        failoversCount += 1
+        val baseUrl = state.telemetry.baseUrl
+        val nextProxy = extractor.buildProxyUrl(baseUrl, nextHealthy.url, media.refererUrl, media.userAgent)
+        val switchedMedia = media.copy(
+            streamUrl = nextHealthy.url,
+            proxyUrl = nextProxy,
+            format = nextHealthy.format,
+            isHls = nextHealthy.isHls,
+            contentType = if (nextHealthy.isHls) "application/vnd.apple.mpegurl" else "video/mp4",
+            candidates = updatedCandidates,
+        )
+        val loopbackUrl = buildLocalLoopbackUrl(switchedMedia)
+        _uiState.update { s ->
+            s.copy(
+                extractedMedia = switchedMedia,
+                resilienceTelemetry = s.resilienceTelemetry.copy(failoversTriggered = failoversCount),
+                castPlayback = s.castPlayback.copy(
+                    activeStreamUrl = switchedMedia.effectiveUrl,
+                    localPlayerUrl = loopbackUrl,
+                    directStreamUrl = switchedMedia.streamUrl,
+                    activeFailoverIndex = s.castPlayback.activeFailoverIndex + 1,
+                ),
+                statusMessage = "Switched to backup ${nextHealthy.label}",
+            )
+        }
+        if (state.castPlayback.targetDeviceId == "browser_watch") {
+            server.sendFailoverNotification(reason, switchedMedia.effectiveUrl, switchedMedia.streamUrl, switchedMedia.isHls)
+            server.updateCastState(
+                active = true,
+                title = switchedMedia.title,
+                streamUrl = switchedMedia.effectiveUrl,
+                status = StreamStatus.CASTING,
+                directUrl = switchedMedia.streamUrl,
+                isHls = switchedMedia.isHls,
+            )
+        } else {
+            castMediaToSelected(switchedMedia, forceWatch = false)
+        }
+    }
+
+    fun setMode(mode: AppMode) {
+        _uiState.update { it.copy(activeMode = mode) }
+    }
+
+    fun setShowQrModal(show: Boolean) {
+        if (show) refreshNetworkIp()
+        _uiState.update { it.copy(showQrModal = show) }
+    }
+
+    fun setShowManualTvDialog(show: Boolean) {
+        _uiState.update { it.copy(showManualTvDialog = show) }
+    }
+
+    fun clearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun showMessage(message: String) {
+        _uiState.update { it.copy(statusMessage = message) }
+    }
+
+    fun setMicPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(hasMicPermission = granted) }
+        if (granted) {
+            updateMirrorConfig { copy(micEnabled = true) }
+        }
+    }
+
+    // --- Opt-in Diagnostic Logging & Cast Stream Mode ---
+
+    fun toggleDiagnostics() {
+        val next = !_uiState.value.diagnosticsEnabled
+        server.setDiagnosticsEnabled(next)
+        _uiState.update {
+            it.copy(
+                diagnosticsEnabled = next,
+                statusMessage = if (next) "Diagnostic logging enabled (app + receiver)." else "Diagnostic logging disabled.",
+            )
+        }
+        viewModelScope.launch { prefs.saveDiagnosticsEnabled(next) }
+    }
+
+    fun clearDiagnosticLogs() {
+        DiagnosticLogger.clear()
+        _uiState.update { it.copy(statusMessage = "Diagnostic logs cleared.") }
+    }
+
+    fun onLocalPlayerLog(level: String, message: String) {
+        DiagnosticLogger.logApp(level, "PLAYER", message)
+    }
+
+    fun setCastStreamMode(mode: CastStreamMode) {
+        _uiState.update { it.copy(castStreamMode = mode) }
+        DiagnosticLogger.logApp("INFO", "CAST", "Stream mode switched to ${mode.label}")
+        viewModelScope.launch { prefs.saveCastStreamMode(mode) }
+    }
+
+    fun resetToRecommendedDefaults() {
+        val defaultCfg = MirrorConfig(
+            resolution = ResolutionPreset.HD_720,
+            frameRate = FrameRatePreset.FPS_30,
+            bitrateMbps = 4.0f,
+            audioQuality = AudioQualityPreset.HIFI_48K_STEREO,
+            softLimiterEnabled = true,
+            receiverOffloadEnabled = false,
+            systemAudioEnabled = _uiState.value.mirrorConfig.systemAudioEnabled,
+            micEnabled = _uiState.value.mirrorConfig.micEnabled,
+            systemGain = _uiState.value.mirrorConfig.systemGain,
+            micGain = _uiState.value.mirrorConfig.micGain,
+            systemMuted = _uiState.value.mirrorConfig.systemMuted,
+            micMuted = _uiState.value.mirrorConfig.micMuted,
+        )
+        ScreenCaptureService.updateConfig(defaultCfg)
+        server.updateStreamOptions(defaultCfg.audioQuality, false)
+        val defaultResilience = _uiState.value.resilienceConfig.copy(
+            transportMode = TransportMode.MJPEG_LEGACY,
+            redundantStreamingEnabled = true,
+            autoReconnectEnabled = true,
+            multiDeviceOptimizerEnabled = true,
+        )
+        server.updateResilienceConfig(defaultResilience)
+        _uiState.update {
+            it.copy(
+                mirrorConfig = defaultCfg,
+                resilienceConfig = defaultResilience,
+                statusMessage = "Restored recommended defaults (MJPEG · 720p · 30fps · Offload OFF).",
+            )
+        }
+        DiagnosticLogger.logApp("INFO", "CONFIG", "Reset to recommended defaults")
+        viewModelScope.launch {
+            prefs.saveResolution(defaultCfg.resolution)
+            prefs.saveFrameRate(defaultCfg.frameRate)
+            prefs.saveBitrate(defaultCfg.bitrateMbps)
+            prefs.saveAudioQuality(defaultCfg.audioQuality)
+            prefs.saveSoftLimiter(true)
+            prefs.saveReceiverOffload(false)
+            prefs.saveResilienceConfig(defaultResilience)
+        }
+    }
+
+    // --- Optional Access PIN Security Controls ---
+
+    fun saveAccessPin(enabled: Boolean, rawPin: String) {
+        val digits = rawPin.filter { it.isDigit() }.take(6)
+        if (enabled && digits.length !in 4..6) {
+            _uiState.update { it.copy(statusMessage = "PIN must be 4 to 6 digits.") }
+            return
+        }
+        val next = SecurityConfig(pinEnabled = enabled, accessPin = if (enabled) digits else _uiState.value.securityConfig.accessPin)
+        applySecurityConfig(
+            next,
+            message = if (next.isLockActive) "Access PIN enabled. Viewers must unlock /watch." else "PIN lock disabled (open on LAN).",
+        )
+    }
+
+    fun clearAccessPin() {
+        val next = SecurityConfig(pinEnabled = false, accessPin = "")
+        applySecurityConfig(next, message = "Access PIN cleared.")
+    }
+
+    private fun applySecurityConfig(next: SecurityConfig, message: String) {
+        server.updateSecurityConfig(next)
+        _uiState.update { s ->
+            s.copy(
+                securityConfig = next,
+                telemetry = s.telemetry.copy(pinRequired = next.isLockActive),
+                statusMessage = message,
+            )
+        }
+        viewModelScope.launch { prefs.saveSecurityConfig(next) }
+    }
+
+    // --- Resilience Config Controls ---
+
+    fun toggleRedundantStreaming() = updateResilienceConfig {
+        copy(redundantStreamingEnabled = !redundantStreamingEnabled)
+    }
+
+    fun setTransportMode(mode: TransportMode) = updateResilienceConfig {
+        copy(transportMode = mode)
+    }
+
+    fun toggleAutoReconnect() = updateResilienceConfig {
+        copy(autoReconnectEnabled = !autoReconnectEnabled)
+    }
+
+    fun setGraceWindow(preset: GraceWindowPreset) = updateResilienceConfig {
+        copy(graceWindow = preset)
+    }
+
+    fun toggleKeepWifiAwake() = updateResilienceConfig {
+        copy(keepWifiAwake = !keepWifiAwake)
+    }
+
+    fun toggleAutoFailoverCast() = updateResilienceConfig {
+        copy(autoFailoverCast = !autoFailoverCast)
+    }
+
+    fun toggleStunFallback() = updateResilienceConfig {
+        copy(stunFallbackEnabled = !stunFallbackEnabled)
+    }
+
+    fun toggleMultiDeviceOptimizer() = updateResilienceConfig {
+        copy(multiDeviceOptimizerEnabled = !multiDeviceOptimizerEnabled)
+    }
+
+    fun kickConnectedClient(clientId: String) {
+        server.kickClient(clientId)
+        _uiState.update { it.copy(statusMessage = "Disconnected client $clientId.") }
+    }
+
+    fun generateManualRoomOffer() {
+        if (_uiState.value.isGeneratingOffer) return
+        _uiState.update { it.copy(isGeneratingOffer = true, manualOfferCode = "") }
+        server.webRtcEngine.createManualRoomOffer { res ->
+            res.fold(
+                onSuccess = { code ->
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingOffer = false,
+                            manualOfferCode = code,
+                            statusMessage = "Offer Code ready. Paste it into the Netlify receiver page.",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingOffer = false,
+                            statusMessage = err.message ?: "Unable to create WebRTC Offer Code.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun acceptManualRoomAnswer(answerCode: String) {
+        val clean = answerCode.trim()
+        if (clean.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "Paste the LC1:... Answer Code from Netlify first.") }
+            return
+        }
+        val res = server.webRtcEngine.acceptManualRoomAnswer(clean)
+        res.fold(
+            onSuccess = {
+                _uiState.update { it.copy(statusMessage = "Answer Code accepted! Establishing WebRTC link…") }
+            },
+            onFailure = { err ->
+                _uiState.update { it.copy(statusMessage = err.message ?: "Invalid Answer Code.") }
+            },
+        )
+    }
+
+    private fun updateResilienceConfig(transform: ResilienceConfig.() -> ResilienceConfig) {
+        val next = _uiState.value.resilienceConfig.transform()
+        server.updateResilienceConfig(next)
+        ScreenCaptureService.keepWifiAwake = next.keepWifiAwake
+        ScreenCaptureService.multiDeviceOptimizerEnabled = next.multiDeviceOptimizerEnabled
+        _uiState.update { it.copy(resilienceConfig = next) }
+        viewModelScope.launch { prefs.saveResilienceConfig(next) }
+    }
+
+    // --- ScreenStream & Settings Controls ---
+
+    fun setResolution(preset: ResolutionPreset) {
+        updateMirrorConfig { copy(resolution = preset) }
+        viewModelScope.launch { prefs.saveResolution(preset) }
+    }
+
+    fun setFrameRate(preset: FrameRatePreset) {
+        updateMirrorConfig { copy(frameRate = preset) }
+        viewModelScope.launch { prefs.saveFrameRate(preset) }
+    }
+
+    fun setBitrate(mbps: Float) {
+        updateMirrorConfig { copy(bitrateMbps = mbps.coerceIn(1f, 12f)) }
+        viewModelScope.launch { prefs.saveBitrate(mbps) }
+    }
+
+    fun setAudioQuality(preset: AudioQualityPreset) {
+        updateMirrorConfig { copy(audioQuality = preset) }
+        server.updateStreamOptions(preset, _uiState.value.mirrorConfig.receiverOffloadEnabled)
+        viewModelScope.launch { prefs.saveAudioQuality(preset) }
+    }
+
+    fun toggleSoftLimiter() {
+        val next = !_uiState.value.mirrorConfig.softLimiterEnabled
+        updateMirrorConfig { copy(softLimiterEnabled = next) }
+        viewModelScope.launch { prefs.saveSoftLimiter(next) }
+    }
+
+    fun toggleReceiverOffload() {
+        val next = !_uiState.value.mirrorConfig.receiverOffloadEnabled
+        updateMirrorConfig { copy(receiverOffloadEnabled = next) }
+        server.updateStreamOptions(_uiState.value.mirrorConfig.audioQuality, next)
+        viewModelScope.launch { prefs.saveReceiverOffload(next) }
+        _uiState.update {
+            it.copy(
+                statusMessage = if (next) {
+                    "PC-Only Offload ON: desktops upscale; Smart TVs stay lightweight."
+                } else {
+                    "PC-Only Offload OFF: all devices use standard playback."
+                },
+            )
+        }
+    }
+
+    fun toggleSystemAudio() = updateMirrorConfig { copy(systemAudioEnabled = !systemAudioEnabled) }
+
+    fun toggleMicAudio() = updateMirrorConfig { copy(micEnabled = !micEnabled) }
+
+    fun setSystemGain(gain: Float) = updateMirrorConfig { copy(systemGain = gain.coerceIn(0f, 1.5f), systemMuted = false) }
+
+    fun setMicGain(gain: Float) = updateMirrorConfig { copy(micGain = gain.coerceIn(0f, 1.5f), micMuted = false) }
+
+    fun toggleSystemMute() = updateMirrorConfig { copy(systemMuted = !systemMuted) }
+
+    fun toggleMicMute() = updateMirrorConfig { copy(micMuted = !micMuted) }
+
+    private fun updateMirrorConfig(transform: MirrorConfig.() -> MirrorConfig) {
+        val next = _uiState.value.mirrorConfig.transform()
+        ScreenCaptureService.updateConfig(next)
+        _uiState.update { it.copy(mirrorConfig = next) }
+    }
+
+    fun startMirrorService(resultCode: Int, data: Intent) {
+        if (!server.isRunning.value) startLocalServer()
+        dlnaPollJob?.cancel()
+        server.updateCastState(active = false, title = "", streamUrl = "", status = StreamStatus.LIVE)
+        ScreenCaptureService.keepWifiAwake = _uiState.value.resilienceConfig.keepWifiAwake
+        val intent = ScreenCaptureService.buildStartIntent(appContext, resultCode, data)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(appContext, intent)
+        } else {
+            appContext.startService(intent)
+        }
+        _uiState.update {
+            it.copy(
+                statusMessage = "Casting live at ${it.telemetry.watchUrl}",
+                castPlayback = CastPlaybackState(),
+            )
+        }
+    }
+
+    fun stopMirrorService() {
+        appContext.startService(ScreenCaptureService.buildStopIntent(appContext))
+        _uiState.update { it.copy(statusMessage = "Screen broadcast stopped.") }
+    }
+
+    // --- Castor Extractor Controls ---
+
+    fun updateUrlInput(value: String) {
+        _uiState.update { it.copy(urlInput = value, extractionError = null) }
+    }
+
+    fun extractStream(overrideUrl: String? = null) {
+        val target = (overrideUrl ?: _uiState.value.urlInput).trim()
+        if (target.isEmpty()) {
+            _uiState.update { it.copy(extractionError = "Paste a webpage URL or direct .mp4 / .m3u8 link.") }
+            return
+        }
+        viewModelScope.launch {
+            refreshNetworkIp()
+            _uiState.update {
+                it.copy(
+                    urlInput = target,
+                    isExtracting = true,
+                    extractionError = null,
+                    status = if (it.isMirroring) StreamStatus.LIVE else StreamStatus.EXTRACTING,
+                )
+            }
+            val baseUrl = _uiState.value.telemetry.baseUrl
+            val result = extractor.extract(target, baseUrl)
+            result.fold(
+                onSuccess = { media ->
+                    DiagnosticLogger.logApp(
+                        "INFO",
+                        "EXTRACT",
+                        "OK format=${media.format} hls=${media.isHls} proxy=${media.useProxy} candidates=${media.candidates.size} title=${media.title.take(60)} url=${media.streamUrl.take(120)}",
+                    )
+                    prefs.pushRecentUrl(target)
+                    _uiState.update { s ->
+                        s.copy(
+                            isExtracting = false,
+                            extractedMedia = media,
+                            extractionError = null,
+                            status = when {
+                                s.isMirroring -> StreamStatus.LIVE
+                                s.castPlayback.isActive -> StreamStatus.CASTING
+                                else -> StreamStatus.READY
+                            },
+                            statusMessage = "Extracted ${media.format} stream" +
+                                if (media.backupCount > 0) " (${media.backupCount} backup${if (media.backupCount == 1) "" else "s"})." else ".",
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    DiagnosticLogger.logApp("ERROR", "EXTRACT", "FAIL url=${target.take(120)} err=${err.message}")
+                    _uiState.update { s ->
+                        s.copy(
+                            isExtracting = false,
+                            extractionError = err.message ?: "Unable to extract stream from URL.",
+                            status = if (s.isMirroring) StreamStatus.LIVE else StreamStatus.IDLE,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun selectCandidate(candidate: StreamCandidate) {
+        val current = _uiState.value.extractedMedia ?: return
+        val baseUrl = _uiState.value.telemetry.baseUrl
+        _uiState.update { s ->
+            s.copy(
+                extractedMedia = current.copy(
+                    streamUrl = candidate.url,
+                    proxyUrl = extractor.buildProxyUrl(baseUrl, candidate.url, current.refererUrl, current.userAgent),
+                    format = candidate.format,
+                    isHls = candidate.isHls,
+                    contentType = if (candidate.isHls) "application/vnd.apple.mpegurl" else "video/mp4",
+                ),
+            )
+        }
+    }
+
+    fun toggleProxyMode() {
+        val current = _uiState.value.extractedMedia ?: return
+        val freshProxy = extractor.buildProxyUrl(_uiState.value.telemetry.baseUrl, current.streamUrl, current.refererUrl, current.userAgent)
+        _uiState.update { it.copy(extractedMedia = current.copy(proxyUrl = freshProxy, useProxy = !current.useProxy)) }
+    }
+
+    fun clearExtractedMedia() {
+        _uiState.update { it.copy(extractedMedia = null, extractionError = null) }
+    }
+
+    // --- Device Scanner & Casting Controls ---
+
+    fun scanLanDevices() {
+        if (_uiState.value.isScanningDevices) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningDevices = true) }
+            val found = dlna.scanLanDevices(timeoutMs = 3500)
+            discoveredDlnaDevices = found
+            refreshDevicesList()
+            _uiState.update {
+                it.copy(
+                    isScanningDevices = false,
+                    statusMessage = if (found.isEmpty()) {
+                        "No DLNA TVs responded. Add a TV IP manually or cast to /watch."
+                    } else {
+                        "Found ${found.size} DLNA receiver${if (found.size == 1) "" else "s"} on Wi-Fi."
+                    },
+                )
+            }
+        }
+    }
+
+    fun addManualTv(name: String, ip: String, port: Int) {
+        if (!NetworkUtils.isValidIpOrHost(ip)) {
+            _uiState.update { it.copy(statusMessage = "Enter a valid IPv4 address (e.g. 192.168.1.45).") }
+            return
+        }
+        viewModelScope.launch {
+            prefs.addManualDevice(name, ip, port)
+            val newId = "manual_${ip.trim()}_$port"
+            _uiState.update { it.copy(selectedDeviceId = newId, showManualTvDialog = false, statusMessage = "Added $name ($ip:$port).") }
+            refreshDevicesList()
+        }
+    }
+
+    fun removeManualTv(device: ReceiverDevice) {
+        if (device.type != ReceiverType.MANUAL_IP) return
+        viewModelScope.launch {
+            prefs.removeManualDevice(device.ip, device.port)
+            if (_uiState.value.selectedDeviceId == device.id) {
+                _uiState.update { it.copy(selectedDeviceId = "browser_watch") }
+            }
+        }
+    }
+
+    fun selectDevice(deviceId: String) {
+        _uiState.update { it.copy(selectedDeviceId = deviceId) }
+        refreshDevicesList()
+    }
+
+    private fun refreshDevicesList() {
+        val tel = _uiState.value.telemetry
+        val selectedId = _uiState.value.selectedDeviceId
+        val browserWatch = ReceiverDevice(
+            id = "browser_watch",
+            name = "Smart TV Browser (/watch)",
+            ip = tel.localIp,
+            port = tel.serverPort,
+            type = ReceiverType.BROWSER_WATCH,
+            manufacturer = "Built-in LanCast",
+            model = "Web Receiver",
+            isOnline = tel.serverRunning,
+        )
+        val all = (listOf(browserWatch) + discoveredDlnaDevices + savedManualDevices).map {
+            it.copy(isSelected = it.id == selectedId)
+        }
+        _uiState.update { it.copy(devices = all) }
+    }
+
+    fun routeToWatchReceiver() {
+        selectDevice("browser_watch")
+        val media = _uiState.value.extractedMedia ?: return
+        castMediaToSelected(media, forceWatch = true)
+    }
+
+    fun castCurrentMedia() {
+        val media = _uiState.value.extractedMedia ?: run {
+            _uiState.update { it.copy(statusMessage = "Extract a video stream first.") }
+            return
+        }
+        castMediaToSelected(media, forceWatch = false)
+    }
+
+    private fun castMediaToSelected(media: ExtractedMedia, forceWatch: Boolean) {
+        refreshNetworkIp()
+        val targetId = if (forceWatch) "browser_watch" else _uiState.value.selectedDeviceId
+        val target = _uiState.value.devices.firstOrNull { it.id == targetId } ?: return
+        val freshProxy = extractor.buildProxyUrl(_uiState.value.telemetry.baseUrl, media.streamUrl, media.refererUrl, media.userAgent)
+        val syncedMedia = media.copy(proxyUrl = freshProxy)
+        val streamUrl = syncedMedia.effectiveUrl
+        val loopbackUrl = buildLocalLoopbackUrl(syncedMedia)
+
+        if (target.type == ReceiverType.BROWSER_WATCH) {
+            if (_uiState.value.isMirroring) stopMirrorService()
+            DiagnosticLogger.logApp(
+                "INFO",
+                "CAST",
+                "Cast -> /watch mode=${_uiState.value.castStreamMode.name} format=${syncedMedia.format} proxy=${syncedMedia.useProxy} url=${streamUrl.take(120)}",
+            )
+            server.updateCastState(
+                active = true,
+                title = syncedMedia.title,
+                streamUrl = streamUrl,
+                status = StreamStatus.CASTING,
+                directUrl = syncedMedia.streamUrl,
+                isHls = syncedMedia.isHls,
+            )
+            dlnaPollJob?.cancel()
+            _uiState.update { s ->
+                s.copy(
+                    extractedMedia = syncedMedia,
+                    status = StreamStatus.CASTING,
+                    castPlayback = CastPlaybackState(
+                        targetDeviceId = target.id,
+                        targetDeviceName = target.name,
+                        isActive = true,
+                        isPlaying = true,
+                        volume = s.castPlayback.volume,
+                        activeTitle = syncedMedia.title,
+                        activeStreamUrl = streamUrl,
+                        localPlayerUrl = loopbackUrl,
+                        directStreamUrl = syncedMedia.streamUrl,
+                    ),
+                    statusMessage = "Streaming to /watch (${s.telemetry.watchUrl})",
+                )
+            }
+            return
+        }
+
+        if (target.type == ReceiverType.MANUAL_IP && target.avTransportUrl == null) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = "${target.name} has no UPnP endpoint. Routing stream to /watch.",
+                )
+            }
+            castMediaToSelected(syncedMedia, forceWatch = true)
+            return
+        }
+
+        viewModelScope.launch {
+            val res = dlna.castToDlnaDevice(
+                device = target,
+                streamUrl = streamUrl,
+                title = syncedMedia.title,
+                contentType = syncedMedia.contentType,
+            )
+            res.fold(
+                onSuccess = {
+                    DiagnosticLogger.logApp("INFO", "DLNA", "OK target=${target.name} (${target.ip}) url=${streamUrl.take(120)}")
+                    _uiState.update { s ->
+                        s.copy(
+                            extractedMedia = syncedMedia,
+                            status = StreamStatus.CASTING,
+                            castPlayback = CastPlaybackState(
+                                targetDeviceId = target.id,
+                                targetDeviceName = target.name,
+                                isActive = true,
+                                isPlaying = true,
+                                volume = s.castPlayback.volume,
+                                activeTitle = syncedMedia.title,
+                                activeStreamUrl = streamUrl,
+                                localPlayerUrl = loopbackUrl,
+                                directStreamUrl = syncedMedia.streamUrl,
+                            ),
+                            statusMessage = "Casting \"${syncedMedia.title}\" to ${target.name}",
+                        )
+                    }
+                    startDlnaPolling(target)
+                },
+                onFailure = { err ->
+                    DiagnosticLogger.logApp("ERROR", "DLNA", "FAIL target=${target.name} err=${err.message}")
+                    if (_uiState.value.resilienceConfig.autoFailoverCast && syncedMedia.backupCount > 0) {
+                        attemptBackupStreamFailover(reason = err.message ?: "DLNA cast failed")
+                    } else {
+                        _uiState.update { it.copy(statusMessage = err.message ?: "Failed to cast to ${target.name}") }
+                    }
+                },
+            )
+        }
+    }
+
+    private fun startDlnaPolling(device: ReceiverDevice) {
+        dlnaPollJob?.cancel()
+        dlnaPollJob = viewModelScope.launch {
+            while (isActive && _uiState.value.castPlayback.isActive) {
+                val info = dlna.getPositionDlna(device)
+                if (info != null) {
+                    _uiState.update { s ->
+                        s.copy(
+                            castPlayback = s.castPlayback.copy(
+                                positionSeconds = info.positionSeconds,
+                                durationSeconds = info.durationSeconds,
+                            ),
+                        )
+                    }
+                }
+                delay(1500L)
+            }
+        }
+    }
+
+    fun toggleCastPlayPause() {
+        val pb = _uiState.value.castPlayback
+        if (!pb.isActive) return
+        val newPlaying = !pb.isPlaying
+        val target = _uiState.value.devices.firstOrNull { it.id == pb.targetDeviceId }
+        if (target?.type == ReceiverType.BROWSER_WATCH) {
+            server.sendWatchCommand(if (newPlaying) "play" else "pause")
+            _uiState.update { it.copy(castPlayback = it.castPlayback.copy(isPlaying = newPlaying)) }
+        } else if (target != null) {
+            viewModelScope.launch {
+                if (newPlaying) dlna.playDlna(target) else dlna.pauseDlna(target)
+                _uiState.update { it.copy(castPlayback = it.castPlayback.copy(isPlaying = newPlaying)) }
+            }
+        }
+    }
+
+    fun seekCast(positionSeconds: Long) {
+        val pb = _uiState.value.castPlayback
+        if (!pb.isActive) return
+        val maxDur = pb.durationSeconds
+        val clamped = if (maxDur > 0L) positionSeconds.coerceIn(0L, maxDur) else positionSeconds.coerceAtLeast(0L)
+        val target = _uiState.value.devices.firstOrNull { it.id == pb.targetDeviceId }
+        _uiState.update { it.copy(castPlayback = it.castPlayback.copy(positionSeconds = clamped)) }
+        if (target?.type == ReceiverType.BROWSER_WATCH) {
+            server.sendWatchCommand("seek", position = clamped)
+        } else if (target != null) {
+            viewModelScope.launch { dlna.seekDlna(target, clamped) }
+        }
+    }
+
+    fun skipCastBy(deltaSeconds: Long) {
+        val pb = _uiState.value.castPlayback
+        if (!pb.isActive) return
+        seekCast(pb.positionSeconds + deltaSeconds)
+    }
+
+    fun setCastVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        val pb = _uiState.value.castPlayback
+        val target = _uiState.value.devices.firstOrNull { it.id == pb.targetDeviceId }
+        _uiState.update { it.copy(castPlayback = it.castPlayback.copy(volume = clamped, isMuted = clamped == 0f)) }
+        if (target?.type == ReceiverType.BROWSER_WATCH) {
+            server.sendWatchCommand("volume", volume = clamped)
+        } else if (target != null) {
+            viewModelScope.launch { dlna.setVolumeDlna(target, clamped) }
+        }
+    }
+
+    fun toggleCastMute() {
+        val pb = _uiState.value.castPlayback
+        val newMuted = !pb.isMuted
+        val target = _uiState.value.devices.firstOrNull { it.id == pb.targetDeviceId }
+        _uiState.update { it.copy(castPlayback = it.castPlayback.copy(isMuted = newMuted)) }
+        if (target?.type == ReceiverType.BROWSER_WATCH) {
+            server.sendWatchCommand("mute", muted = newMuted)
+        } else if (target != null) {
+            viewModelScope.launch { dlna.setVolumeDlna(target, if (newMuted) 0f else pb.volume) }
+        }
+    }
+
+    fun stopCast() {
+        dlnaPollJob?.cancel()
+        slideshowJob?.cancel()
+        val pb = _uiState.value.castPlayback
+        val target = _uiState.value.devices.firstOrNull { it.id == pb.targetDeviceId }
+        if (target?.type == ReceiverType.BROWSER_WATCH) {
+            server.sendWatchCommand("stop")
+            server.updateCastState(
+                active = false,
+                title = "",
+                streamUrl = "",
+                status = if (_uiState.value.isMirroring) StreamStatus.LIVE else StreamStatus.IDLE,
+                mediaKind = "VIDEO",
+                boardTitle = "",
+                boardBody = "",
+            )
+        } else if (target != null) {
+            viewModelScope.launch { dlna.stopDlna(target) }
+        }
+        _uiState.update { s ->
+            s.copy(
+                castPlayback = CastPlaybackState(
+                    loopEnabled = s.defaultLoopEnabled,
+                    playbackSpeed = s.defaultPlaybackSpeed,
+                ),
+                status = when {
+                    s.isMirroring -> StreamStatus.LIVE
+                    s.extractedMedia != null -> StreamStatus.READY
+                    else -> StreamStatus.IDLE
+                },
+                statusMessage = "Casting stopped.",
+            )
+        }
+    }
+
+    // --- Local Files, Text Board, Cast Queue & New Features ---
+
+    fun setCastSourceTab(tab: CastSourceTab) {
+        _uiState.update { it.copy(castSourceTab = tab) }
+    }
+
+    fun toggleAddPickedToQueue() {
+        _uiState.update { it.copy(addPickedToQueue = !it.addPickedToQueue) }
+    }
+
+    private fun buildLocalServedUrl(mediaId: String, hostBase: String, includeInternalToken: Boolean): String {
+        val base = "$hostBase/api/local/$mediaId"
+        return if (includeInternalToken && _uiState.value.securityConfig.isLockActive) {
+            val tok = URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
+            "$base?token=$tok"
+        } else {
+            base
+        }
+    }
+
+    fun castLocalUris(uris: List<Uri>, hintKind: CastMediaKind? = null) {
+        if (uris.isEmpty()) return
+        refreshNetworkIp()
+        viewModelScope.launch {
+            val baseUrl = _uiState.value.telemetry.baseUrl
+            val port = _uiState.value.telemetry.serverPort
+            val newItems = uris.map { uri ->
+                val entry = server.localMediaStore.register(uri, hintKind)
+                val lanUrl = buildLocalServedUrl(entry.id, baseUrl, includeInternalToken = false)
+                val localUrl = buildLocalServedUrl(entry.id, "http://127.0.0.1:$port", includeInternalToken = true)
+                CastQueueItem(
+                    id = UUID.randomUUID().toString(),
+                    title = entry.displayName,
+                    kind = entry.kind,
+                    streamUrl = lanUrl,
+                    localPlayerUrl = localUrl,
+                    directStreamUrl = lanUrl,
+                    mimeType = entry.mimeType,
+                    sizeBytes = entry.sizeBytes,
+                    localMediaId = entry.id,
+                    isHls = false,
+                )
+            }
+            val addToQueueOnly = _uiState.value.addPickedToQueue && _uiState.value.castPlayback.isActive
+            if (addToQueueOnly) {
+                _uiState.update { s ->
+                    s.copy(
+                        castQueue = s.castQueue + newItems,
+                        statusMessage = "Added ${newItems.size} item${if (newItems.size == 1) "" else "s"} to Cast Queue.",
+                    )
+                }
+            } else {
+                val startIdx = _uiState.value.castQueue.size
+                val updatedQueue = _uiState.value.castQueue + newItems
+                _uiState.update { it.copy(castQueue = updatedQueue) }
+                playQueueItemAt(startIdx)
+            }
+        }
+    }
+
+    fun castTextBoard(title: String, body: String) {
+        val cleanTitle = title.trim().ifBlank { "LanCast Notice" }
+        val cleanBody = body.trim()
+        if (cleanBody.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "Enter a message to display on screen.") }
+            return
+        }
+        val item = CastQueueItem(
+            id = UUID.randomUUID().toString(),
+            title = cleanTitle,
+            kind = CastMediaKind.TEXT,
+            streamUrl = "lancast://board/${System.currentTimeMillis()}",
+            boardBody = cleanBody,
+        )
+        val startIdx = _uiState.value.castQueue.size
+        _uiState.update { it.copy(castQueue = it.castQueue + item) }
+        playQueueItemAt(startIdx)
+    }
+
+    fun enqueueCurrentExtractedMedia() {
+        val media = _uiState.value.extractedMedia ?: return
+        val freshProxy = extractor.buildProxyUrl(_uiState.value.telemetry.baseUrl, media.streamUrl, media.refererUrl, media.userAgent)
+        val synced = media.copy(proxyUrl = freshProxy)
+        val item = CastQueueItem(
+            id = UUID.randomUUID().toString(),
+            title = synced.title,
+            kind = CastMediaKind.VIDEO,
+            streamUrl = synced.effectiveUrl,
+            localPlayerUrl = buildLocalLoopbackUrl(synced),
+            directStreamUrl = synced.streamUrl,
+            mimeType = synced.contentType,
+            sizeBytes = synced.sizeBytes ?: -1L,
+            isHls = synced.isHls,
+        )
+        _uiState.update { s ->
+            s.copy(
+                castQueue = s.castQueue + item,
+                statusMessage = "Queued \"${synced.title}\".",
+            )
+        }
+    }
+
+    fun playQueueItemAt(index: Int) {
+        val queue = _uiState.value.castQueue
+        if (index !in queue.indices) return
+        val item = queue[index]
+        refreshNetworkIp()
+        val selected = _uiState.value.devices.firstOrNull { it.id == _uiState.value.selectedDeviceId }
+        val useWatch = selected == null ||
+            selected.type == ReceiverType.BROWSER_WATCH ||
+            item.kind in listOf(CastMediaKind.IMAGE, CastMediaKind.PDF, CastMediaKind.TEXT)
+
+        val loop = _uiState.value.castPlayback.loopEnabled.takeIf { _uiState.value.castPlayback.isActive }
+            ?: _uiState.value.defaultLoopEnabled
+        val speed = _uiState.value.castPlayback.playbackSpeed.takeIf { _uiState.value.castPlayback.isActive }
+            ?: _uiState.value.defaultPlaybackSpeed
+
+        slideshowJob?.cancel()
+
+        if (useWatch) {
+            if (_uiState.value.isMirroring) stopMirrorService()
+            val refreshedStreamUrl = item.localMediaId?.let {
+                buildLocalServedUrl(it, _uiState.value.telemetry.baseUrl, includeInternalToken = false)
+            } ?: item.streamUrl
+            val refreshedLocalUrl = item.localMediaId?.let {
+                buildLocalServedUrl(it, "http://127.0.0.1:${_uiState.value.telemetry.serverPort}", includeInternalToken = true)
+            } ?: item.localPlayerUrl
+
+            DiagnosticLogger.logApp("INFO", "CAST", "Queue play [$index] kind=${item.kind.name} title=${item.title}")
+            server.updateCastState(
+                active = true,
+                title = item.title,
+                streamUrl = refreshedStreamUrl,
+                status = StreamStatus.CASTING,
+                directUrl = item.directStreamUrl,
+                isHls = item.isHls,
+                mediaKind = item.kind.name,
+                boardTitle = if (item.kind == CastMediaKind.TEXT) item.title else "",
+                boardBody = item.boardBody,
+                loop = loop,
+                speed = speed,
+            )
+            dlnaPollJob?.cancel()
+            _uiState.update { s ->
+                s.copy(
+                    currentQueueIndex = index,
+                    status = StreamStatus.CASTING,
+                    castPlayback = CastPlaybackState(
+                        targetDeviceId = "browser_watch",
+                        targetDeviceName = "Smart TV Browser (/watch)",
+                        isActive = true,
+                        isPlaying = true,
+                        volume = s.castPlayback.volume,
+                        isMuted = s.castPlayback.isMuted,
+                        activeTitle = item.title,
+                        activeStreamUrl = refreshedStreamUrl,
+                        localPlayerUrl = refreshedLocalUrl,
+                        directStreamUrl = item.directStreamUrl,
+                        activeMediaKind = item.kind,
+                        boardTitle = if (item.kind == CastMediaKind.TEXT) item.title else "",
+                        boardBody = item.boardBody,
+                        playbackSpeed = speed,
+                        loopEnabled = loop,
+                    ),
+                    statusMessage = "Casting ${item.kind.label.lowercase()}: ${item.title}",
+                )
+            }
+            if (item.kind == CastMediaKind.IMAGE) {
+                restartSlideshowTimerIfNeeded()
+            }
+        } else {
+            val dlnaTarget = selected
+            viewModelScope.launch {
+                val res = dlna.castToDlnaDevice(
+                    device = dlnaTarget,
+                    streamUrl = item.streamUrl,
+                    title = item.title,
+                    contentType = item.mimeType.ifBlank { "video/mp4" },
+                )
+                res.fold(
+                    onSuccess = {
+                        _uiState.update { s ->
+                            s.copy(
+                                currentQueueIndex = index,
+                                status = StreamStatus.CASTING,
+                                castPlayback = CastPlaybackState(
+                                    targetDeviceId = dlnaTarget.id,
+                                    targetDeviceName = dlnaTarget.name,
+                                    isActive = true,
+                                    isPlaying = true,
+                                    volume = s.castPlayback.volume,
+                                    activeTitle = item.title,
+                                    activeStreamUrl = item.streamUrl,
+                                    localPlayerUrl = item.localPlayerUrl,
+                                    directStreamUrl = item.directStreamUrl,
+                                    activeMediaKind = item.kind,
+                                    playbackSpeed = speed,
+                                    loopEnabled = loop,
+                                ),
+                                statusMessage = "Casting \"${item.title}\" to ${dlnaTarget.name}",
+                            )
+                        }
+                        startDlnaPolling(dlnaTarget)
+                    },
+                    onFailure = { err ->
+                        _uiState.update { it.copy(statusMessage = err.message ?: "Failed to cast to ${dlnaTarget.name}") }
+                    },
+                )
+            }
+        }
+    }
+
+    fun skipQueueBy(delta: Int) {
+        val state = _uiState.value
+        val queue = state.castQueue
+        if (queue.isEmpty()) return
+        val next = state.currentQueueIndex + delta
+        val targetIdx = when {
+            next in queue.indices -> next
+            state.castPlayback.loopEnabled && delta > 0 -> 0
+            state.castPlayback.loopEnabled && delta < 0 -> queue.lastIndex
+            else -> return
+        }
+        playQueueItemAt(targetIdx)
+    }
+
+    fun removeQueueItem(itemId: String) {
+        _uiState.update { s ->
+            val idx = s.castQueue.indexOfFirst { it.id == itemId }
+            if (idx < 0) return@update s
+            val removed = s.castQueue[idx]
+            removed.localMediaId?.let { server.localMediaStore.remove(it) }
+            val updated = s.castQueue.filterNot { it.id == itemId }
+            val newCurrentIdx = when {
+                updated.isEmpty() -> -1
+                idx < s.currentQueueIndex -> s.currentQueueIndex - 1
+                idx == s.currentQueueIndex -> s.currentQueueIndex.coerceAtMost(updated.lastIndex)
+                else -> s.currentQueueIndex
+            }
+            s.copy(castQueue = updated, currentQueueIndex = newCurrentIdx)
+        }
+    }
+
+    fun clearCastQueue() {
+        slideshowJob?.cancel()
+        _uiState.value.castQueue.forEach { it.localMediaId?.let { id -> server.localMediaStore.remove(id) } }
+        _uiState.update { it.copy(castQueue = emptyList(), currentQueueIndex = -1, statusMessage = "Cast queue cleared.") }
+    }
+
+    private fun handleTrackEndedAutoAdvance() {
+        val s = _uiState.value
+        if (!s.castPlayback.isActive || s.castPlayback.loopEnabled) return
+        val next = s.currentQueueIndex + 1
+        if (next in s.castQueue.indices) {
+            playQueueItemAt(next)
+        }
+    }
+
+    private fun restartSlideshowTimerIfNeeded() {
+        slideshowJob?.cancel()
+        val s = _uiState.value
+        if (!s.castPlayback.isActive || s.castPlayback.activeMediaKind != CastMediaKind.IMAGE) return
+        val intervalSec = s.slideshowInterval.seconds
+        if (intervalSec <= 0) return
+        if (s.castQueue.size < 2) return
+        slideshowJob = viewModelScope.launch {
+            while (isActive) {
+                delay(intervalSec * 1000L)
+                val cur = _uiState.value
+                if (!cur.castPlayback.isActive || cur.castPlayback.activeMediaKind != CastMediaKind.IMAGE || !cur.castPlayback.isPlaying) {
+                    continue
+                }
+                skipQueueBy(1)
+                break
+            }
+        }
+    }
+
+    fun setSlideshowInterval(preset: SlideshowIntervalPreset) {
+        _uiState.update { it.copy(slideshowInterval = preset) }
+        viewModelScope.launch { prefs.saveSlideshowInterval(preset) }
+        restartSlideshowTimerIfNeeded()
+    }
+
+    fun setCastPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.5f)
+        _uiState.update { s ->
+            s.copy(
+                defaultPlaybackSpeed = clamped,
+                castPlayback = s.castPlayback.copy(playbackSpeed = clamped),
+            )
+        }
+        viewModelScope.launch { prefs.saveDefaultSpeed(clamped) }
+        if (_uiState.value.castPlayback.isActive && _uiState.value.castPlayback.targetDeviceId == "browser_watch") {
+            server.sendWatchCommand("speed", speed = clamped)
+        }
+    }
+
+    fun toggleCastLoop() {
+        val next = !_uiState.value.defaultLoopEnabled
+        _uiState.update { s ->
+            s.copy(
+                defaultLoopEnabled = next,
+                castPlayback = s.castPlayback.copy(loopEnabled = next),
+            )
+        }
+        viewModelScope.launch { prefs.saveDefaultLoop(next) }
+        if (_uiState.value.castPlayback.isActive && _uiState.value.castPlayback.targetDeviceId == "browser_watch") {
+            server.sendWatchCommand("loop", loop = next)
+        }
+    }
+
+    fun toggleKeepScreenAwake() {
+        val next = !_uiState.value.keepScreenAwake
+        _uiState.update { it.copy(keepScreenAwake = next) }
+        viewModelScope.launch { prefs.saveKeepScreenAwake(next) }
+    }
+
+    fun setSleepTimer(preset: SleepTimerPreset) {
+        sleepTimerJob?.cancel()
+        if (preset == SleepTimerPreset.OFF) {
+            _uiState.update { it.copy(sleepTimer = SleepTimerPreset.OFF, sleepRemainingSeconds = 0L, statusMessage = "Sleep timer turned off.") }
+            return
+        }
+        val totalSec = preset.minutes * 60L
+        _uiState.update {
+            it.copy(
+                sleepTimer = preset,
+                sleepRemainingSeconds = totalSec,
+                statusMessage = "Sleep timer set for ${preset.label}.",
+            )
+        }
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalSec
+            while (isActive && remaining > 0L) {
+                delay(1_000L)
+                remaining -= 1L
+                _uiState.update { it.copy(sleepRemainingSeconds = remaining) }
+            }
+            if (isActive && remaining <= 0L) {
+                _uiState.update { it.copy(sleepTimer = SleepTimerPreset.OFF, sleepRemainingSeconds = 0L) }
+                if (_uiState.value.castPlayback.isActive) stopCast()
+                if (_uiState.value.isMirroring) stopMirrorService()
+                _uiState.update { it.copy(statusMessage = "Sleep timer finished — streaming stopped.") }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        dlnaPollJob?.cancel()
+        watchdogJob?.cancel()
+        slideshowJob?.cancel()
+        sleepTimerJob?.cancel()
+        try {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
+        if (!_uiState.value.isMirroring) {
+            server.shutdownCompletely()
+        }
+        super.onCleared()
+    }
+
+    private data class Quintuple<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
+}

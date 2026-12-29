@@ -1,0 +1,436 @@
+package com.example
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.AppMode
+import com.example.model.BroadcastUiState
+import com.example.ui.components.ManualTvDialog
+import com.example.ui.components.QrPairingModal
+import com.example.ui.components.TopBrandHeader
+import com.example.ui.screens.CastorScreen
+import com.example.ui.screens.ScreenStreamScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.LanCastTheme
+import com.example.viewmodel.LanCastViewModel
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: LanCastViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val systemDark = isSystemInDarkTheme()
+            var isDarkTheme by rememberSaveable { mutableStateOf(systemDark) }
+            LanCastTheme(darkTheme = isDarkTheme, dynamicColor = true) {
+                LanCastApp(
+                    viewModel = viewModel,
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = { isDarkTheme = !isDarkTheme },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshNetworkIp()
+    }
+}
+
+@Composable
+private fun LanCastApp(
+    viewModel: LanCastViewModel,
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(state.statusMessage) {
+        val msg = state.statusMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearStatusMessage()
+    }
+
+    BackHandler(enabled = state.activeMode != AppMode.SCREENSTREAM) {
+        viewModel.setMode(AppMode.SCREENSTREAM)
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            viewModel.startMirrorService(result.resultCode, result.data!!)
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        val projMgr = context.getSystemService(MediaProjectionManager::class.java)
+        if (projMgr != null) {
+            mediaProjectionLauncher.launch(projMgr.createScreenCaptureIntent())
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.setMicPermissionResult(granted)
+    }
+
+    val requestStartMirror: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            val projMgr = context.getSystemService(MediaProjectionManager::class.java)
+            if (projMgr != null) {
+                mediaProjectionLauncher.launch(projMgr.createScreenCaptureIntent())
+            }
+        }
+    }
+
+    val requestToggleMic: () -> Unit = {
+        if (!state.mirrorConfig.micEnabled && !state.hasMicPermission) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            viewModel.toggleMicAudio()
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 700.dp
+
+        Scaffold(
+            containerColor = cs.surface,
+            contentColor = cs.onSurface,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                if (!isWide) {
+                    NavigationBar(
+                        containerColor = cs.surfaceContainer,
+                        tonalElevation = 2.dp,
+                    ) {
+                        AppMode.entries.forEach { mode ->
+                            val selected = state.activeMode == mode
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.setMode(mode) },
+                                icon = { ModeNavIcon(mode = mode, selected = selected) },
+                                label = { Text(text = mode.label, maxLines = 1) },
+                                modifier = Modifier.testTag("mode_tab_${mode.name.lowercase(Locale.US)}"),
+                            )
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
+            if (isWide) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .windowInsetsPadding(WindowInsets.statusBars),
+                ) {
+                    NavigationRail(
+                        containerColor = cs.surfaceContainerLow,
+                        modifier = Modifier.fillMaxHeight(),
+                        header = {
+                            FilledTonalIconButton(
+                                onClick = { viewModel.setShowQrModal(true) },
+                                modifier = Modifier.padding(top = 8.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_qr_code),
+                                    contentDescription = "QR Code",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        },
+                    ) {
+                        AppMode.entries.forEach { mode ->
+                            val selected = state.activeMode == mode
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.setMode(mode) },
+                                icon = { ModeNavIcon(mode = mode, selected = selected) },
+                                label = { Text(mode.label, maxLines = 1) },
+                                modifier = Modifier.testTag("mode_tab_${mode.name.lowercase(Locale.US)}"),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .widthIn(max = 760.dp),
+                        ) {
+                            TopBrandHeader(
+                                status = state.status,
+                                telemetry = state.telemetry,
+                                isDarkTheme = isDarkTheme,
+                                onToggleTheme = onToggleTheme,
+                                onOpenQr = { viewModel.setShowQrModal(true) },
+                            )
+                            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                            ActiveModeContent(
+                                state = state,
+                                viewModel = viewModel,
+                                isDarkTheme = isDarkTheme,
+                                onToggleTheme = onToggleTheme,
+                                onStartMirror = requestStartMirror,
+                                onToggleMic = requestToggleMic,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .windowInsetsPadding(WindowInsets.statusBars),
+                ) {
+                    TopBrandHeader(
+                        status = state.status,
+                        telemetry = state.telemetry,
+                        isDarkTheme = isDarkTheme,
+                        onToggleTheme = onToggleTheme,
+                        onOpenQr = { viewModel.setShowQrModal(true) },
+                    )
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
+                    ActiveModeContent(
+                        state = state,
+                        viewModel = viewModel,
+                        isDarkTheme = isDarkTheme,
+                        onToggleTheme = onToggleTheme,
+                        onStartMirror = requestStartMirror,
+                        onToggleMic = requestToggleMic,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    if (state.showQrModal) {
+        QrPairingModal(
+            telemetry = state.telemetry,
+            onDismiss = { viewModel.setShowQrModal(false) },
+            onCopied = { msg ->
+                viewModel.showMessage(msg)
+                viewModel.setShowQrModal(false)
+            },
+        )
+    }
+
+    if (state.showManualTvDialog) {
+        ManualTvDialog(
+            onDismiss = { viewModel.setShowManualTvDialog(false) },
+            onAdd = { name, ip, port -> viewModel.addManualTv(name, ip, port) },
+        )
+    }
+}
+
+@Composable
+private fun ModeNavIcon(mode: AppMode, selected: Boolean) {
+    when (mode) {
+        AppMode.SCREENSTREAM -> Icon(
+            painter = painterResource(R.drawable.ic_screen_share),
+            contentDescription = mode.label,
+            modifier = Modifier.size(22.dp),
+        )
+        AppMode.CASTOR -> Icon(
+            painter = painterResource(if (selected) R.drawable.ic_cast_connected else R.drawable.ic_cast),
+            contentDescription = mode.label,
+            modifier = Modifier.size(22.dp),
+        )
+        AppMode.SETTINGS -> Icon(
+            imageVector = if (selected) Icons.Filled.Settings else Icons.Outlined.Settings,
+            contentDescription = mode.label,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@Composable
+private fun ActiveModeContent(
+    state: BroadcastUiState,
+    viewModel: LanCastViewModel,
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
+    onStartMirror: () -> Unit,
+    onToggleMic: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val keepAwakeActive = state.keepScreenAwake && (state.isMirroring || state.castPlayback.isActive)
+    androidx.compose.runtime.DisposableEffect(view, keepAwakeActive) {
+        val prev = view.keepScreenOn
+        if (keepAwakeActive) view.keepScreenOn = true
+        onDispose { view.keepScreenOn = prev }
+    }
+
+    Crossfade(
+        targetState = state.activeMode,
+        animationSpec = tween(durationMillis = 180),
+        modifier = modifier,
+        label = "modeCrossfade",
+    ) { mode ->
+        when (mode) {
+            AppMode.SCREENSTREAM -> ScreenStreamScreen(
+                state = state,
+                onStartMirrorClick = onStartMirror,
+                onStopMirrorClick = { viewModel.stopMirrorService() },
+                onCopyUrl = { viewModel.showMessage(it) },
+                onOpenQr = { viewModel.setShowQrModal(true) },
+                onOpenSettings = { viewModel.setMode(AppMode.SETTINGS) },
+                onToggleSystemAudio = { viewModel.toggleSystemAudio() },
+                onToggleMicAudio = onToggleMic,
+                onSystemGainChange = { viewModel.setSystemGain(it) },
+                onMicGainChange = { viewModel.setMicGain(it) },
+                onToggleSystemMute = { viewModel.toggleSystemMute() },
+                onToggleMicMute = { viewModel.toggleMicMute() },
+            )
+            AppMode.CASTOR -> CastorScreen(
+                state = state,
+                onUrlChange = { viewModel.updateUrlInput(it) },
+                onExtract = { viewModel.extractStream(it) },
+                onSelectCandidate = { viewModel.selectCandidate(it) },
+                onToggleProxy = { viewModel.toggleProxyMode() },
+                onClearExtracted = { viewModel.clearExtractedMedia() },
+                onScanDevices = { viewModel.scanLanDevices() },
+                onOpenManualTvDialog = { viewModel.setShowManualTvDialog(true) },
+                onSelectDevice = { viewModel.selectDevice(it) },
+                onRemoveManualDevice = { viewModel.removeManualTv(it) },
+                onCastCurrent = { viewModel.castCurrentMedia() },
+                onRouteToWatch = { viewModel.routeToWatchReceiver() },
+                onTogglePlayPause = { viewModel.toggleCastPlayPause() },
+                onSeek = { viewModel.seekCast(it) },
+                onSkipBy = { viewModel.skipCastBy(it) },
+                onSelectCastStreamMode = { viewModel.setCastStreamMode(it) },
+                onLocalPlayerLog = { lvl, msg -> viewModel.onLocalPlayerLog(lvl, msg) },
+                onVolumeChange = { viewModel.setCastVolume(it) },
+                onToggleMute = { viewModel.toggleCastMute() },
+                onStopCast = { viewModel.stopCast() },
+                onToggleAutoFailover = { viewModel.toggleAutoFailoverCast() },
+                onSelectSourceTab = { viewModel.setCastSourceTab(it) },
+                onToggleAddPickedToQueue = { viewModel.toggleAddPickedToQueue() },
+                onSelectSlideshowInterval = { viewModel.setSlideshowInterval(it) },
+                onCastLocalUris = { uris, kind -> viewModel.castLocalUris(uris, kind) },
+                onCastTextBoard = { t, b -> viewModel.castTextBoard(t, b) },
+                onEnqueueExtracted = { viewModel.enqueueCurrentExtractedMedia() },
+                onPlayQueueIndex = { viewModel.playQueueItemAt(it) },
+                onSkipQueueBy = { viewModel.skipQueueBy(it) },
+                onRemoveQueueItem = { viewModel.removeQueueItem(it) },
+                onClearQueue = { viewModel.clearCastQueue() },
+                onSelectPlaybackSpeed = { viewModel.setCastPlaybackSpeed(it) },
+                onToggleLoop = { viewModel.toggleCastLoop() },
+            )
+            AppMode.SETTINGS -> SettingsScreen(
+                state = state,
+                isDarkTheme = isDarkTheme,
+                onToggleTheme = onToggleTheme,
+                onSavePin = { enabled, pin -> viewModel.saveAccessPin(enabled, pin) },
+                onClearPin = { viewModel.clearAccessPin() },
+                onSelectAudioQuality = { viewModel.setAudioQuality(it) },
+                onToggleSoftLimiter = { viewModel.toggleSoftLimiter() },
+                onToggleReceiverOffload = { viewModel.toggleReceiverOffload() },
+                onSelectResolution = { viewModel.setResolution(it) },
+                onSelectFrameRate = { viewModel.setFrameRate(it) },
+                onChangeBitrate = { viewModel.setBitrate(it) },
+                onToggleRedundantStreaming = { viewModel.toggleRedundantStreaming() },
+                onSelectTransportMode = { viewModel.setTransportMode(it) },
+                onToggleMultiDeviceOptimizer = { viewModel.toggleMultiDeviceOptimizer() },
+                onToggleStunFallback = { viewModel.toggleStunFallback() },
+                onToggleAutoReconnect = { viewModel.toggleAutoReconnect() },
+                onSelectGraceWindow = { viewModel.setGraceWindow(it) },
+                onToggleKeepWifiAwake = { viewModel.toggleKeepWifiAwake() },
+                onForceRestartServer = { viewModel.forceRestartServer() },
+                onKickClient = { viewModel.kickConnectedClient(it) },
+                onGenerateManualOffer = { viewModel.generateManualRoomOffer() },
+                onAcceptManualAnswer = { viewModel.acceptManualRoomAnswer(it) },
+                onToggleDiagnostics = { viewModel.toggleDiagnostics() },
+                onClearLogs = { viewModel.clearDiagnosticLogs() },
+                onResetDefaults = { viewModel.resetToRecommendedDefaults() },
+                onSelectSlideshowInterval = { viewModel.setSlideshowInterval(it) },
+                onSelectSleepTimer = { viewModel.setSleepTimer(it) },
+                onToggleKeepScreenAwake = { viewModel.toggleKeepScreenAwake() },
+                onToggleDefaultLoop = { viewModel.toggleCastLoop() },
+                onSelectDefaultSpeed = { viewModel.setCastPlaybackSpeed(it) },
+                onMessage = { viewModel.showMessage(it) },
+            )
+        }
+    }
+}

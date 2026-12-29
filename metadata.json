@@ -1,0 +1,6 @@
+{
+  "name": "LanCast",
+  "description": "Local network screen mirroring, web video extraction, and DLNA TV casting with an embedded browser receiver.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

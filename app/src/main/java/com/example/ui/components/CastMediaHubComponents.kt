@@ -1,0 +1,641 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.CastMediaKind
+import com.example.model.CastPlaybackState
+import com.example.model.CastQueueItem
+import com.example.model.SlideshowIntervalPreset
+import com.example.ui.theme.JetBrainsMono
+import com.example.util.NetworkUtils
+
+@Composable
+fun LocalFilesPickerCard(
+    addPickedToQueue: Boolean,
+    slideshowInterval: SlideshowIntervalPreset,
+    onToggleAddToQueue: () -> Unit,
+    onSelectSlideshowInterval: (SlideshowIntervalPreset) -> Unit,
+    onPickVideo: () -> Unit,
+    onPickPhotos: () -> Unit,
+    onPickAudio: () -> Unit,
+    onPickDocument: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    StudioCard(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_description),
+                contentDescription = null,
+                tint = cs.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = "Cast Local Files",
+                style = MaterialTheme.typography.titleLarge,
+                color = cs.onSurface,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Stream videos, photo slideshows, music, or PDF documents straight from your phone over Wi-Fi.",
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MediaTileButton(
+                title = "Video",
+                subtitle = "MP4 · MKV · MOV",
+                iconRes = R.drawable.ic_tv,
+                onClick = onPickVideo,
+                testTag = "cast_pick_video_button",
+                modifier = Modifier.weight(1f),
+            )
+            MediaTileButton(
+                title = "Photos",
+                subtitle = "Single or slideshow",
+                iconRes = R.drawable.ic_photo,
+                onClick = onPickPhotos,
+                testTag = "cast_pick_photos_button",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MediaTileButton(
+                title = "Audio",
+                subtitle = "MP3 · M4A · WAV",
+                iconRes = R.drawable.ic_audio_file,
+                onClick = onPickAudio,
+                testTag = "cast_pick_audio_button",
+                modifier = Modifier.weight(1f),
+            )
+            MediaTileButton(
+                title = "PDF / File",
+                subtitle = "Docs · Notes · HTML",
+                iconRes = R.drawable.ic_description,
+                onClick = onPickDocument,
+                testTag = "cast_pick_doc_button",
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Queue instead of interrupting", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                Text("Append newly picked items to Up Next while casting", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            Switch(
+                checked = addPickedToQueue,
+                onCheckedChange = { onToggleAddToQueue() },
+                modifier = Modifier.testTag("cast_queue_mode_switch"),
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text("SLIDESHOW INTERVAL", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SlideshowIntervalPreset.entries.forEach { preset ->
+                FilterChip(
+                    selected = slideshowInterval == preset,
+                    onClick = { onSelectSlideshowInterval(preset) },
+                    label = { Text(preset.label, maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaTileButton(
+    title: String,
+    subtitle: String,
+    iconRes: Int,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = cs.surfaceContainerHigh,
+        tonalElevation = 1.dp,
+        modifier = modifier
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(cs.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = title,
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = cs.onSurface,
+                maxLines = 1,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun TextBoardCard(
+    localIp: String,
+    serverPort: Int,
+    onCastBoard: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    var title by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+
+    StudioCard(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_tv),
+                contentDescription = null,
+                tint = cs.secondary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = "TV Message Board",
+                style = MaterialTheme.typography.titleLarge,
+                color = cs.onSurface,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Display announcements, Wi-Fi details, presentation titles, or notes full-screen on the receiver.",
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val templates = listOf(
+                "Welcome" to Pair("Welcome!", "Make yourself at home."),
+                "Wi-Fi" to Pair("Join This Screen", "Open http://$localIp:$serverPort/watch on any TV or laptop browser."),
+                "Break" to Pair("Short Break", "We will be right back in 10 minutes."),
+                "Presentation" to Pair("Presentation", "Please take a seat — starting shortly."),
+            )
+            templates.forEach { (label, pair) ->
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        title = pair.first
+                        body = pair.second
+                    },
+                    label = { Text(label, maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text("Headline") },
+            placeholder = { Text("Welcome!") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cast_board_title_input"),
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = body,
+            onValueChange = { body = it },
+            label = { Text("Message") },
+            placeholder = { Text("Type what you want displayed on the TV…") },
+            minLines = 3,
+            maxLines = 5,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cast_board_body_input"),
+        )
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = { onCastBoard(title, body) },
+            enabled = body.isNotBlank(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("cast_board_send_button"),
+        ) {
+            Icon(painterResource(R.drawable.ic_cast), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Display on Screen", maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun ActiveNonVideoCastCard(
+    playback: CastPlaybackState,
+    hasQueue: Boolean,
+    slideshowLabel: String,
+    onTogglePlayPause: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onToggleLoop: () -> Unit,
+    onStopCast: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val iconRes = when (playback.activeMediaKind) {
+        CastMediaKind.AUDIO -> R.drawable.ic_audio_file
+        CastMediaKind.IMAGE -> R.drawable.ic_photo
+        CastMediaKind.PDF -> R.drawable.ic_description
+        CastMediaKind.TEXT -> R.drawable.ic_tv
+        CastMediaKind.VIDEO -> R.drawable.ic_cast_connected
+    }
+    StudioCard(
+        modifier = modifier,
+        containerColor = cs.secondaryContainer.copy(alpha = 0.45f),
+        borderColor = cs.secondary.copy(alpha = 0.45f),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(cs.secondary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = playback.activeMediaKind.label,
+                    tint = cs.onSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playback.activeTitle.ifBlank { playback.activeMediaKind.label },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = buildString {
+                    append(playback.activeMediaKind.label)
+                    if (playback.activeMediaKind == CastMediaKind.IMAGE) {
+                        append(" · Slideshow $slideshowLabel")
+                    }
+                    append(" · ${playback.targetDeviceName}")
+                }
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (playback.activeMediaKind == CastMediaKind.TEXT && playback.boardBody.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = playback.boardBody,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurface,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasQueue) {
+                OutlinedButton(
+                    onClick = onPrev,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cast_queue_prev_button"),
+                ) {
+                    Text("Prev", maxLines = 1)
+                }
+            }
+            if (playback.activeMediaKind == CastMediaKind.AUDIO || playback.activeMediaKind == CastMediaKind.IMAGE) {
+                Button(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("cast_nonvideo_playpause_button"),
+                ) {
+                    if (playback.isPlaying) {
+                        Icon(painterResource(R.drawable.ic_pause), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pause", maxLines = 1)
+                    } else {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Play", maxLines = 1)
+                    }
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (hasQueue) {
+                OutlinedButton(
+                    onClick = onNext,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cast_queue_next_button"),
+                ) {
+                    Text("Next", maxLines = 1)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = playback.loopEnabled,
+                onClick = onToggleLoop,
+                label = { Text(if (playback.loopEnabled) "Loop: On" else "Loop: Off") },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            FilledTonalButton(
+                onClick = onStopCast,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = cs.errorContainer,
+                    contentColor = cs.onErrorContainer,
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cast_nonvideo_stop_button"),
+            ) {
+                Icon(painterResource(R.drawable.ic_stop), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Stop", maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaybackExtrasStrip(
+    speed: Float,
+    loopEnabled: Boolean,
+    hasQueue: Boolean,
+    onSelectSpeed: (Float) -> Unit,
+    onToggleLoop: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (hasQueue) {
+            OutlinedButton(onClick = onPrev, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Prev", maxLines = 1)
+            }
+            OutlinedButton(onClick = onNext, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Next", maxLines = 1)
+            }
+        }
+        FilterChip(
+            selected = loopEnabled,
+            onClick = onToggleLoop,
+            label = { Text("Loop") },
+            modifier = Modifier.heightIn(min = 48.dp),
+        )
+        speeds.forEach { spd ->
+            val label = if (spd == 1.0f) "1×" else if (spd == 2.0f) "2×" else "${spd}×"
+            FilterChip(
+                selected = kotlin.math.abs(speed - spd) < 0.05f,
+                onClick = { onSelectSpeed(spd) },
+                label = { Text(label) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun CastQueueCard(
+    queue: List<CastQueueItem>,
+    currentIndex: Int,
+    onPlayIndex: (Int) -> Unit,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    StudioCard(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_queue_list),
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Up Next (${queue.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                )
+            }
+            OutlinedButton(
+                onClick = onClearAll,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cast_queue_clear_button"),
+            ) {
+                Text("Clear")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            queue.forEachIndexed { idx, item ->
+                val isCurrent = idx == currentIndex
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isCurrent) cs.primaryContainer.copy(alpha = 0.65f) else cs.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { onPlayIndex(idx) }
+                        .testTag("cast_queue_item_$idx"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = item.kind.label.uppercase(),
+                            fontFamily = JetBrainsMono,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCurrent) cs.onPrimaryContainer else cs.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (item.sizeBytes > 0L) {
+                                Text(
+                                    text = NetworkUtils.formatFileSize(item.sizeBytes),
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 10.sp,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { onRemove(item.id) }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Remove ${item.title}",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

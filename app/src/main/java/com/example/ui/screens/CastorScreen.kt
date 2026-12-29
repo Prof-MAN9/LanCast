@@ -1,0 +1,866 @@
+package com.example.ui.screens
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.BroadcastUiState
+import com.example.model.CastMediaKind
+import com.example.model.CastSourceTab
+import com.example.model.CastStreamMode
+import com.example.model.ReceiverDevice
+import com.example.model.ReceiverType
+import com.example.model.SlideshowIntervalPreset
+import com.example.model.StreamCandidate
+import com.example.ui.components.ActiveNonVideoCastCard
+import com.example.ui.components.CastQueueCard
+import com.example.ui.components.CastRemoteControlCard
+import com.example.ui.components.CastStreamModeSelector
+import com.example.ui.components.EmbeddedCastPlayerCard
+import com.example.ui.components.LocalFilesPickerCard
+import com.example.ui.components.PlaybackExtrasStrip
+import com.example.ui.components.StudioCard
+import com.example.ui.components.TextBoardCard
+import com.example.ui.components.copyToClipboard
+import com.example.ui.theme.JetBrainsMono
+import com.example.util.NetworkUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+
+private val thumbnailHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CastorScreen(
+    state: BroadcastUiState,
+    onUrlChange: (String) -> Unit,
+    onExtract: (String?) -> Unit,
+    onSelectCandidate: (StreamCandidate) -> Unit,
+    onToggleProxy: () -> Unit,
+    onClearExtracted: () -> Unit,
+    onScanDevices: () -> Unit,
+    onOpenManualTvDialog: () -> Unit,
+    onSelectDevice: (String) -> Unit,
+    onRemoveManualDevice: (ReceiverDevice) -> Unit,
+    onCastCurrent: () -> Unit,
+    onRouteToWatch: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onSkipBy: (Long) -> Unit,
+    onSelectCastStreamMode: (CastStreamMode) -> Unit,
+    onLocalPlayerLog: (String, String) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onStopCast: () -> Unit,
+    onToggleAutoFailover: () -> Unit,
+    onSelectSourceTab: (CastSourceTab) -> Unit,
+    onToggleAddPickedToQueue: () -> Unit,
+    onSelectSlideshowInterval: (SlideshowIntervalPreset) -> Unit,
+    onCastLocalUris: (List<Uri>, CastMediaKind?) -> Unit,
+    onCastTextBoard: (String, String) -> Unit,
+    onEnqueueExtracted: () -> Unit,
+    onPlayQueueIndex: (Int) -> Unit,
+    onSkipQueueBy: (Int) -> Unit,
+    onRemoveQueueItem: (String) -> Unit,
+    onClearQueue: () -> Unit,
+    onSelectPlaybackSpeed: (Float) -> Unit,
+    onToggleLoop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+
+    // Zero-permission Android system pickers (Photo Picker + SAF)
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onCastLocalUris(listOf(uri), CastMediaKind.VIDEO)
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
+        if (uris.isNotEmpty()) onCastLocalUris(uris, CastMediaKind.IMAGE)
+    }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) onCastLocalUris(uris, CastMediaKind.AUDIO)
+    }
+    val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onCastLocalUris(listOf(uri), CastMediaKind.PDF)
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // 0. Source Switcher: Web URL | Files | Message Board
+        item {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                CastSourceTab.entries.forEachIndexed { index, tab ->
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = CastSourceTab.entries.size,
+                        ),
+                        selected = state.castSourceTab == tab,
+                        onClick = { onSelectSourceTab(tab) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("cast_source_tab_${tab.name.lowercase()}"),
+                    ) {
+                        Text(tab.label, maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        if (state.castSourceTab == CastSourceTab.FILES) {
+            item {
+                LocalFilesPickerCard(
+                    addPickedToQueue = state.addPickedToQueue,
+                    slideshowInterval = state.slideshowInterval,
+                    onToggleAddToQueue = onToggleAddPickedToQueue,
+                    onSelectSlideshowInterval = onSelectSlideshowInterval,
+                    onPickVideo = {
+                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    },
+                    onPickPhotos = {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onPickAudio = {
+                        audioPicker.launch(arrayOf("audio/*"))
+                    },
+                    onPickDocument = {
+                        docPicker.launch(arrayOf("application/pdf", "text/plain", "text/html"))
+                    },
+                )
+            }
+        } else if (state.castSourceTab == CastSourceTab.TEXT_BOARD) {
+            item {
+                TextBoardCard(
+                    localIp = state.telemetry.localIp,
+                    serverPort = state.telemetry.serverPort,
+                    onCastBoard = onCastTextBoard,
+                )
+            }
+        } else {
+        // 1. Clean Tonal URL Extractor Card (no AI raster banner)
+        item {
+            StudioCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_language),
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Web Video & TV Cast",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cs.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Paste a webpage link or direct .mp4 / .m3u8 URL to proxy and cast over Wi-Fi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = state.urlInput,
+                    onValueChange = onUrlChange,
+                    placeholder = { Text("https://example.com/video.mp4") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_link),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = {
+                        if (state.urlInput.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onUrlChange("") },
+                                modifier = Modifier.testTag("castor_clear_url_button"),
+                            ) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Clear URL")
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                                    if (text.isNotEmpty()) onUrlChange(text)
+                                },
+                                modifier = Modifier.testTag("castor_paste_url_button"),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_paste),
+                                    contentDescription = "Paste URL",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("castor_url_input"),
+                )
+
+                if (state.extractionError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_error_outline),
+                            contentDescription = null,
+                            tint = cs.error,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = state.extractionError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.error,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Button(
+                    onClick = { onExtract(null) },
+                    enabled = !state.isExtracting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("castor_extract_button"),
+                ) {
+                    if (state.isExtracting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = cs.onPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Inspecting URL…")
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_language),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Extract Stream")
+                    }
+                }
+
+                if (state.recentUrls.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        state.recentUrls.take(5).forEach { recent ->
+                            val short = recent.removePrefix("https://").removePrefix("http://").take(26)
+                            FilterChip(
+                                selected = state.urlInput == recent,
+                                onClick = { onExtract(recent) },
+                                label = { Text(short, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Extracted Media Card
+        state.extractedMedia?.let { media ->
+            item {
+                StudioCard(borderColor = cs.primary.copy(alpha = 0.35f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = cs.primaryContainer,
+                            ) {
+                                Text(
+                                    text = media.format.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            if (media.sizeBytes != null && media.sizeBytes > 0) {
+                                Text(
+                                    text = NetworkUtils.formatFileSize(media.sizeBytes),
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 11.sp,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                            if (media.backupCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = "${media.backupCount} backup${if (media.backupCount == 1) "" else "s"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = onClearExtracted,
+                            modifier = Modifier.testTag("castor_clear_extracted_button"),
+                        ) {
+                            Icon(Icons.Filled.Clear, contentDescription = "Remove extracted video")
+                        }
+                    }
+
+                    if (!media.thumbnailUrl.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        LightweightThumbnail(
+                            url = media.thumbnailUrl,
+                            referer = media.refererUrl,
+                            contentDescription = media.title,
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = media.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = media.effectiveUrl,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 11.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (media.candidates.size > 1) {
+                        Spacer(Modifier.height(10.dp))
+                        Text("STREAM SOURCES", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            media.candidates.forEach { cand ->
+                                FilterChip(
+                                    selected = cand.url == media.streamUrl,
+                                    onClick = { onSelectCandidate(cand) },
+                                    label = { Text(cand.label, maxLines = 1) },
+                                    leadingIcon = if (cand.failed) {
+                                        {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_error_outline),
+                                                contentDescription = "Failed source",
+                                                tint = cs.error,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else null,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Local Proxy Relay", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                            Text("Forwards Referer headers & fixes CORS for TV playback", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = media.useProxy,
+                            onCheckedChange = { onToggleProxy() },
+                            modifier = Modifier.testTag("castor_proxy_switch"),
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Auto-Failover Backup", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                            Text("Switches stream if the TV reports zero video frames", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = state.resilienceConfig.autoFailoverCast,
+                            onCheckedChange = { onToggleAutoFailover() },
+                            modifier = Modifier.testTag("castor_autofailover_switch"),
+                        )
+                    }
+
+                    if (!state.castPlayback.isActive) {
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                        Spacer(Modifier.height(12.dp))
+
+                        CastStreamModeSelector(
+                            selectedMode = state.castStreamMode,
+                            onSelectMode = onSelectCastStreamMode,
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = onCastCurrent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("castor_cast_button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_cast),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Cast to TV", maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = onRouteToWatch,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("castor_route_watch_button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tv),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("To /watch", maxLines = 1)
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                copyToClipboard(context, media.effectiveUrl)
+                                onLocalPlayerLog("INFO", "Copied stream URL to clipboard")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("castor_copy_stream_url_button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_copy),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy Link", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(media.effectiveUrl)))
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("castor_open_stream_browser_button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_open_in_new),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Test Link", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onEnqueueExtracted,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("castor_enqueue_url_button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_queue_list),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Queue", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+        } // end URL tab block
+
+        // 3. Active Playback (Tailored controls for Video, Audio, Photos, PDF, or TV Board)
+        if (state.castPlayback.isActive) {
+            if (state.castPlayback.activeMediaKind == CastMediaKind.VIDEO) {
+                item {
+                    CastStreamModeSelector(
+                        selectedMode = state.castStreamMode,
+                        onSelectMode = onSelectCastStreamMode,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                item {
+                    if (state.castStreamMode == CastStreamMode.PHONE_AND_CAST) {
+                        EmbeddedCastPlayerCard(
+                            playback = state.castPlayback,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSeek = onSeek,
+                            onVolumeChange = onVolumeChange,
+                            onToggleMute = onToggleMute,
+                            onStopCast = onStopCast,
+                            onLocalPlayerLog = onLocalPlayerLog,
+                        )
+                    } else {
+                        CastRemoteControlCard(
+                            playback = state.castPlayback,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSeek = onSeek,
+                            onSkipBy = onSkipBy,
+                            onVolumeChange = onVolumeChange,
+                            onToggleMute = onToggleMute,
+                            onStopCast = onStopCast,
+                        )
+                    }
+                }
+                item {
+                    PlaybackExtrasStrip(
+                        speed = state.castPlayback.playbackSpeed,
+                        loopEnabled = state.castPlayback.loopEnabled,
+                        hasQueue = state.castQueue.size > 1,
+                        onSelectSpeed = onSelectPlaybackSpeed,
+                        onToggleLoop = onToggleLoop,
+                        onPrev = { onSkipQueueBy(-1) },
+                        onNext = { onSkipQueueBy(1) },
+                    )
+                }
+            } else {
+                item {
+                    ActiveNonVideoCastCard(
+                        playback = state.castPlayback,
+                        hasQueue = state.castQueue.size > 1,
+                        slideshowLabel = state.slideshowInterval.label,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onPrev = { onSkipQueueBy(-1) },
+                        onNext = { onSkipQueueBy(1) },
+                        onToggleLoop = onToggleLoop,
+                        onStopCast = onStopCast,
+                    )
+                }
+            }
+        }
+
+        // 3b. Up Next Cast Queue
+        if (state.castQueue.isNotEmpty()) {
+            item {
+                CastQueueCard(
+                    queue = state.castQueue,
+                    currentIndex = state.currentQueueIndex,
+                    onPlayIndex = onPlayQueueIndex,
+                    onRemove = onRemoveQueueItem,
+                    onClearAll = onClearQueue,
+                )
+            }
+        }
+
+        // 4. Receivers & TVs Card Header
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Receivers & TVs",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = cs.onSurface,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = onScanDevices,
+                        enabled = !state.isScanningDevices,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("castor_scan_button"),
+                    ) {
+                        if (state.isScanningDevices) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        } else {
+                            Icon(painterResource(R.drawable.ic_radar), contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Scan")
+                    }
+                    FilledTonalIconButton(
+                        onClick = onOpenManualTvDialog,
+                        modifier = Modifier.testTag("castor_add_tv_button"),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Add manual TV IP")
+                    }
+                }
+            }
+        }
+
+        items(state.devices, key = { it.id }) { device ->
+            ReceiverRowCard(
+                device = device,
+                onSelect = { onSelectDevice(device.id) },
+                onRemove = { onRemoveManualDevice(device) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReceiverRowCard(
+    device: ReceiverDevice,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = if (device.isSelected) cs.primaryContainer.copy(alpha = 0.65f) else cs.surfaceContainerLow,
+        tonalElevation = if (device.isSelected) 2.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onSelect)
+            .testTag("receiver_device_${device.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(if (device.isSelected) cs.primary else cs.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(
+                        when (device.type) {
+                            ReceiverType.BROWSER_WATCH -> R.drawable.ic_language
+                            ReceiverType.DLNA_UPNP -> R.drawable.ic_tv
+                            ReceiverType.MANUAL_IP -> R.drawable.ic_cast
+                        },
+                    ),
+                    contentDescription = null,
+                    tint = if (device.isSelected) cs.onPrimary else cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = device.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${device.type.label} · ${device.displayAddress}",
+                    fontFamily = JetBrainsMono,
+                    fontSize = 11.sp,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (device.type == ReceiverType.MANUAL_IP) {
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.testTag("remove_tv_${device.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Remove ${device.name}",
+                        tint = cs.onSurfaceVariant,
+                    )
+                }
+            }
+            if (device.isSelected) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = "Selected receiver",
+                    tint = cs.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LightweightThumbnail(
+    url: String,
+    referer: String?,
+    contentDescription: String,
+) {
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(url, referer) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val builder = Request.Builder().url(url).header("Accept", "image/*")
+                if (!referer.isNullOrBlank()) builder.header("Referer", referer)
+                thumbnailHttpClient.newCall(builder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val bytes = resp.body?.bytes() ?: return@use null
+                    if (bytes.size > 4 * 1024 * 1024) return@use null
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+            }.getOrNull()
+        }
+    }
+
+    bitmap?.let { bmp ->
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(MaterialTheme.shapes.medium),
+        )
+    }
+}

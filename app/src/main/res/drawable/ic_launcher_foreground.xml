@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+        <group
+            android:translateX="4"
+            android:translateY="4">
+            <!-- Vivid mint-emerald rounded screen frame -->
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#01E1A4"
+                android:strokeWidth="6.6"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M27.9,23.2 H72.1 A11.3,11.3 0 0 1 83.4,34.5 V65.4 A11.3,11.3 0 0 1 72.1,76.7 H27.9 A11.3,11.3 0 0 1 16.6,65.4 V34.5 A11.3,11.3 0 0 1 27.9,23.2 Z" />
+            <!-- Broadcast dot -->
+            <path
+                android:fillColor="#01E1A4"
+                android:pathData="M65,34.4 A6.6,6.6 0 1 1 65,47.6 A6.6,6.6 0 1 1 65,34.4 Z" />
+            <!-- Jade broadcast arcs -->
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#019D75"
+                android:strokeWidth="6.4"
+                android:strokeLineCap="round"
+                android:pathData="M16.4,49.9 A26.8,26.8 0 0 1 43.2,76.7" />
+            <path
+                android:fillColor="#00000000"
+                android:strokeColor="#019D75"
+                android:strokeWidth="6.4"
+                android:strokeLineCap="round"
+                android:pathData="M16.4,63.2 A13.5,13.5 0 0 1 29.9,76.7" />
+        </group>
+    </group>
+</vector>

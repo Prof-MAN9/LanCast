@@ -1,0 +1,560 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.BroadcastUiState
+import com.example.ui.components.AudioVuBar
+import com.example.ui.components.CastStatusGraphic
+import com.example.ui.components.StudioCard
+import com.example.ui.components.TelemetryStrip
+import com.example.ui.components.copyToClipboard
+import com.example.ui.theme.JetBrainsMono
+import java.util.Locale
+
+@Composable
+fun ScreenStreamScreen(
+    state: BroadcastUiState,
+    onStartMirrorClick: () -> Unit,
+    onStopMirrorClick: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onOpenQr: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleSystemAudio: () -> Unit,
+    onToggleMicAudio: () -> Unit,
+    onSystemGainChange: (Float) -> Unit,
+    onMicGainChange: (Float) -> Unit,
+    onToggleSystemMute: () -> Unit,
+    onToggleMicMute: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val cfg = state.mirrorConfig
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // 1. Minimal Casting Status Graphic (replaces live screen mirror preview)
+        item {
+            ElevatedCard(
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = cs.surfaceContainerLow,
+                ),
+                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val transportLabel = if (state.resilienceConfig.transportMode.name.startsWith("WEBRTC")) "WebRTC" else "MJPEG"
+                CastStatusGraphic(
+                    status = state.status,
+                    isMirroring = state.isMirroring,
+                    viewerCount = state.telemetry.viewerCount,
+                    offloadEnabled = cfg.receiverOffloadEnabled,
+                    transportLabel = transportLabel,
+                    activeMediaLabel = state.castPlayback.activeMediaKind.label,
+                )
+
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.isMirroring) {
+                        Button(
+                            onClick = onStopMirrorClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = cs.error,
+                                contentColor = cs.onError,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("stop_mirror_button"),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_stop),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Stop Broadcast", maxLines = 1)
+                        }
+                    } else {
+                        Button(
+                            onClick = onStartMirrorClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("start_mirror_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Start Mirroring", maxLines = 1)
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(state.telemetry.watchUrl))
+                            runCatching { context.startActivity(intent) }
+                        },
+                        enabled = state.telemetry.serverRunning,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_watch_browser_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_open_in_new),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open /watch", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        // 2. Session Telemetry & Share URL Card
+        item {
+            StudioCard {
+                TelemetryStrip(telemetry = state.telemetry)
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(cs.surfaceContainerHigh)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "LOCAL WATCH URL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = state.telemetry.watchUrl,
+                            fontFamily = JetBrainsMono,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = cs.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (state.telemetry.pinRequired) {
+                        Row(
+                            modifier = Modifier
+                                .padding(start = 10.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .background(cs.primaryContainer)
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "PIN protected",
+                                tint = cs.onPrimaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "PIN",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                if (state.telemetry.syncCode.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(cs.surfaceContainerHighest)
+                            .clickable {
+                                copyToClipboard(context, state.telemetry.syncCode)
+                                onCopyUrl("Copied Sync Code ${state.telemetry.syncCode}")
+                            }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("copy_sync_code_pill"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "NETLIFY SYNC CODE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                            Text(
+                                text = state.telemetry.syncCode,
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                letterSpacing = 1.sp,
+                                color = cs.primary,
+                            )
+                        }
+                        val rtcCount = state.telemetry.webRtcViewers
+                        val pcCount = state.resilienceTelemetry.pcViewers
+                        val tvCount = state.resilienceTelemetry.tvViewers
+                        Text(
+                            text = if (state.telemetry.viewerCount > 0) {
+                                "RTC $rtcCount · PC $pcCount · TV $tvCount"
+                            } else {
+                                "Tap to copy"
+                            },
+                            fontFamily = JetBrainsMono,
+                            fontSize = 10.sp,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            copyToClipboard(context, state.telemetry.watchUrl)
+                            onCopyUrl("Copied ${state.telemetry.watchUrl}")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("copy_watch_url_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_copy),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Copy URL", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenQr,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_qr_modal_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_qr_code),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("QR Code", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        // 3. Audio Mixer Card
+        item {
+            StudioCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_graphic_eq),
+                            contentDescription = null,
+                            tint = cs.tertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "Audio Mixer",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = cs.onSurface,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = cfg.audioQuality.label,
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (state.isMirroring) {
+                                "${state.telemetry.audioSourceLabel} · ${state.telemetry.audioPacketsSent} pkts"
+                            } else {
+                                "Dual-ring PCM + HTTP backup"
+                            },
+                            fontFamily = JetBrainsMono,
+                            fontSize = 10.sp,
+                            color = if (state.telemetry.audioPacketsSent > 0) cs.tertiary else cs.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // System / Device Audio
+                AudioChannelRow(
+                    title = "Device Audio",
+                    iconRes = if (cfg.systemMuted || !cfg.systemAudioEnabled) R.drawable.ic_volume_off else R.drawable.ic_volume_up,
+                    enabled = cfg.systemAudioEnabled,
+                    muted = cfg.systemMuted,
+                    gain = cfg.systemGain,
+                    peak = state.telemetry.audioPeakSystem,
+                    accentColor = cs.primary,
+                    toggleTag = "system_audio_toggle",
+                    muteTag = "system_audio_mute",
+                    sliderTag = "system_audio_gain_slider",
+                    onToggleEnabled = onToggleSystemAudio,
+                    onToggleMute = onToggleSystemMute,
+                    onGainChange = onSystemGainChange,
+                )
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
+                Spacer(Modifier.height(14.dp))
+
+                // Microphone Audio
+                AudioChannelRow(
+                    title = "Microphone",
+                    iconRes = if (cfg.micMuted || !cfg.micEnabled) R.drawable.ic_mic_off else R.drawable.ic_mic,
+                    enabled = cfg.micEnabled,
+                    muted = cfg.micMuted,
+                    gain = cfg.micGain,
+                    peak = state.telemetry.audioPeakMic,
+                    accentColor = cs.tertiary,
+                    toggleTag = "mic_audio_toggle",
+                    muteTag = "mic_audio_mute",
+                    sliderTag = "mic_audio_gain_slider",
+                    onToggleEnabled = onToggleMicAudio,
+                    onToggleMute = onToggleMicMute,
+                    onGainChange = onMicGainChange,
+                )
+            }
+        }
+
+        // 4. Compact Settings Summary Footer
+        item {
+            val transportLabel = when (state.resilienceConfig.transportMode) {
+                com.example.model.TransportMode.MJPEG_LEGACY -> "MJPEG"
+                com.example.model.TransportMode.WEBRTC_AUTO -> "WebRTC+"
+                com.example.model.TransportMode.WEBRTC_ONLY -> "WebRTC"
+            }
+            val hasTv = state.resilienceTelemetry.tvViewers > 0
+            val parts = buildList {
+                add(transportLabel)
+                add(cfg.audioQuality.label)
+                add(cfg.effectiveCaptureResolution(hasTvViewer = hasTv).label)
+                add(cfg.frameRate.label)
+                if (cfg.receiverOffloadEnabled) add("PC Offload")
+                if (state.telemetry.pinRequired) add("PIN On")
+            }
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = cs.surfaceContainerLow,
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable(onClick = onOpenSettings)
+                    .testTag("mirror_open_settings_card"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Stream & PIN Settings",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface,
+                            )
+                            Text(
+                                text = parts.joinToString(" · "),
+                                fontFamily = JetBrainsMono,
+                                fontSize = 11.sp,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Configure",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioChannelRow(
+    title: String,
+    iconRes: Int,
+    enabled: Boolean,
+    muted: Boolean,
+    gain: Float,
+    peak: Float,
+    accentColor: androidx.compose.ui.graphics.Color,
+    toggleTag: String,
+    muteTag: String,
+    sliderTag: String,
+    onToggleEnabled: () -> Unit,
+    onToggleMute: () -> Unit,
+    onGainChange: (Float) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = onToggleMute,
+                    enabled = enabled,
+                    modifier = Modifier.testTag(muteTag),
+                ) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = if (muted) "Unmute $title" else "Mute $title",
+                        tint = if (enabled && !muted) accentColor else cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (!enabled || muted) "Muted" else "${(gain * 100).toInt()}%",
+                    fontFamily = JetBrainsMono,
+                    fontSize = 12.sp,
+                    color = cs.onSurfaceVariant,
+                )
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { onToggleEnabled() },
+                    modifier = Modifier.testTag(toggleTag),
+                )
+            }
+        }
+
+        if (enabled) {
+            Spacer(Modifier.height(4.dp))
+            AudioVuBar(level = if (muted) 0f else peak, activeColor = accentColor)
+            Slider(
+                value = gain,
+                onValueChange = onGainChange,
+                valueRange = 0f..1.5f,
+                modifier = Modifier.testTag(sliderTag),
+            )
+        }
+    }
+}
