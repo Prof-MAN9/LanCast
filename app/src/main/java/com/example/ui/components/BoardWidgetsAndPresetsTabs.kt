@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -46,6 +48,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -56,16 +61,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BoardAnimation
+import com.example.model.BoardBgAnimation
 import com.example.model.BoardConfig
 import com.example.model.BoardElement
 import com.example.model.BoardElementKind
 import com.example.model.BoardFontFamily
 import com.example.model.BoardFontWeight
+import com.example.model.BoardLoopTextAnimation
 import com.example.model.BoardPreset
 import com.example.model.BoardShapeType
 import com.example.model.BoardTimerMode
 import com.example.model.BoardWidgetKind
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.SpaceGrotesk
 import java.util.Calendar
 import java.util.UUID
 
@@ -109,7 +117,7 @@ fun BoardWidgetsTab(
                 onUpdateConfig(config.copy(elements = config.elements + el, selectedElementId = id))
             },
             modifier = Modifier.heightIn(min = 48.dp).testTag("board_add_text_button"),
-        ) { Text("+ Text") }
+        ) { Text("+ Text", maxLines = 1) }
 
         OutlinedButton(
             onClick = {
@@ -131,7 +139,7 @@ fun BoardWidgetsTab(
                 onUpdateConfig(config.copy(elements = listOf(el) + config.elements, selectedElementId = id))
             },
             modifier = Modifier.heightIn(min = 48.dp).testTag("board_add_shape_button"),
-        ) { Text("+ Shape") }
+        ) { Text("+ Shape", maxLines = 1) }
 
         OutlinedButton(
             onClick = {
@@ -153,7 +161,7 @@ fun BoardWidgetsTab(
                 onUpdateConfig(config.copy(elements = config.elements + el, selectedElementId = id))
             },
             modifier = Modifier.heightIn(min = 48.dp).testTag("board_add_clock_button"),
-        ) { Text("+ Clock") }
+        ) { Text("+ Clock", maxLines = 1) }
 
         OutlinedButton(
             onClick = {
@@ -163,8 +171,8 @@ fun BoardWidgetsTab(
                     kind = BoardElementKind.WIDGET,
                     widgetKind = BoardWidgetKind.QR_CODE,
                     name = "QR Code",
-                    xPct = 0.82f,
-                    yPct = 0.68f,
+                    xPct = 0.80f,
+                    yPct = 0.62f,
                     widthPct = 0.22f,
                     text = "Scan to Join",
                     textColorHex = config.theme.textHex,
@@ -172,7 +180,7 @@ fun BoardWidgetsTab(
                 onUpdateConfig(config.copy(elements = config.elements + el, selectedElementId = id))
             },
             modifier = Modifier.heightIn(min = 48.dp).testTag("board_add_qr_button"),
-        ) { Text("+ QR") }
+        ) { Text("+ QR", maxLines = 1) }
     }
 
     if (selected != null && selected.kind == BoardElementKind.WIDGET && selected.widgetKind == BoardWidgetKind.QR_CODE) {
@@ -182,7 +190,7 @@ fun BoardWidgetsTab(
             onValueChange = { next ->
                 onUpdateConfig(config.updateElement(selected.id) { it.withQrPayload(next.take(220)) })
             },
-            label = { Text("QR Code Link or Text (100% offline)") },
+            label = { Text("QR Code Link or Text (offline)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("board_qr_payload_input"),
         )
@@ -196,7 +204,7 @@ fun BoardWidgetsTab(
                     onUpdateConfig(config.updateElement(selected.id) { it.withQrPayload(watchUrl).copy(text = "Open Receiver") })
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Use /watch Link") }
+            ) { Text("Use /watch Link", maxLines = 1) }
             OutlinedButton(
                 onClick = {
                     onUpdateConfig(
@@ -206,7 +214,7 @@ fun BoardWidgetsTab(
                     )
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Wi-Fi QR") }
+            ) { Text("Wi-Fi QR", maxLines = 1) }
         }
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
@@ -229,19 +237,19 @@ fun BoardWidgetsTab(
             FilterChip(
                 selected = selected.use24Hour,
                 onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(use24Hour = !it.use24Hour) }) },
-                label = { Text("24-Hour") },
+                label = { Text("24-Hour", maxLines = 1) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
             FilterChip(
                 selected = selected.showSeconds,
                 onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(showSeconds = !it.showSeconds) }) },
-                label = { Text("Seconds") },
+                label = { Text("Seconds", maxLines = 1) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
             FilterChip(
                 selected = selected.showDate,
                 onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(showDate = !it.showDate) }) },
-                label = { Text("Show Date") },
+                label = { Text("Show Date", maxLines = 1) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
         }
@@ -257,7 +265,7 @@ fun BoardWidgetsTab(
                 FilterChip(
                     selected = selected.shapeType == st,
                     onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(shapeType = st) }) },
-                    label = { Text(st.label) },
+                    label = { Text(st.label, maxLines = 1) },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
@@ -301,43 +309,44 @@ fun BoardWidgetsTab(
                     FilterChip(
                         selected = config.countdownDurationSec == sec,
                         onClick = { onUpdateConfig(config.copy(countdownDurationSec = sec)) },
-                        label = { Text(lbl) },
+                        label = { Text(lbl, maxLines = 1) },
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            // Spacious timer readout + full-width scrollable steppers so nothing truncates
+            Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = formatBoardClockShort(config.countdownDurationSec),
+                    fontFamily = JetBrainsMono,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    textAlign = TextAlign.Center,
+                    color = cs.primary,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = { onUpdateConfig(config.copy(countdownDurationSec = (config.countdownDurationSec - 60).coerceAtLeast(10))) },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("-1m") }
-                Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = formatBoardClockShort(config.countdownDurationSec),
-                        fontFamily = JetBrainsMono,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        textAlign = TextAlign.Center,
-                        color = cs.primary,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                }
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text("-1m", maxLines = 1) }
                 OutlinedButton(
                     onClick = { onUpdateConfig(config.copy(countdownDurationSec = (config.countdownDurationSec + 60).coerceAtMost(86400))) },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("+1m") }
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text("+1m", maxLines = 1) }
                 OutlinedButton(
                     onClick = { onUpdateConfig(config.copy(countdownDurationSec = (config.countdownDurationSec + 300).coerceAtMost(86400))) },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("+5m") }
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text("+5m", maxLines = 1) }
             }
         }
     }
@@ -356,7 +365,7 @@ fun BoardWidgetsTab(
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("board_pick_target_time_button"),
             ) {
-                Text("Target: ${config.formattedTargetTime()}  ·  Change…", maxLines = 1)
+                Text("Target: ${config.formattedTargetTime()} · Change", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(6.dp))
             Row(
@@ -373,11 +382,11 @@ fun BoardWidgetsTab(
                     cal.set(Calendar.MINUTE, minuteMark)
                     onUpdateConfig(config.copy(targetTimeHour = cal.get(Calendar.HOUR_OF_DAY), targetTimeMinute = cal.get(Calendar.MINUTE)))
                 }
-                FilterChip(selected = false, onClick = { setRel(15) }, label = { Text("+15m") }, modifier = Modifier.heightIn(min = 48.dp))
-                FilterChip(selected = false, onClick = { setRel(30) }, label = { Text("+30m") }, modifier = Modifier.heightIn(min = 48.dp))
-                FilterChip(selected = false, onClick = { setRel(60) }, label = { Text("+1h") }, modifier = Modifier.heightIn(min = 48.dp))
-                FilterChip(selected = false, onClick = { setNextMark(30) }, label = { Text("Next :30") }, modifier = Modifier.heightIn(min = 48.dp))
-                FilterChip(selected = false, onClick = { setNextMark(0) }, label = { Text("Next :00") }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = false, onClick = { setRel(15) }, label = { Text("+15m", maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = false, onClick = { setRel(30) }, label = { Text("+30m", maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = false, onClick = { setRel(60) }, label = { Text("+1h", maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = false, onClick = { setNextMark(30) }, label = { Text("Next :30", maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = false, onClick = { setNextMark(0) }, label = { Text("Next :00", maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
             }
         }
     }
@@ -414,16 +423,19 @@ fun BoardWidgetsTab(
 
     if (isBoardLive && (config.timerMode.isCountdownLike || config.timerMode == BoardTimerMode.STOPWATCH)) {
         Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             FilledTonalButton(
                 onClick = { onAdjustBoardTimer("toggle") },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            ) { Text(if (liveTimerRunning) "Pause" else "Resume") }
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(if (liveTimerRunning) "Pause" else "Resume", maxLines = 1) }
             if (config.timerMode.isCountdownLike) {
-                OutlinedButton(onClick = { onAdjustBoardTimer("sub60") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("-1m") }
-                OutlinedButton(onClick = { onAdjustBoardTimer("add60") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("+1m") }
+                OutlinedButton(onClick = { onAdjustBoardTimer("sub60") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("-1m", maxLines = 1) }
+                OutlinedButton(onClick = { onAdjustBoardTimer("add60") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("+1m", maxLines = 1) }
             }
-            OutlinedButton(onClick = { onAdjustBoardTimer("reset") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset") }
+            OutlinedButton(onClick = { onAdjustBoardTimer("reset") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset", maxLines = 1) }
         }
     }
 
@@ -459,26 +471,97 @@ fun BoardPresetsAndQueueTab(
     val cs = MaterialTheme.colorScheme
     var presetNameInput by remember { mutableStateOf("") }
     var showSaveRow by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf(PresetGalleryCategory.ALL) }
 
-    Text("STARTER TEMPLATES", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "SHOWCASE PRESETS",
+        style = MaterialTheme.typography.labelSmall,
+        color = cs.primary,
+        fontWeight = FontWeight.Bold,
+    )
+    Text(
+        text = "Tap any card to preview timers, QR codes, glass blurs, M3 shapes & playful animations",
+        style = MaterialTheme.typography.bodySmall,
+        color = cs.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        builtInPresets.forEach { preset ->
-            val accent = parseBoardHex(preset.config.theme.accentHex)
+        PresetGalleryCategory.entries.forEach { cat ->
             FilterChip(
-                selected = config.title == preset.config.title && config.theme == preset.config.theme && config.timerMode == preset.config.timerMode,
-                onClick = { onLoadConfig(preset.config) },
-                label = { Text(preset.name, maxLines = 1) },
-                leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(accent)) },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("board_builtin_${preset.id}"),
+                selected = selectedCategory == cat,
+                onClick = { selectedCategory = cat },
+                label = { Text(cat.label, maxLines = 1, fontSize = 12.sp) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("board_preset_filter_${cat.name.lowercase()}"),
             )
         }
     }
+    Spacer(Modifier.height(8.dp))
 
-    Spacer(Modifier.height(10.dp))
+    val filteredPresets = remember(builtInPresets, selectedCategory) {
+        when (selectedCategory) {
+            PresetGalleryCategory.ALL -> builtInPresets
+            PresetGalleryCategory.GLASS_M3 -> builtInPresets.filter {
+                it.config.background.loopAnimation in setOf(
+                    BoardBgAnimation.MOVING_BLURS,
+                    BoardBgAnimation.M3_SHAPES,
+                    BoardBgAnimation.BOKEH_GLOW,
+                ) || it.config.background.glassEnabled
+            }
+            PresetGalleryCategory.TIMERS -> builtInPresets.filter {
+                it.config.timerMode != BoardTimerMode.NONE
+            }
+            PresetGalleryCategory.FUN -> builtInPresets.filter {
+                it.config.elements.any { el ->
+                    el.loopTextAnimation in setOf(
+                        BoardLoopTextAnimation.JIGGLE,
+                        BoardLoopTextAnimation.RAINBOW,
+                        BoardLoopTextAnimation.MARQUEE,
+                    )
+                } || it.id == "builtin_party" || it.id == "builtin_qa"
+            }
+            PresetGalleryCategory.QR_INFO -> builtInPresets.filter {
+                it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.QR_CODE } ||
+                    it.id == "builtin_welcome" || it.id == "builtin_paper"
+            }
+        }
+    }
+
+    // Rich 2-column showcase gallery of mini visual board cards
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        filteredPresets.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                pair.forEach { preset ->
+                    val isSelected = config.title == preset.config.title &&
+                        config.theme == preset.config.theme &&
+                        config.timerMode == preset.config.timerMode &&
+                        config.background.loopAnimation == preset.config.background.loopAnimation &&
+                        config.animation == preset.config.animation
+                    PresetShowcaseCard(
+                        preset = preset,
+                        selected = isSelected,
+                        onClick = { onLoadConfig(preset.config) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
     if (!showSaveRow) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
@@ -486,6 +569,7 @@ fun BoardPresetsAndQueueTab(
                     presetNameInput = config.title.ifBlank { "My Board" }.take(24)
                     showSaveRow = true
                 },
+                contentPadding = PaddingValues(horizontal = 12.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("board_open_save_preset_button"),
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -496,11 +580,12 @@ fun BoardPresetsAndQueueTab(
                 onClick = {
                     onAddSlide(config.title.ifBlank { "Slide ${slideQueue.size + 1}" }, config)
                 },
+                contentPadding = PaddingValues(horizontal = 12.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("board_add_slide_button"),
             ) {
                 Icon(painterResource(R.drawable.ic_queue_list), contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Add to Queue", maxLines = 1)
+                Text("Queue Slide", maxLines = 1)
             }
         }
     } else {
@@ -523,12 +608,12 @@ fun BoardPresetsAndQueueTab(
                     showSaveRow = false
                 },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("board_save_preset_confirm"),
-            ) { Text("Save") }
+            ) { Text("Save", maxLines = 1) }
         }
     }
 
     if (customPresets.isNotEmpty()) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Text("SAVED PRESETS", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
         Spacer(Modifier.height(6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -577,12 +662,12 @@ fun BoardPresetsAndQueueTab(
         }
     }
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(14.dp))
     Text("SLIDE QUEUE (${slideQueue.size})", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
     Spacer(Modifier.height(4.dp))
     if (slideQueue.isEmpty()) {
         Text(
-            "Cue slides with \"Add to Queue\" to tap through screens seamlessly during an event.",
+            "Cue slides with \"Queue Slide\" to tap through screens live during an event.",
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
         )
@@ -634,7 +719,7 @@ fun BoardPresetsAndQueueTab(
         }
     }
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(14.dp))
     HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
     Spacer(Modifier.height(10.dp))
     Text("EXPORT SNAPSHOT (100% OFFLINE)", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
@@ -642,6 +727,7 @@ fun BoardPresetsAndQueueTab(
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
             onClick = onExportPng,
+            contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("board_export_png_button"),
         ) {
             Icon(painterResource(R.drawable.ic_photo), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -650,11 +736,160 @@ fun BoardPresetsAndQueueTab(
         }
         OutlinedButton(
             onClick = onExportHtml,
+            contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("board_export_html_button"),
         ) {
             Icon(painterResource(R.drawable.ic_description), contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Save .HTML", maxLines = 1)
+        }
+    }
+}
+
+private enum class PresetGalleryCategory(val label: String) {
+    ALL("All"),
+    GLASS_M3("Glass & M3"),
+    TIMERS("Timers"),
+    FUN("Playful"),
+    QR_INFO("QR & Welcome"),
+}
+
+@Composable
+private fun PresetShowcaseCard(
+    preset: BoardPreset,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val cfg = preset.config
+    val bg1 = parseBoardHex(cfg.theme.bgStartHex)
+    val bg2 = parseBoardHex(cfg.theme.bgEndHex)
+    val accent = parseBoardHex(cfg.theme.accentHex)
+    val textCol = parseBoardHex(cfg.theme.textHex)
+    val mutedCol = parseBoardHex(cfg.theme.mutedHex)
+    val hasQr = cfg.elements.any { it.widgetKind == BoardWidgetKind.QR_CODE }
+    val hasJiggle = cfg.elements.any { it.loopTextAnimation == BoardLoopTextAnimation.JIGGLE }
+    val isLight = cfg.theme == com.example.model.BoardTheme.MINIMAL_LIGHT
+
+    val featureTag = remember(cfg) {
+        when {
+            hasQr -> "QR CODE"
+            hasJiggle -> "JIGGLE"
+            cfg.elements.any { it.loopTextAnimation == BoardLoopTextAnimation.MARQUEE } -> "TICKER"
+            cfg.timerMode == BoardTimerMode.CLOCK -> "CLOCK"
+            cfg.timerMode == BoardTimerMode.COUNTDOWN_TO_TIME -> "UNTIL TIME"
+            cfg.timerMode == BoardTimerMode.COUNTDOWN -> "TIMER"
+            cfg.background.loopAnimation == BoardBgAnimation.M3_SHAPES -> "M3 SHAPES"
+            cfg.background.loopAnimation == BoardBgAnimation.MOVING_BLURS -> "GLASS"
+            cfg.background.loopAnimation == BoardBgAnimation.BOKEH_GLOW -> "BOKEH"
+            else -> "CLASSIC"
+        }
+    }
+
+    val previewHeadline = when {
+        cfg.timerMode == BoardTimerMode.CLOCK -> "12:45"
+        cfg.timerMode == BoardTimerMode.COUNTDOWN -> formatBoardClockShort(cfg.countdownDurationSec)
+        cfg.title.isNotBlank() -> cfg.title
+        else -> preset.name
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        modifier = modifier
+            .heightIn(min = 100.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Brush.radialGradient(listOf(bg1, bg2)))
+            .border(
+                width = if (selected) 2.5.dp else 1.dp,
+                color = if (selected) cs.primary else if (cfg.background.glassEnabled && !isLight) Color.White.copy(alpha = 0.28f) else accent.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick)
+            .testTag("board_builtin_${preset.id}"),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().height(102.dp)) {
+            if (cfg.background.loopAnimation != BoardBgAnimation.NONE) {
+                BoardBgAnimationCanvas(
+                    animation = cfg.background.loopAnimation,
+                    phase = 0.18f,
+                    accent = accent,
+                    muted = mutedCol,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (hasQr) {
+                Surface(
+                    shape = RoundedCornerShape(5.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(28.dp),
+                ) {
+                    val qrEl = cfg.elements.firstOrNull { it.widgetKind == BoardWidgetKind.QR_CODE }
+                    if (qrEl != null && qrEl.qrSize > 0 && qrEl.qrMatrix.isNotBlank()) {
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+                            val cell = size.width / qrEl.qrSize
+                            val dark = Color(0xFF042720)
+                            for (y in 0 until qrEl.qrSize) {
+                                for (x in 0 until qrEl.qrSize) {
+                                    if (qrEl.qrMatrix.getOrNull(y * qrEl.qrSize + x) == '1') {
+                                        drawRect(
+                                            color = dark,
+                                            topLeft = androidx.compose.ui.geometry.Offset(x * cell, y * cell),
+                                            size = androidx.compose.ui.geometry.Size(cell + 0.4f, cell + 0.4f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isLight) accent.copy(alpha = 0.16f) else accent.copy(alpha = 0.22f),
+                ) {
+                    Text(
+                        text = featureTag,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isLight) Color(0xFF043730) else accent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+                Column(
+                    modifier = if (hasJiggle) Modifier.graphicsLayer { rotationZ = -2.5f } else Modifier,
+                ) {
+                    Text(
+                        text = previewHeadline,
+                        fontFamily = if (cfg.timerMode == BoardTimerMode.CLOCK || cfg.timerMode == BoardTimerMode.COUNTDOWN) JetBrainsMono else SpaceGrotesk,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = textCol,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = preset.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mutedCol,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

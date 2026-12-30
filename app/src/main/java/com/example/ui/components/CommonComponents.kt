@@ -172,8 +172,7 @@ fun TopBrandHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_lancast_logo),
+            ThemedLanCastLogo(
                 contentDescription = "LanCast logo",
                 modifier = Modifier
                     .size(34.dp)

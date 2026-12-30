@@ -23,6 +23,7 @@ import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.model.BoardAlignment
 import com.example.model.BoardBackgroundType
+import com.example.model.BoardBgAnimation
 import com.example.model.BoardConfig
 import com.example.model.BoardElement
 import com.example.model.BoardElementKind
@@ -176,17 +177,23 @@ object BoardExporter {
                 }
             }
 
+            val accent = parseBoardHexInt(config.theme.accentHex)
+            val muted = parseBoardHexInt(config.theme.mutedHex)
+
+            // 1B. Static snapshot of looping background animation art
+            drawBgAnimationArtOnCanvas(canvas, w.toFloat(), h.toFloat(), bg.loopAnimation, accent, muted, scale)
+
             // 2. LED Dot-Matrix overlay
-            if (bg.ledGridEnabled) {
+            if (bg.ledGridEnabled || bg.loopAnimation == BoardBgAnimation.GRID_DRIFT) {
                 val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = android.graphics.Color.argb((bg.ledGridOpacity * 200).roundToInt().coerceIn(8, 120), 255, 255, 255)
                 }
-                val step = 10f
-                var y = 4f
+                val step = 12f
+                var y = 6f
                 while (y < h) {
-                    var x = 4f
+                    var x = 6f
                     while (x < w) {
-                        canvas.drawCircle(x, y, 1.4f, dotPaint)
+                        canvas.drawCircle(x, y, 1.5f, dotPaint)
                         x += step
                     }
                     y += step
@@ -194,8 +201,6 @@ object BoardExporter {
             }
 
             val nowMs = System.currentTimeMillis()
-            val accent = parseBoardHexInt(config.theme.accentHex)
-            val muted = parseBoardHexInt(config.theme.mutedHex)
 
             // 3. Elements
             config.elements.forEach { el ->
@@ -266,11 +271,26 @@ object BoardExporter {
                     BoardShapeType.ROUNDED_RECT -> 20f * scale
                 }
                 canvas.drawRoundRect(rect, r, r, fillP)
-                if (el.borderWidthPx > 0f) {
+                if (config.background.glassEnabled) {
+                    val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            rect.left, rect.top, rect.left, rect.bottom,
+                            intArrayOf(android.graphics.Color.argb(66, 255, 255, 255), android.graphics.Color.argb(0, 255, 255, 255)),
+                            floatArrayOf(0f, 0.65f),
+                            Shader.TileMode.CLAMP,
+                        )
+                    }
+                    canvas.drawRoundRect(rect, r, r, sheen)
+                }
+                if (el.borderWidthPx > 0f || config.background.glassEnabled) {
                     val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
-                        strokeWidth = el.borderWidthPx * scale
-                        color = parseBoardHexInt(el.borderColorHex)
+                        strokeWidth = (if (el.borderWidthPx > 0f) el.borderWidthPx else 1.5f) * scale
+                        color = if (config.background.glassEnabled) {
+                            android.graphics.Color.argb(90, 255, 255, 255)
+                        } else {
+                            parseBoardHexInt(el.borderColorHex)
+                        }
                     }
                     canvas.drawRoundRect(rect, r, r, strokeP)
                 }
@@ -343,6 +363,96 @@ object BoardExporter {
                     drawStyledText(context, canvas, cx, cy, boxW, scale, el)
                 }
             }
+        }
+    }
+
+    private fun withAlpha(color: Int, alpha: Float): Int = android.graphics.Color.argb(
+        (alpha.coerceIn(0f, 1f) * 255).roundToInt(),
+        android.graphics.Color.red(color),
+        android.graphics.Color.green(color),
+        android.graphics.Color.blue(color),
+    )
+
+    private fun drawBgAnimationArtOnCanvas(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        animation: BoardBgAnimation,
+        accent: Int,
+        muted: Int,
+        scale: Float,
+    ) {
+        when (animation) {
+            BoardBgAnimation.MOVING_BLURS -> {
+                val blobs = listOf(
+                    Triple(0.24f * w, 0.24f * h, 0.44f * w to withAlpha(accent, 0.42f)),
+                    Triple(0.76f * w, 0.68f * h, 0.40f * w to withAlpha(muted, 0.34f)),
+                    Triple(0.48f * w, 0.80f * h, 0.36f * w to withAlpha(accent, 0.26f)),
+                )
+                blobs.forEach { (cx, cy, spec) ->
+                    val (rad, col) = spec
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(cx, cy, rad, intArrayOf(col, android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+                    }
+                    canvas.drawCircle(cx, cy, rad, p)
+                }
+            }
+            BoardBgAnimation.M3_SHAPES -> {
+                val fillA = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(accent, 0.22f) }
+                val fillB = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(muted, 0.18f) }
+                val strokeA = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.5f * scale
+                    color = withAlpha(accent, 0.42f)
+                }
+                canvas.save()
+                canvas.rotate(-18f, 0.14f * w, 0.20f * h)
+                val pill = RectF(0.04f * w, 0.13f * h, 0.24f * w, 0.27f * h)
+                canvas.drawRoundRect(pill, 0.07f * h, 0.07f * h, fillA)
+                canvas.drawRoundRect(pill, 0.07f * h, 0.07f * h, strokeA)
+                canvas.restore()
+
+                canvas.save()
+                canvas.rotate(20f, 0.84f * w, 0.26f * h)
+                val sq = RectF(0.76f * w, 0.26f * h - 0.08f * w, 0.92f * w, 0.26f * h + 0.08f * w)
+                canvas.drawRoundRect(sq, 0.055f * w, 0.055f * w, fillB)
+                canvas.restore()
+
+                canvas.drawCircle(0.80f * w, 0.78f * h, 0.10f * w, fillA)
+            }
+            BoardBgAnimation.BOKEH_GLOW -> {
+                val pts = listOf(
+                    Triple(0.14f, 0.22f, 0.09f),
+                    Triple(0.28f, 0.72f, 0.06f),
+                    Triple(0.74f, 0.28f, 0.10f),
+                    Triple(0.84f, 0.68f, 0.07f),
+                    Triple(0.50f, 0.16f, 0.05f),
+                    Triple(0.48f, 0.80f, 0.08f),
+                )
+                pts.forEachIndexed { idx, (px, py, rPct) ->
+                    val col = if (idx % 2 == 0) accent else muted
+                    val cx = px * w
+                    val cy = py * h
+                    val r = rPct * w
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(cx, cy, r, intArrayOf(withAlpha(col, 0.42f), android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+                    }
+                    canvas.drawCircle(cx, cy, r, p)
+                }
+            }
+            BoardBgAnimation.PULSE_WAVE -> {
+                val cx = w * 0.5f
+                val cy = h * 0.44f
+                listOf(0.24f, 0.42f, 0.62f).forEachIndexed { idx, rPct ->
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 3f * scale
+                        color = withAlpha(accent, (0.34f - idx * 0.09f).coerceAtLeast(0.08f))
+                    }
+                    canvas.drawCircle(cx, cy, rPct * w, p)
+                }
+            }
+            else -> Unit
         }
     }
 

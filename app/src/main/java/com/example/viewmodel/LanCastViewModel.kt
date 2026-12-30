@@ -15,6 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.castor.DlnaDiscoveryManager
 import com.example.castor.VideoExtractor
+import com.example.castor.YouTubeClientHeaders
 import com.example.data.LanCastPreferences
 import com.example.model.AppMode
 import com.example.model.AudioQualityPreset
@@ -135,6 +136,10 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         registerNetworkWatchdog()
         startSelfHealingWatchdog()
         refreshDevicesList()
+    }
+
+    fun updateThemePalette(palette: com.example.ui.theme.LanCastThemePalette) {
+        server.updateThemePalette(palette)
     }
 
     private fun startLocalServer(isRestart: Boolean = false) {
@@ -534,8 +539,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
         failoversCount += 1
         val baseUrl = state.telemetry.baseUrl
-        val nextRef = nextHealthy.refererUrl ?: media.refererUrl
-        val nextUa = nextHealthy.userAgent ?: media.userAgent
+        val nextRef = nextHealthy.refererUrl
+        val nextUa = nextHealthy.userAgent
         val nextProxy = extractor.buildProxyUrl(baseUrl, nextHealthy.url, nextRef, nextUa)
         val switchedMedia = media.copy(
             streamUrl = nextHealthy.url,
@@ -544,7 +549,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             isHls = nextHealthy.isHls,
             refererUrl = nextRef,
             userAgent = nextUa,
-            contentType = if (nextHealthy.isHls) "application/vnd.apple.mpegurl" else "video/mp4",
+            contentType = YouTubeClientHeaders.mimeTypeForFormat(nextHealthy.format, nextHealthy.isHls),
             candidates = updatedCandidates,
         )
         val loopbackUrl = buildLocalLoopbackUrl(switchedMedia)
@@ -950,8 +955,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     fun selectCandidate(candidate: StreamCandidate) {
         val current = _uiState.value.extractedMedia ?: return
         val baseUrl = _uiState.value.telemetry.baseUrl
-        val ref = candidate.refererUrl ?: current.refererUrl
-        val ua = candidate.userAgent ?: current.userAgent
+        val ref = candidate.refererUrl
+        val ua = candidate.userAgent
         _uiState.update { s ->
             s.copy(
                 extractedMedia = current.copy(
@@ -961,7 +966,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     isHls = candidate.isHls,
                     refererUrl = ref,
                     userAgent = ua,
-                    contentType = if (candidate.isHls) "application/vnd.apple.mpegurl" else "video/mp4",
+                    contentType = YouTubeClientHeaders.mimeTypeForFormat(candidate.format, candidate.isHls),
                 ),
             )
         }
@@ -1154,10 +1159,16 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
+        val dlnaStreamUrl = if (syncedMedia.useProxy && _uiState.value.securityConfig.isLockActive) {
+            val tok = java.net.URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
+            "$streamUrl&token=$tok"
+        } else {
+            streamUrl
+        }
         viewModelScope.launch {
             val res = dlna.castToDlnaDevice(
                 device = target,
-                streamUrl = streamUrl,
+                streamUrl = dlnaStreamUrl,
                 title = syncedMedia.title,
                 contentType = syncedMedia.contentType,
             )

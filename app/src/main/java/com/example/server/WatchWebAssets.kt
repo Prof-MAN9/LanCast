@@ -12,16 +12,67 @@ package com.example.server
  */
 object WatchWebAssets {
 
-    const val FAVICON_SVG =
-        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g transform="translate(50 50) scale(1.22) translate(-50 -50)"><rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/><circle cx="65" cy="41" r="6.6" fill="#01E1A4"/><path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/></g></svg>"""
+    fun buildFaviconSvg(palette: com.example.ui.theme.LanCastThemePalette = com.example.ui.theme.LanCastThemePalette.DEFAULT): String =
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g transform="translate(50 50) scale(1.22) translate(-50 -50)"><rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="${palette.primary}" stroke-width="6.6"/><circle cx="65" cy="41" r="6.6" fill="${palette.primary}"/><path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="${palette.secondary}" stroke-width="6.4" stroke-linecap="round"/></g></svg>"""
 
-    private const val LOGO_IMG_TAG = """<img src="/favicon.svg" alt="LanCast" style="width:100%;height:100%;display:block"/>"""
+    val FAVICON_SVG: String get() = buildFaviconSvg()
+
+    private const val LOGO_SVG_TAG =
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="width:100%;height:100%;display:block" aria-label="LanCast"><g transform="translate(50 50) scale(1.22) translate(-50 -50)"><rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="var(--accent)" stroke-width="6.6"/><circle cx="65" cy="41" r="6.6" fill="var(--accent)"/><path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="var(--accent2)" stroke-width="6.4" stroke-linecap="round"/></g></svg>"""
+
+    private const val LOCAL_FONT_FACES_CSS = """
+    @font-face {
+      font-family: 'Space Grotesk';
+      src: url('/fonts/space_grotesk.ttf') format('truetype');
+      font-weight: 400 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Inter';
+      src: url('/fonts/inter.ttf') format('truetype');
+      font-weight: 400 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'JetBrains Mono';
+      src: url('/fonts/jetbrains_mono.ttf') format('truetype');
+      font-weight: 400 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    """
+
+    private fun paletteRootCss(p: com.example.ui.theme.LanCastThemePalette): String {
+        val surfaceRgba = com.example.ui.theme.LanCastThemePalette.hexToRgba(p.surface, 0.92f)
+        val surface2Rgba = com.example.ui.theme.LanCastThemePalette.hexToRgba(p.surfaceHigh, 0.92f)
+        val borderRgba = com.example.ui.theme.LanCastThemePalette.hexToRgba(p.primary, 0.30f)
+        val glowHex = com.example.ui.theme.LanCastThemePalette.mixHex(p.primary, p.background, if (p.isDark) 0.22f else 0.16f)
+        val accentShadow = com.example.ui.theme.LanCastThemePalette.hexToRgba(p.primary, 0.30f)
+        val accentShadowSoft = com.example.ui.theme.LanCastThemePalette.hexToRgba(p.primary, 0.26f)
+        return """
+      --bg: ${p.background};
+      --surface: $surfaceRgba;
+      --surface2: $surface2Rgba;
+      --border: $borderRgba;
+      --accent: ${p.primary};
+      --accent2: ${p.secondary};
+      --on-accent: ${p.onPrimary};
+      --text: ${p.text};
+      --muted: ${p.muted};
+      --bg-glow: $glowHex;
+      --accent-shadow: $accentShadow;
+      --accent-shadow-soft: $accentShadowSoft;
+        """.trimIndent()
+    }
 
     fun buildStudioHomeHtml(
         localIp: String,
         port: Int,
         syncCode: String,
         pinRequired: Boolean,
+        palette: com.example.ui.theme.LanCastThemePalette = com.example.ui.theme.LanCastThemePalette.DEFAULT,
     ): String = """
 <!DOCTYPE html>
 <html lang="en">
@@ -29,24 +80,18 @@ object WatchWebAssets {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LanCast</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link id="dynamicFavicon" rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/favicon.svg" />
-  <meta name="theme-color" content="#043730" />
+  <meta name="theme-color" content="${palette.surface}" />
   <style>
+$LOCAL_FONT_FACES_CSS
     :root {
-      --bg: #051612;
-      --surface: rgba(7, 41, 33, 0.92);
-      --surface2: rgba(4, 27, 22, 0.92);
-      --border: rgba(1, 225, 164, 0.28);
-      --accent: #01E1A4;
-      --accent2: #019D75;
-      --text: #ECFFF9;
-      --muted: #7DC8B4;
+${paletteRootCss(palette)}
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at 20% 15%, #08493B 0%, #051612 58%, #030D0B 100%);
+      background: radial-gradient(circle at 20% 15%, var(--bg-glow) 0%, var(--bg) 62%, var(--bg) 100%);
       color: var(--text);
       min-height: 100vh;
       display: flex;
@@ -61,7 +106,7 @@ object WatchWebAssets {
       border: 1px solid var(--border);
       border-radius: 26px;
       padding: 28px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(1, 225, 164, 0.08);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, ${if (palette.isDark) "0.52" else "0.14"});
     }
     .top {
       display: flex;
@@ -84,16 +129,16 @@ object WatchWebAssets {
       font-weight: 800;
       letter-spacing: 0.08em;
       background: var(--surface2);
-      border: 1px solid rgba(1, 225, 164, 0.2);
+      border: 1px solid var(--border);
       color: var(--muted);
     }
-    .badge.live { background: rgba(255, 45, 85, 0.2); border-color: rgba(255, 45, 85, 0.55); color: #FFD0DA; }
-    .badge.casting { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: #CFF0FF; }
+    .badge.live { background: rgba(255, 45, 85, 0.2); border-color: rgba(255, 45, 85, 0.55); color: ${if (palette.isDark) "#FFD0DA" else "#9F1239"}; }
+    .badge.casting { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: ${if (palette.isDark) "#CFF0FF" else "#075985"}; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
     p { color: var(--muted); font-size: 14px; line-height: 1.5; margin-bottom: 18px; }
     .meta {
       background: var(--surface2);
-      border: 1px solid rgba(1, 225, 164, 0.14);
+      border: 1px solid var(--border);
       border-radius: 16px;
       padding: 13px 16px;
       display: flex;
@@ -111,12 +156,12 @@ object WatchWebAssets {
       padding: 14px;
       margin-top: 16px;
       border-radius: 999px;
-      background: linear-gradient(135deg, #01E1A4 0%, #00C490 100%);
-      color: #02261E;
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent2) 100%);
+      color: var(--on-accent);
       text-decoration: none;
       font-weight: 800;
       font-size: 15px;
-      box-shadow: 0 10px 26px rgba(1, 225, 164, 0.28);
+      box-shadow: 0 10px 26px var(--accent-shadow);
     }
     .btn:hover { filter: brightness(1.06); }
   </style>
@@ -125,7 +170,7 @@ object WatchWebAssets {
   <div class="card">
     <div class="top">
       <div class="brand">
-        <div class="brand-mark">$LOGO_IMG_TAG</div>
+        <div class="brand-mark">$LOGO_SVG_TAG</div>
         <h1>Lan<span>Cast</span></h1>
       </div>
       <span id="statusBadge" class="badge"><span class="dot"></span><span id="statusText">IDLE</span></span>
@@ -146,12 +191,55 @@ object WatchWebAssets {
     <a class="btn" href="/watch">Open Receiver (/watch)</a>
   </div>
   <script>
+    function _parseHex(h) {
+      const r = String(h || '').trim().replace('#', '');
+      const f = r.length === 3 ? r.split('').map(c => c + c).join('') : r;
+      if (f.length !== 6) return null;
+      const n = parseInt(f, 16);
+      return isNaN(n) ? null : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    function _hexRgba(h, a) {
+      const rgb = _parseHex(h);
+      return rgb ? ('rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + a + ')') : null;
+    }
+    function _mixHex(h1, h2, w) {
+      const a = _parseHex(h1), b = _parseHex(h2);
+      if (!a || !b) return h2 || h1;
+      const p = (x, y) => Math.max(0, Math.min(255, Math.round(x * w + y * (1 - w)))).toString(16).padStart(2, '0');
+      return '#' + p(a[0], b[0]) + p(a[1], b[1]) + p(a[2], b[2]);
+    }
+    function applyHomeTheme(p) {
+      if (!p || !p.primary) return;
+      const root = document.documentElement.style;
+      root.setProperty('--accent', p.primary);
+      if (p.secondary) root.setProperty('--accent2', p.secondary);
+      if (p.onPrimary) root.setProperty('--on-accent', p.onPrimary);
+      if (p.background) root.setProperty('--bg', p.background);
+      if (p.surface) root.setProperty('--surface', _hexRgba(p.surface, 0.92) || p.surface);
+      if (p.surfaceHigh) root.setProperty('--surface2', _hexRgba(p.surfaceHigh, 0.92) || p.surfaceHigh);
+      if (p.text) root.setProperty('--text', p.text);
+      if (p.muted) root.setProperty('--muted', p.muted);
+      const bdr = _hexRgba(p.primary, 0.30);
+      if (bdr) root.setProperty('--border', bdr);
+      if (p.background) root.setProperty('--bg-glow', _mixHex(p.primary, p.background, p.isDark === false ? 0.16 : 0.22));
+      const sh = _hexRgba(p.primary, 0.30);
+      if (sh) root.setProperty('--accent-shadow', sh);
+      const tc = document.querySelector('meta[name="theme-color"]');
+      if (tc && p.surface) tc.setAttribute('content', p.surface);
+      const fav = document.getElementById('dynamicFavicon');
+      if (fav) {
+        const s1 = encodeURIComponent(p.primary);
+        const s2 = encodeURIComponent(p.secondary || p.primary);
+        fav.href = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='" + s1 + "' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='" + s1 + "'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='" + s2 + "' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E";
+      }
+    }
     async function poll() {
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
         const d = await res.json();
         document.getElementById('statusText').textContent = d.status || 'IDLE';
         if (d.syncCode) document.getElementById('syncCode').textContent = d.syncCode;
+        if (d.themePalette) applyHomeTheme(d.themePalette);
         const badge = document.getElementById('statusBadge');
         badge.className = 'badge ' + (d.status === 'LIVE' ? 'live' : d.status === 'CASTING' ? 'casting' : '');
       } catch (e) {}
@@ -163,27 +251,25 @@ object WatchWebAssets {
 </html>
     """.trimIndent()
 
-    fun buildWatchReceiverHtml(pinRequired: Boolean): String = """
+    fun buildWatchReceiverHtml(
+        pinRequired: Boolean,
+        palette: com.example.ui.theme.LanCastThemePalette = com.example.ui.theme.LanCastThemePalette.DEFAULT,
+    ): String = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>LanCast Receiver</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link id="dynamicFavicon" rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/favicon.svg" />
-  <meta name="theme-color" content="#043730" />
+  <meta name="theme-color" content="${palette.surface}" />
   <style>
+$LOCAL_FONT_FACES_CSS
     :root {
-      --bg: #051612;
-      --surface: rgba(7, 41, 33, 0.92);
-      --border: rgba(1, 225, 164, 0.28);
-      --accent: #01E1A4;
-      --accent2: #019D75;
+${paletteRootCss(palette)}
       --blue: #38BDF8;
       --red: #FF2D55;
-      --text: #ECFFF9;
-      --muted: #7DC8B4;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -201,7 +287,7 @@ object WatchWebAssets {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: radial-gradient(circle at 50% 42%, #073D31 0%, #051612 58%, #020806 100%);
+      background: radial-gradient(circle at 50% 42%, var(--bg-glow) 0%, var(--bg) 62%, var(--bg) 100%);
     }
     #stage.has-media { background: #000; }
     #rtcVideo, #screenFeed, #offloadCanvas, #castVideo {
@@ -246,9 +332,9 @@ object WatchWebAssets {
       width: 78px;
       height: 78px;
       border-radius: 22px;
-      background: #043730;
-      border: 1.5px solid rgba(1, 225, 164, 0.65);
-      box-shadow: 0 10px 30px rgba(1, 225, 164, 0.22);
+      background: var(--surface2);
+      border: 1.5px solid var(--accent);
+      box-shadow: 0 10px 30px var(--accent-shadow-soft);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -365,8 +451,8 @@ ${BoardReceiverAssets.BOARD_CSS}
       padding: 13px;
       border-radius: 999px;
       border: none;
-      background: linear-gradient(135deg, #01E1A4 0%, #00C490 100%);
-      color: #02261E;
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent2) 100%);
+      color: var(--on-accent);
       font-size: 15px;
       font-weight: 800;
       cursor: pointer;
@@ -442,13 +528,13 @@ ${BoardReceiverAssets.BOARD_CSS}
       display: none;
       padding: 13px 24px;
       border-radius: 999px;
-      background: linear-gradient(135deg, #01E1A4 0%, #00C490 100%);
-      color: #02261E;
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent2) 100%);
+      color: var(--on-accent);
       font-size: 14px;
       font-weight: 800;
       cursor: pointer;
       border: none;
-      box-shadow: 0 10px 26px rgba(1, 225, 164, 0.3);
+      box-shadow: 0 10px 26px var(--accent-shadow);
     }
     #titleToast {
       position: fixed;
@@ -479,7 +565,7 @@ ${BoardReceiverAssets.BOARD_CSS}
     <img id="castImage" alt="Cast photo" />
     <div id="castAudioPanel">
       <div class="audio-disc">
-        <svg width="36" height="36" viewBox="0 0 24 24" fill="#01E1A4">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="var(--accent)">
           <path d="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z"/>
         </svg>
       </div>
@@ -492,13 +578,13 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     <a id="castPdfOpen" target="_blank" rel="noopener noreferrer">Open PDF in Tab</a>
 
     <div id="standby">
-      <div class="mark">$LOGO_IMG_TAG</div>
+      <div class="mark">$LOGO_SVG_TAG</div>
       <h1>Waiting for stream</h1>
       <p class="sub" id="standbySub">Start mirroring or cast a video, photo, audio, PDF, or message from LanCast.</p>
     </div>
 
     <div id="pinGate">
-      <div class="mark">$LOGO_IMG_TAG</div>
+      <div class="mark">$LOGO_SVG_TAG</div>
       <h1>Enter Access PIN</h1>
       <p class="sub">Enter the 4–6 digit PIN configured in LanCast Settings.</p>
       <input id="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="off" />
@@ -686,7 +772,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
 
     function appendAuthToken(url) {
       if (!url) return '';
-      if ((url.includes('/api/proxy') || url.includes('/api/local')) && sessionToken && !url.includes('token=')) {
+      if ((url.includes('/api/proxy') || url.includes('/api/local')) && sessionToken && !/[?&]token=/.test(url)) {
         return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(sessionToken);
       }
       return url;
@@ -1324,14 +1410,15 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
 
       currentCastUrl = fullUrl;
       failReportedUrl = '';
+      if (looksHls && !nativeHls) {
+        reportCastFailure('Browser lacks native HLS (.m3u8) — switching to MP4 backup');
+        return;
+      }
+
       castVideo.src = fullUrl;
       castVideo.muted = !audioEnabled;
       applyLoopAndSpeed(castLoop, castSpeed);
       try { castVideo.load(); } catch (e) {}
-
-      if (looksHls && !nativeHls) {
-        reportCastFailure('Browser lacks native HLS (.m3u8) — switching to MP4 backup');
-      }
 
       castVideo.play().then(() => {
         if (!audioEnabled) unmuteOverlay.style.display = 'flex';
@@ -1422,7 +1509,58 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
       }
     }
 
+    function _parseHexRgb(h) {
+      const r = String(h || '').trim().replace('#', '');
+      const f = r.length === 3 ? r.split('').map(c => c + c).join('') : r;
+      if (f.length !== 6) return null;
+      const n = parseInt(f, 16);
+      return isNaN(n) ? null : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+
+    function _mixHex(h1, h2, w) {
+      const a = _parseHexRgb(h1), b = _parseHexRgb(h2);
+      if (!a || !b) return h2 || h1;
+      const c = (x, y) => Math.max(0, Math.min(255, Math.round(x * w + y * (1 - w)))).toString(16).padStart(2, '0');
+      return '#' + c(a[0], b[0]) + c(a[1], b[1]) + c(a[2], b[2]);
+    }
+
+    function applyThemePalette(p) {
+      if (!p || !p.primary) return;
+      const root = document.documentElement.style;
+      root.setProperty('--accent', p.primary);
+      if (p.secondary) root.setProperty('--accent2', p.secondary);
+      if (p.onPrimary) root.setProperty('--on-accent', p.onPrimary);
+      if (p.background) root.setProperty('--bg', p.background);
+      if (p.surface) {
+        const sRgb = _parseHexRgb(p.surface);
+        root.setProperty('--surface', sRgb ? ('rgba(' + sRgb[0] + ',' + sRgb[1] + ',' + sRgb[2] + ',0.92)') : p.surface);
+      }
+      if (p.surfaceHigh) {
+        const s2Rgb = _parseHexRgb(p.surfaceHigh);
+        root.setProperty('--surface2', s2Rgb ? ('rgba(' + s2Rgb[0] + ',' + s2Rgb[1] + ',' + s2Rgb[2] + ',0.92)') : p.surfaceHigh);
+      }
+      if (p.text) root.setProperty('--text', p.text);
+      if (p.muted) root.setProperty('--muted', p.muted);
+      const pRgb = _parseHexRgb(p.primary);
+      if (pRgb) {
+        root.setProperty('--border', 'rgba(' + pRgb[0] + ',' + pRgb[1] + ',' + pRgb[2] + ',0.30)');
+        root.setProperty('--accent-shadow', 'rgba(' + pRgb[0] + ',' + pRgb[1] + ',' + pRgb[2] + ',0.30)');
+        root.setProperty('--accent-shadow-soft', 'rgba(' + pRgb[0] + ',' + pRgb[1] + ',' + pRgb[2] + ',0.26)');
+      }
+      const glowW = p.isDark === false ? 0.16 : 0.22;
+      if (p.background) root.setProperty('--bg-glow', _mixHex(p.primary, p.background, glowW));
+      const tc = document.querySelector('meta[name="theme-color"]');
+      if (tc && p.surface) tc.setAttribute('content', p.surface);
+      const fav = document.getElementById('dynamicFavicon');
+      if (fav) {
+        const s1 = encodeURIComponent(p.primary);
+        const s2 = encodeURIComponent(p.secondary || p.primary);
+        fav.href = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='" + s1 + "' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='" + s1 + "'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='" + s2 + "' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E";
+      }
+    }
+
     function applyState(d) {
+      if (d.themePalette) applyThemePalette(d.themePalette);
       if (d.pinRequired && !sessionToken) {
         showPinGate('');
         return;
@@ -1561,6 +1699,8 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         }
       } else if (msg.type === 'state') {
         applyState(msg);
+      } else if (msg.type === 'theme' && msg.palette) {
+        applyThemePalette(msg.palette);
       } else if (msg.type === 'rtc_answer' && rtcPc && msg.sdp) {
         try {
           await rtcPc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });

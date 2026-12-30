@@ -3,6 +3,7 @@ package com.example.server
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import com.example.castor.YouTubeClientHeaders
 import com.example.model.AudioQualityPreset
 import com.example.model.BitrateSample
 import com.example.model.ConnectedClientInfo
@@ -79,6 +80,7 @@ class LanStreamServer(
     private val defaultPort: Int = 8080,
 ) {
     private val tag = "LanStreamServer"
+    private val context: Context = appContext.applicationContext
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private val executor = Executors.newCachedThreadPool()
@@ -275,6 +277,9 @@ class LanStreamServer(
 
     @Volatile
     private var healthState: ServerHealthState = ServerHealthState.OFFLINE
+
+    @Volatile
+    private var themePalette: com.example.ui.theme.LanCastThemePalette = com.example.ui.theme.LanCastThemePalette.DEFAULT
 
     private val proxyClient = OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_1_1))
@@ -513,6 +518,18 @@ class LanStreamServer(
         val changed = this.localIp != ip
         this.localIp = ip
         if (changed) broadcastState(force = true)
+    }
+
+    fun updateThemePalette(palette: com.example.ui.theme.LanCastThemePalette) {
+        if (this.themePalette == palette) return
+        this.themePalette = palette
+        if (wsClients.isNotEmpty()) {
+            val msg = JSONObject()
+                .put("type", "theme")
+                .put("palette", palette.toJson())
+                .toString()
+            broadcastText(msg)
+        }
     }
 
     fun updateMirrorState(
@@ -862,6 +879,7 @@ class LanStreamServer(
         }
         put("castLoop", castLoop)
         put("castSpeed", castSpeed.toDouble())
+        put("themePalette", themePalette.toJson())
         put("castMimeType", if (castIsHls) "application/vnd.apple.mpegurl" else normalizeProxyMimeType(castDirectUrl.ifBlank { castStreamUrl }, ""))
         put("lastFrameSeq", frameSeq.get())
         put("autoReconnect", cfg.autoReconnectEnabled)
@@ -1085,11 +1103,15 @@ class LanStreamServer(
                         port = _serverPort.value,
                         syncCode = getCurrentSyncCode(),
                         pinRequired = securityConfig.isLockActive,
+                        palette = themePalette,
                     )
                     writeResponse(output, 200, "OK", "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8))
                 }
                 "/watch" -> {
-                    val html = WatchWebAssets.buildWatchReceiverHtml(securityConfig.isLockActive)
+                    val html = WatchWebAssets.buildWatchReceiverHtml(
+                        pinRequired = securityConfig.isLockActive,
+                        palette = themePalette,
+                    )
                     writeResponse(output, 200, "OK", "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8))
                 }
                 "/favicon.svg", "/favicon.ico" -> {
@@ -1098,9 +1120,31 @@ class LanStreamServer(
                         200,
                         "OK",
                         "image/svg+xml",
-                        WatchWebAssets.FAVICON_SVG.toByteArray(StandardCharsets.UTF_8),
-                        mapOf("Cache-Control" to "public, max-age=86400"),
+                        WatchWebAssets.buildFaviconSvg(themePalette).toByteArray(StandardCharsets.UTF_8),
+                        mapOf("Cache-Control" to "no-cache"),
                     )
+                }
+                "/fonts/space_grotesk.ttf", "/fonts/inter.ttf", "/fonts/jetbrains_mono.ttf" -> {
+                    val fontRes = when (path) {
+                        "/fonts/space_grotesk.ttf" -> com.example.R.font.space_grotesk
+                        "/fonts/inter.ttf" -> com.example.R.font.inter
+                        else -> com.example.R.font.jetbrains_mono
+                    }
+                    val bytes = runCatching {
+                        context.resources.openRawResource(fontRes).use { it.readBytes() }
+                    }.getOrNull()
+                    if (bytes != null) {
+                        writeResponse(
+                            output,
+                            200,
+                            "OK",
+                            "font/ttf",
+                            bytes,
+                            mapOf("Cache-Control" to "public, max-age=86400"),
+                        )
+                    } else {
+                        writeResponse(output, 404, "Not Found", "text/plain", "Font unavailable".toByteArray())
+                    }
                 }
                 "/api/verify-pin" -> {
                     if (isRateLimited(remoteIp)) {
@@ -1817,10 +1861,8 @@ class LanStreamServer(
             return
         }
 
-        val chromeDesktopUa =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        val androidMobileUa =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val chromeDesktopUa = YouTubeClientHeaders.CHROME_DESKTOP_UA
+        val androidMobileUa = YouTubeClientHeaders.ANDROID_MOBILE_UA
 
         val targetHost = extractHostLower(targetUrl)
         val refererHost = refererHeader?.let { extractHostLower(it) }
@@ -1829,11 +1871,11 @@ class LanStreamServer(
         }
         val detectedYtUa = detectYouTubeClientUa(targetUrl)
         val preferredUa = userAgentParam?.takeIf { it.isNotBlank() } ?: detectedYtUa ?: chromeDesktopUa
-        val isGoogleVideo = targetHost?.contains("googlevideo.com") == true ||
-            targetUrl.contains("/videoplayback", ignoreCase = true)
+        val isGoogleVideo = YouTubeClientHeaders.isGoogleVideoUrl(targetUrl)
+        val isYtWebRef = safeExternalReferer?.contains("youtube.com", ignoreCase = true) == true
 
         val profiles = buildList {
-            if (!safeExternalReferer.isNullOrBlank()) {
+            if (!safeExternalReferer.isNullOrBlank() && !(isGoogleVideo && isYtWebRef)) {
                 add(ProxyHeaderProfile("ext-ref", preferredUa, safeExternalReferer, deriveOrigin(safeExternalReferer)))
             }
             // Clean direct profile (NO Referer / NO Origin) — best match for yt-dlp, CloudFront, S3, R2, direct MP4
@@ -1861,6 +1903,7 @@ class LanStreamServer(
         var lastErrorBody = ""
         var headersSentToClient = false
         var activeRangeHeader = rangeHeader
+        var retriedWithoutRange = false
 
         for ((idx, profile) in profiles.withIndex()) {
             val isLast = idx == profiles.lastIndex
@@ -1890,9 +1933,10 @@ class LanStreamServer(
                         (resp.isSuccessful || resp.code == 206) &&
                         (rawContentType.startsWith("text/", true) || rawContentType.contains("json", true) || rawContentType.contains("xml", true))
 
-                    if (resp.code == 416 && !activeRangeHeader.isNullOrBlank() && !isLast) {
+                    if (resp.code == 416 && !activeRangeHeader.isNullOrBlank() && !retriedWithoutRange) {
                         DiagnosticLogger.logApp("WARN", "PROXY", "HTTP 416 on range=$activeRangeHeader; retrying without Range")
                         activeRangeHeader = null
+                        retriedWithoutRange = true
                         return@use
                     }
 
@@ -2018,33 +2062,8 @@ class LanStreamServer(
         null
     }
 
-    private fun detectYouTubeClientUa(url: String): String? {
-        val query = url.substringAfter('?', "").substringBefore('#')
-        if (query.isBlank()) return null
-        val cVal = query.split('&').firstNotNullOfOrNull { pair ->
-            val eq = pair.indexOf('=')
-            if (eq > 0 && pair.substring(0, eq).equals("c", ignoreCase = true)) {
-                try {
-                    URLDecoder.decode(pair.substring(eq + 1), "UTF-8").uppercase(Locale.US)
-                } catch (_: Exception) {
-                    pair.substring(eq + 1).uppercase(Locale.US)
-                }
-            } else null
-        } ?: return null
-        return when {
-            cVal.startsWith("ANDROID_VR") ->
-                "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            cVal.startsWith("ANDROID") ->
-                "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
-            cVal.startsWith("IOS") ->
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-            cVal.startsWith("TVHTML5") ->
-                "Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/8.0 TV Safari/537.36"
-            cVal.startsWith("MWEB") ->
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-            else -> null
-        }
-    }
+    private fun detectYouTubeClientUa(url: String): String? =
+        YouTubeClientHeaders.detectClientUserAgent(url)
 
     private fun deriveOrigin(url: String): String? = try {
         val uri = URI(url)

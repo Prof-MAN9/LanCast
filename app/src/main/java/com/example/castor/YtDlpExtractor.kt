@@ -14,7 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONObject
-import java.net.URI
+import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -45,7 +45,7 @@ class YtDlpExtractor(private val appContext: Context) {
         .retryOnConnectionFailure(true)
         .build()
 
-    private data class RawFmt(
+    internal data class RawFmt(
         val id: String,
         val url: String,
         val label: String,
@@ -156,7 +156,7 @@ class YtDlpExtractor(private val appContext: Context) {
             return@withContext Result.failure(IllegalStateException(readable, err))
         }
 
-        val isYt = isYouTubeUrl(sourceUrl)
+        val isYt = YouTubeClientHeaders.isYouTubeUrl(sourceUrl)
         // Cascade across YouTube player clients that expose muxed MP4 or HLS URLs without ffmpeg.
         // We verify top candidates with a real HTTP Range probe so we never return a 403/dead URL.
         val attempts: List<Pair<String, String?>> = if (isYt) {
@@ -254,13 +254,7 @@ class YtDlpExtractor(private val appContext: Context) {
                 userAgent = rf.userAgent,
             )
         }
-        val mimeType = when (best.format) {
-            "HLS" -> "application/vnd.apple.mpegurl"
-            "WEBM" -> "video/webm"
-            "MOV" -> "video/quicktime"
-            "MKV" -> "video/x-matroska"
-            else -> "video/mp4"
-        }
+        val mimeType = YouTubeClientHeaders.mimeTypeForFormat(best.format, best.isHls)
 
         DiagnosticLogger.logApp(
             if (anyVerified) "OK" else "WARN",
@@ -289,7 +283,9 @@ class YtDlpExtractor(private val appContext: Context) {
 
     private fun probePlayable(rf: RawFmt): ProbeResult {
         val ua = rf.userAgent?.takeIf { it.isNotBlank() }
-            ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ?: YouTubeClientHeaders.detectClientUserAgent(rf.url)
+            ?: YouTubeClientHeaders.CHROME_DESKTOP_UA
+        val maxSampleBytes = if (rf.isHls) 1024 else 16
         return try {
             val reqBuilder = Request.Builder()
                 .url(rf.url)
@@ -302,9 +298,9 @@ class YtDlpExtractor(private val appContext: Context) {
             probeClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val ms = System.currentTimeMillis() - t0
                 val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
-                val bodySample = resp.body?.bytes() ?: ByteArray(0)
                 val code = resp.code
                 val okStatus = code == 200 || code == 206
+                val bodySample = readCappedBytes(resp.body?.byteStream(), if (okStatus) maxSampleBytes else 256)
                 if (!okStatus) {
                     val snippet = String(bodySample, Charsets.UTF_8).replace(Regex("\\s+"), " ").trim().take(80)
                     return ProbeResult(false, code, ct, "HTTP $code (${ms}ms) ct=$ct ${if (snippet.isNotEmpty()) "body=$snippet" else ""}")
@@ -362,12 +358,64 @@ class YtDlpExtractor(private val appContext: Context) {
                 return AttemptResult(errorSummary = hint)
             }
 
-            val jsonLine = rawJson.lineSequence().lastOrNull { it.trimStart().startsWith("{") } ?: rawJson
-            val rootInfo = JSONObject(jsonLine)
+            val parsed = parseInfoJson(rawJson, seenUrls)
+            DiagnosticLogger.logApp(
+                if (parsed.formats.isNotEmpty()) "INFO" else "WARN",
+                "YTDLP",
+                "[$attemptLabel] totalFormats=${parsed.totalFormats}, usable=${parsed.formats.size}, sample=[${parsed.sampleSummaries.take(10).joinToString(", ")}]",
+            )
+
+            AttemptResult(
+                title = parsed.title,
+                thumbnail = parsed.thumbnail,
+                formats = parsed.formats,
+                errorSummary = if (parsed.formats.isEmpty()) extractInterestingStderr(response.err) else null,
+            )
+        } catch (e: Exception) {
+            val detail = e.message.orEmpty()
+            DiagnosticLogger.logApp("WARN", "YTDLP", "[$attemptLabel] threw ${e.javaClass.simpleName}: ${detail.take(400)}")
+            AttemptResult(errorSummary = detail)
+        }
+    }
+
+    internal data class ParsedInfo(
+        val title: String,
+        val thumbnail: String?,
+        val totalFormats: Int,
+        val formats: List<RawFmt>,
+        val sampleSummaries: List<String>,
+    )
+
+    internal companion object {
+        internal fun readCappedBytes(stream: InputStream?, maxBytes: Int): ByteArray {
+            if (stream == null || maxBytes <= 0) return ByteArray(0)
+            val buf = ByteArray(maxBytes)
+            var total = 0
+            while (total < maxBytes) {
+                val r = stream.read(buf, total, maxBytes - total)
+                if (r == -1) break
+                total += r
+            }
+            return if (total == buf.size) buf else buf.copyOf(total)
+        }
+
+        internal fun JSONObject.optNonNullString(key: String, fallback: String = ""): String {
+            if (!has(key) || isNull(key)) return fallback
+            return optString(key, fallback).takeUnless { it == "null" } ?: fallback
+        }
+
+        internal fun parseInfoJson(rawJson: String, seenUrls: MutableSet<String>): ParsedInfo {
+            val trimmed = rawJson.trim()
+            val jsonPayload = if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                trimmed
+            } else {
+                trimmed.lineSequence().lastOrNull { it.trimStart().startsWith("{") } ?: trimmed
+            }
+            val rootInfo = JSONObject(jsonPayload)
             val info = unwrapEntry(rootInfo)
 
-            val title = info.optString("title").takeIf { it.isNotBlank() }.orEmpty()
-            val thumbnail = info.optString("thumbnail").takeIf { it.startsWith("http", true) }
+            val title = info.optNonNullString("title").trim()
+            val thumbnail = info.optNonNullString("thumbnail").takeIf { it.startsWith("http", true) }
             val topHeaders = info.optJSONObject("http_headers")
             val topRef = headerOpt(topHeaders, "Referer")
             val topUa = headerOpt(topHeaders, "User-Agent")
@@ -430,13 +478,16 @@ class YtDlpExtractor(private val appContext: Context) {
 
                 // Do NOT attach a YouTube webpage Referer to googlevideo.com CDN requests (causes 403s)
                 val rawRef = headerOpt(headersObj, "Referer") ?: topRef
-                val safeRef = if (url.contains("googlevideo.com", ignoreCase = true) &&
+                val safeRef = if (YouTubeClientHeaders.isGoogleVideoUrl(url) &&
                     rawRef?.contains("youtube.com", ignoreCase = true) == true
                 ) {
                     null
                 } else {
                     rawRef
                 }
+                val resolvedUa = headerOpt(headersObj, "User-Agent")
+                    ?: topUa
+                    ?: YouTubeClientHeaders.detectClientUserAgent(url)
 
                 found.add(
                     RawFmt(
@@ -447,23 +498,23 @@ class YtDlpExtractor(private val appContext: Context) {
                         isHls = isHls,
                         height = height,
                         referer = safeRef,
-                        userAgent = headerOpt(headersObj, "User-Agent") ?: topUa,
+                        userAgent = resolvedUa,
                         sizeBytes = sizeBytes?.takeIf { it > 0L },
                         score = score,
                     ),
                 )
             }
 
-            val topUrl = info.optString("url").takeIf { it.isNotBlank() }
+            val topUrl = info.optNonNullString("url").takeIf { it.isNotBlank() }
             if (topUrl != null) {
                 addCandidate(
-                    id = info.optString("format_id", "top"),
+                    id = info.optNonNullString("format_id", "top"),
                     url = topUrl,
-                    ext = info.optString("ext", "mp4"),
-                    protocol = info.optString("protocol", ""),
+                    ext = info.optNonNullString("ext", "mp4"),
+                    protocol = info.optNonNullString("protocol", ""),
                     height = info.optInt("height", 0),
-                    vcodec = info.optString("vcodec", ""),
-                    acodec = info.optString("acodec", ""),
+                    vcodec = info.optNonNullString("vcodec", ""),
+                    acodec = info.optNonNullString("acodec", ""),
                     headersObj = topHeaders,
                     sizeBytes = info.optLong("filesize", -1L).takeIf { it > 0 }
                         ?: info.optLong("filesize_approx", -1L).takeIf { it > 0 },
@@ -475,16 +526,16 @@ class YtDlpExtractor(private val appContext: Context) {
             if (formatsArr != null) {
                 for (i in 0 until formatsArr.length()) {
                     val f = formatsArr.optJSONObject(i) ?: continue
-                    val fid = f.optString("format_id", "#$i")
-                    val ext = f.optString("ext", "mp4")
-                    val proto = f.optString("protocol", "")
-                    val vc = f.optString("vcodec", "")
-                    val ac = f.optString("acodec", "")
+                    val fid = f.optNonNullString("format_id", "#$i")
+                    val ext = f.optNonNullString("ext", "mp4")
+                    val proto = f.optNonNullString("protocol", "")
+                    val vc = f.optNonNullString("vcodec", "")
+                    val ac = f.optNonNullString("acodec", "")
                     val h = f.optInt("height", 0)
                     rawFormatSummaries.add("$fid:$ext:$proto:${vc.take(8)}:${ac.take(8)}:${h}p")
                     addCandidate(
                         id = fid,
-                        url = f.optString("url"),
+                        url = f.optNonNullString("url"),
                         ext = ext,
                         protocol = proto,
                         height = h,
@@ -493,37 +544,40 @@ class YtDlpExtractor(private val appContext: Context) {
                         headersObj = f.optJSONObject("http_headers"),
                         sizeBytes = f.optLong("filesize", -1L).takeIf { it > 0 }
                             ?: f.optLong("filesize_approx", -1L).takeIf { it > 0 },
-                        note = f.optString("format_note", ""),
+                        note = f.optNonNullString("format_note", ""),
                     )
                 }
             }
 
-            DiagnosticLogger.logApp(
-                if (found.isNotEmpty()) "INFO" else "WARN",
-                "YTDLP",
-                "[$attemptLabel] totalFormats=${formatsArr?.length() ?: 0}, usable=${found.size}, sample=[${rawFormatSummaries.take(10).joinToString(", ")}]",
-            )
-
-            AttemptResult(
+            return ParsedInfo(
                 title = title,
                 thumbnail = thumbnail,
+                totalFormats = formatsArr?.length() ?: 0,
                 formats = found,
-                errorSummary = if (found.isEmpty()) extractInterestingStderr(response.err) else null,
+                sampleSummaries = rawFormatSummaries,
             )
-        } catch (e: Exception) {
-            val detail = e.message.orEmpty()
-            DiagnosticLogger.logApp("WARN", "YTDLP", "[$attemptLabel] threw ${e.javaClass.simpleName}: ${detail.take(400)}")
-            AttemptResult(errorSummary = detail)
+        }
+
+        private fun unwrapEntry(root: JSONObject): JSONObject {
+            val entries = root.optJSONArray("entries")
+            if (entries != null && entries.length() > 0) {
+                entries.optJSONObject(0)?.let { return it }
+            }
+            return root
+        }
+
+        private fun headerOpt(headers: JSONObject?, key: String): String? {
+            if (headers == null) return null
+            headers.keys().forEach { k ->
+                if (k.equals(key, ignoreCase = true)) {
+                    return headers.optNonNullString(k).takeIf { it.isNotBlank() }
+                }
+            }
+            return null
         }
     }
 
-    private fun unwrapEntry(root: JSONObject): JSONObject {
-        val entries = root.optJSONArray("entries")
-        if (entries != null && entries.length() > 0) {
-            entries.optJSONObject(0)?.let { return it }
-        }
-        return root
-    }
+
 
     private fun logStderrHighlights(attemptLabel: String, err: String, exitCode: Int) {
         if (err.isBlank()) {
@@ -566,24 +620,7 @@ class YtDlpExtractor(private val appContext: Context) {
             ?: err.lineSequence().lastOrNull { it.isNotBlank() }?.trim()
     }
 
-    private fun isYouTubeUrl(url: String): Boolean {
-        return try {
-            val host = (URI(url).host ?: "").lowercase(Locale.US).removePrefix("www.").removePrefix("m.")
-            host == "youtube.com" || host == "youtu.be" || host == "music.youtube.com"
-        } catch (_: Exception) {
-            false
-        }
-    }
 
-    private fun headerOpt(headers: JSONObject?, key: String): String? {
-        if (headers == null) return null
-        headers.keys().forEach { k ->
-            if (k.equals(key, ignoreCase = true)) {
-                return headers.optString(k).takeIf { it.isNotBlank() }
-            }
-        }
-        return null
-    }
 
     private fun cleanErrorMessage(raw: String): String {
         val cleaned = raw

@@ -5,6 +5,11 @@ package com.example.server
  * Shared across the embedded /watch receiver, Netlify receiver, and exported single-file .html snapshots.
  * Zero external CDN dependencies — all fonts fall back cleanly to local system stacks and QR codes
  * render from precomputed matrix bits onto HTML5 Canvas.
+ *
+ * Supports dual animations:
+ * 1. Opening animation (runs once per board open / slide push)
+ * 2. Continuous looping background animation (Glass Blurs, M3 Shapes, Bokeh, Grid Drift, Pulse Wave)
+ *    + looping text/element animation (Float, Pulse, Shimmer, Marquee, Jiggle, Rainbow)
  */
 object BoardReceiverAssets {
 
@@ -23,6 +28,7 @@ object BoardReceiverAssets {
       --b-accent: #01E1A4;
       --b-text: #ECFFF9;
       --b-muted: #8BE0C8;
+      --b-speed: 1;
     }
     #boardStage {
       position: relative;
@@ -30,7 +36,7 @@ object BoardReceiverAssets {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: radial-gradient(circle at top, #084D3F 0%, #02100D 76%);
+      background: radial-gradient(circle at 50% 24%, #084D3F 0%, #052B23 52%, #02100D 100%);
       box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
     }
     #boardStage.safe-margin {
@@ -53,20 +59,112 @@ object BoardReceiverAssets {
       display: none;
       pointer-events: none;
     }
-    #boardLedOverlay {
+    #boardBgAnimLayer {
       position: absolute;
       inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 1;
+    }
+    /* Glassmorphism drifting aurora blobs */
+    .b-aurora-blob {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(calc(68px * var(--b-scale)));
+      opacity: 0.46;
+      will-change: transform;
+      mix-blend-mode: screen;
+    }
+    #boardStage.light-theme .b-aurora-blob {
+      mix-blend-mode: multiply;
+      opacity: 0.22;
+    }
+    @keyframes bBlobDrift1 {
+      0%, 100% { transform: translate(-12%, -10%) scale(1.0); }
+      33% { transform: translate(18%, 12%) scale(1.16); }
+      66% { transform: translate(-4%, 22%) scale(0.92); }
+    }
+    @keyframes bBlobDrift2 {
+      0%, 100% { transform: translate(12%, 14%) scale(1.08); }
+      50% { transform: translate(-20%, -14%) scale(0.90); }
+    }
+    @keyframes bBlobDrift3 {
+      0%, 100% { transform: translate(0%, -6%) scale(0.94); }
+      45% { transform: translate(16%, 18%) scale(1.18); }
+      80% { transform: translate(-14%, 8%) scale(1.02); }
+    }
+    /* Floating Material 3 geometric shapes */
+    .b-m3-shape {
+      position: absolute;
+      will-change: transform;
+      opacity: 0.20;
+    }
+    #boardStage.light-theme .b-m3-shape {
+      opacity: 0.14;
+    }
+    @keyframes bShapeFloatA {
+      0%, 100% { transform: translate(0, 0) rotate(0deg); }
+      50% { transform: translate(calc(34px * var(--b-scale)), calc(-42px * var(--b-scale))) rotate(24deg); }
+    }
+    @keyframes bShapeFloatB {
+      0%, 100% { transform: translate(0, 0) rotate(12deg); }
+      50% { transform: translate(calc(-40px * var(--b-scale)), calc(32px * var(--b-scale))) rotate(-22deg); }
+    }
+    @keyframes bShapeSpinSlow {
+      0% { transform: rotate(0deg) scale(1); }
+      50% { transform: rotate(180deg) scale(1.08); }
+      100% { transform: rotate(360deg) scale(1); }
+    }
+    /* Bokeh luminous floating orbs */
+    .b-bokeh-orb {
+      position: absolute;
+      border-radius: 50%;
+      will-change: transform, opacity;
+      filter: blur(calc(6px * var(--b-scale)));
+    }
+    @keyframes bBokehRise {
+      0% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.85); opacity: 0.10; }
+      50% { transform: translate(calc(20px * var(--b-scale)), calc(-32px * var(--b-scale))) scale(1.12); opacity: 0.42; }
+      100% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.85); opacity: 0.10; }
+    }
+    /* Pulse radial wave */
+    .b-pulse-ring {
+      position: absolute;
+      left: 50%;
+      top: 42%;
+      width: 58%;
+      aspect-ratio: 1 / 1;
+      border-radius: 50%;
+      transform: translate(-50%, -50%) scale(0.4);
+      border: calc(3px * var(--b-scale)) solid var(--b-accent);
+      opacity: 0;
+      will-change: transform, opacity;
+    }
+    @keyframes bWaveExpand {
+      0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.36; }
+      100% { transform: translate(-50%, -50%) scale(2.0); opacity: 0; }
+    }
+    /* Drifting dot-matrix / LED grid */
+    #boardLedOverlay {
+      position: absolute;
+      inset: -24px;
       display: none;
       pointer-events: none;
-      background-image: radial-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1px);
-      background-size: 7px 7px;
+      z-index: 2;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.22) 1.2px, transparent 1.2px);
+      background-size: 16px 16px;
       mix-blend-mode: overlay;
+    }
+    @keyframes bGridDrift {
+      0% { transform: translate(0px, 0px); }
+      100% { transform: translate(16px, 16px); }
     }
     #boardGrainOverlay {
       position: absolute;
       inset: 0;
       display: none;
       pointer-events: none;
+      z-index: 3;
       background-repeat: repeat;
       background-size: 96px 96px;
       mix-blend-mode: soft-light;
@@ -74,6 +172,7 @@ object BoardReceiverAssets {
     #boardLayersWrap {
       position: absolute;
       inset: 0;
+      z-index: 5;
       transition: transform 1.6s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .b-layer {
@@ -82,10 +181,19 @@ object BoardReceiverAssets {
       box-sizing: border-box;
       max-width: 96%;
     }
+    .b-loop-inner {
+      width: 100%;
+      will-change: transform, opacity, filter;
+    }
     .b-shape {
       width: 100%;
       height: 100%;
       box-sizing: border-box;
+    }
+    .b-shape.glass {
+      backdrop-filter: blur(calc(20px * var(--b-scale))) saturate(1.25);
+      -webkit-backdrop-filter: blur(calc(20px * var(--b-scale))) saturate(1.25);
+      box-shadow: 0 calc(20px * var(--b-scale)) calc(60px * var(--b-scale)) rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.22);
     }
     .b-text-box {
       display: flex;
@@ -93,6 +201,11 @@ object BoardReceiverAssets {
       justify-content: center;
       overflow-wrap: anywhere;
       word-break: break-word;
+    }
+    .b-text-box.glass-pill {
+      backdrop-filter: blur(calc(14px * var(--b-scale))) saturate(1.2);
+      -webkit-backdrop-filter: blur(calc(14px * var(--b-scale))) saturate(1.2);
+      border: 1px solid rgba(255, 255, 255, 0.18);
     }
     .b-marquee-wrap {
       width: 100%;
@@ -112,6 +225,49 @@ object BoardReceiverAssets {
     @keyframes bMarqueeRight {
       0% { transform: translateX(-50%); }
       100% { transform: translateX(0%); }
+    }
+    /* Type 1: Opening animations (run once on layer container) */
+    @keyframes bElFade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes bElSlide { from { opacity: 0; transform: translate(-50%, calc(-50% + 36px)) scale(var(--el-sc, 1)); } to { opacity: 1; transform: translate(-50%, -50%) scale(var(--el-sc, 1)); } }
+    @keyframes bElZoom { from { opacity: 0; transform: translate(-50%, -50%) scale(calc(var(--el-sc, 1) * 0.80)); } to { opacity: 1; transform: translate(-50%, -50%) scale(var(--el-sc, 1)); } }
+    @keyframes bElBounce {
+      0% { opacity: 0; transform: translate(-50%, calc(-50% + 22px)) scale(calc(var(--el-sc, 1) * 0.62)); }
+      55% { opacity: 1; transform: translate(-50%, calc(-50% - 8px)) scale(calc(var(--el-sc, 1) * 1.07)); }
+      78% { transform: translate(-50%, calc(-50% + 3px)) scale(calc(var(--el-sc, 1) * 0.97)); }
+      100% { opacity: 1; transform: translate(-50%, -50%) scale(var(--el-sc, 1)); }
+    }
+    @keyframes bElWipe {
+      0% { opacity: 0; clip-path: inset(0 100% 0 0); }
+      100% { opacity: 1; clip-path: inset(0 0% 0 0); }
+    }
+    @keyframes bElFlip {
+      0% { opacity: 0; transform: translate(-50%, -50%) perspective(900px) rotateX(68deg) scale(calc(var(--el-sc, 1) * 0.9)); }
+      100% { opacity: 1; transform: translate(-50%, -50%) perspective(900px) rotateX(0deg) scale(var(--el-sc, 1)); }
+    }
+    /* Type 2B: Looping text / element animations (run on inner wrapper) */
+    @keyframes bLoopFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(calc(-10px * var(--b-scale))); }
+    }
+    @keyframes bPulseGlow {
+      0%, 100% { opacity: 1; filter: brightness(1); transform: scale(1); }
+      50% { opacity: 0.88; filter: brightness(1.18); transform: scale(1.025); }
+    }
+    @keyframes bLoopShimmer {
+      0%, 100% { filter: brightness(1) drop-shadow(0 0 0px transparent); opacity: 0.94; }
+      50% { filter: brightness(1.30) drop-shadow(0 0 calc(16px * var(--b-scale)) var(--b-accent)); opacity: 1; }
+    }
+    @keyframes bLoopJiggle {
+      0%, 100% { transform: translateY(0) rotate(0deg) scale(1); }
+      15% { transform: translateY(calc(-8px * var(--b-scale))) rotate(-3.2deg) scale(1.04); }
+      30% { transform: translateY(0) rotate(2.8deg) scale(0.98); }
+      45% { transform: translateY(calc(-5px * var(--b-scale))) rotate(-2.0deg) scale(1.02); }
+      60% { transform: translateY(0) rotate(1.4deg) scale(1); }
+      75% { transform: translateY(calc(-2px * var(--b-scale))) rotate(-0.8deg) scale(1.01); }
+    }
+    @keyframes bLoopRainbow {
+      0% { filter: hue-rotate(0deg) saturate(1.35) brightness(1.08); }
+      100% { filter: hue-rotate(360deg) saturate(1.35) brightness(1.08); }
     }
     .b-qr-card {
       display: inline-flex;
@@ -185,10 +341,6 @@ object BoardReceiverAssets {
     @keyframes bStageFade { from { opacity: 0; } to { opacity: 1; } }
     @keyframes bStageSlide { from { opacity: 0; transform: translateX(48px); } to { opacity: 1; transform: translateX(0); } }
     @keyframes bStageZoom { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
-    @keyframes bElFade { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes bElSlide { from { opacity: 0; transform: translate(-50%, calc(-50% + 28px)); } to { opacity: 1; transform: translate(-50%, -50%); } }
-    @keyframes bElZoom { from { opacity: 0; transform: translate(-50%, -50%) scale(0.86); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
-    @keyframes bPulseGlow { 0%, 100% { opacity: 1; filter: brightness(1); } 50% { opacity: 0.88; filter: brightness(1.16); } }
     #boardStage.tr-fade { animation: bStageFade 0.48s cubic-bezier(0.22, 1, 0.36, 1) both; }
     #boardStage.tr-slide { animation: bStageSlide 0.52s cubic-bezier(0.22, 1, 0.36, 1) both; }
     #boardStage.tr-zoom { animation: bStageZoom 0.48s cubic-bezier(0.22, 1, 0.36, 1) both; }
@@ -199,6 +351,7 @@ object BoardReceiverAssets {
       <div id="boardStage">
         <img id="boardBgImage" alt="" />
         <div id="boardBgScrim"></div>
+        <div id="boardBgAnimLayer"></div>
         <div id="boardLedOverlay"></div>
         <div id="boardGrainOverlay"></div>
         <div id="boardLayersWrap"></div>
@@ -208,10 +361,6 @@ object BoardReceiverAssets {
     </div>
     """.trimIndent()
 
-    /**
-     * Generates the self-contained Board Studio v2 JS controller.
-     * Requires `castTextBoard` element in the DOM and optional `urlResolverFn(path)` (default identity).
-     */
     fun buildBoardScript(urlResolverName: String = "identityUrl"): String = """
     let boardTickTimer = null;
     let boardBurnInTimer = null;
@@ -277,6 +426,15 @@ object BoardReceiverAssets {
       return 'rgba(' + r + ',' + g + ',' + b + ',' + a.toFixed(3) + ')';
     }
 
+    function isLightHex(hex) {
+      const raw = String(hex || '#051612').replace('#', '');
+      const full = raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw;
+      const n = parseInt(full, 16);
+      if (isNaN(n)) return false;
+      const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+      return (0.299 * r + 0.587 * g + 0.114 * b) > 165;
+    }
+
     function getBoardGrainUrl() {
       if (boardGrainPatternUrl) return boardGrainPatternUrl;
       try {
@@ -340,12 +498,80 @@ object BoardReceiverAssets {
       const tm = (c.timerMode || 'NONE').toUpperCase();
       const hasT = tm !== 'NONE';
       const els = [];
-      if (badge) els.push({ id: 'badge', kind: 'TEXT', visible: true, xPct: 0.5, yPct: hasT ? 0.14 : 0.22, widthPct: 0.5, scale: 1, text: badge, fontFamilyCss: 'ui-monospace,monospace', fontWeightCss: 900, fontSizeSp: 17, letterSpacingEm: 0.16, lineHeightMult: 1.1, alignment: c.alignment || 'CENTER', textColorHex: c.accent || '#01E1A4', pillEnabled: true, pillColorHex: c.accent || '#01E1A4', pillOpacity: 0.18, pillRadiusDp: 99, animation: c.animation || 'FADE_IN' });
-      if (hasT) els.push({ id: 'timer', kind: 'WIDGET', widgetKind: 'TIMER', visible: true, xPct: 0.5, yPct: 0.34, widthPct: 0.84, scale: 1, fontFamilyCss: 'ui-monospace,monospace', fontWeightCss: 900, fontSizeSp: tm === 'CLOCK' ? 104 : 88, alignment: c.alignment || 'CENTER', textColorHex: c.accent || '#01E1A4', animation: 'NONE' });
-      if (title) els.push({ id: 'title', kind: 'TEXT', visible: true, xPct: 0.5, yPct: hasT ? 0.58 : 0.44, widthPct: 0.86, scale: 1, text: title, fontFamilyCss: 'sans-serif', fontWeightCss: 900, fontSizeSp: 58, letterSpacingEm: -0.02, lineHeightMult: 1.1, alignment: c.alignment || 'CENTER', textColorHex: c.textColor || '#ECFFF9', shadowEnabled: true, animation: c.animation || 'FADE_IN' });
-      if (body) els.push({ id: 'body', kind: 'TEXT', visible: true, xPct: 0.5, yPct: hasT ? 0.74 : 0.62, widthPct: 0.82, scale: 1, text: body, fontFamilyCss: 'sans-serif', fontWeightCss: 600, fontSizeSp: 30, lineHeightMult: 1.32, alignment: c.alignment || 'CENTER', textColorHex: c.mutedColor || '#8BE0C8', animation: c.animation || 'FADE_IN' });
-      if (footer) els.push({ id: 'footer', kind: 'TEXT', visible: true, xPct: 0.5, yPct: 0.88, widthPct: 0.8, scale: 1, text: footer, fontFamilyCss: 'ui-monospace,monospace', fontWeightCss: 500, fontSizeSp: 18, alignment: c.alignment || 'CENTER', textColorHex: c.mutedColor || '#8BE0C8', animation: 'FADE_IN' });
-      return Object.assign({}, c, { schemaVersion: 2, background: { type: 'RADIAL_GRADIENT', startHex: c.bgStart || '#084D3F', endHex: c.bgEnd || '#02100D' }, elements: els });
+      if (badge) els.push({ id: 'badge', kind: 'TEXT', visible: true, xPct: 0.5, yPct: hasT ? 0.14 : 0.23, widthPct: 0.52, scale: 1, text: badge, fontFamilyCss: "'JetBrains Mono', ui-monospace, monospace", fontWeightCss: 900, fontSizeSp: 17, letterSpacingEm: 0.16, lineHeightMult: 1.1, alignment: c.alignment || 'CENTER', textColorHex: c.accent || '#01E1A4', pillEnabled: true, pillColorHex: c.accent || '#01E1A4', pillOpacity: 0.18, pillRadiusDp: 99, openAnimation: c.animation || 'FADE_IN', loopTextAnimation: 'NONE' });
+      if (hasT) els.push({ id: 'timer', kind: 'WIDGET', widgetKind: 'TIMER', visible: true, xPct: 0.5, yPct: 0.34, widthPct: 0.84, scale: 1, fontFamilyCss: "'JetBrains Mono', ui-monospace, monospace", fontWeightCss: 900, fontSizeSp: tm === 'CLOCK' ? 104 : 88, alignment: c.alignment || 'CENTER', textColorHex: c.accent || '#01E1A4', openAnimation: 'ZOOM_IN', loopTextAnimation: 'NONE' });
+      if (title) els.push({ id: 'title', kind: 'TEXT', visible: true, xPct: 0.5, yPct: hasT ? 0.58 : 0.43, widthPct: 0.84, scale: 1, text: title, fontFamilyCss: "'Space Grotesk', sans-serif", fontWeightCss: 900, fontSizeSp: 58, letterSpacingEm: -0.025, lineHeightMult: 1.08, alignment: c.alignment || 'CENTER', textColorHex: c.textColor || '#ECFFF9', shadowEnabled: true, openAnimation: c.animation || 'FADE_IN', loopTextAnimation: 'NONE' });
+      if (body) els.push({ id: 'body', kind: 'TEXT', visible: true, xPct: 0.5, yPct: hasT ? 0.74 : 0.61, widthPct: 0.82, scale: 1, text: body, fontFamilyCss: "'Inter', sans-serif", fontWeightCss: 600, fontSizeSp: 30, lineHeightMult: 1.32, alignment: c.alignment || 'CENTER', textColorHex: c.mutedColor || '#8BE0C8', openAnimation: c.animation || 'FADE_IN', loopTextAnimation: c.animation === 'MARQUEE' ? 'MARQUEE' : 'NONE' });
+      if (footer) els.push({ id: 'footer', kind: 'TEXT', visible: true, xPct: 0.5, yPct: 0.87, widthPct: 0.8, scale: 1, text: footer, fontFamilyCss: "'JetBrains Mono', ui-monospace, monospace", fontWeightCss: 500, fontSizeSp: 18, alignment: c.alignment || 'CENTER', textColorHex: c.mutedColor || '#8BE0C8', openAnimation: 'FADE_IN', loopTextAnimation: 'NONE' });
+      return Object.assign({}, c, { schemaVersion: 2, background: { type: 'RADIAL_GRADIENT', startHex: c.bgStart || '#084D3F', endHex: c.bgEnd || '#02100D', loopAnimation: 'NONE', motionSpeed: 1 }, elements: els });
+    }
+
+    function renderBgAnimationLayer(layer, bgAnim, accent, sHex, mutedCol, speed, isLight) {
+      if (!layer) return;
+      layer.innerHTML = '';
+      const sp = Math.max(0.4, Math.min(2.2, Number(speed || 1)));
+      if (bgAnim === 'MOVING_BLURS') {
+        const specs = [
+          { w: '58%', h: '58%', l: '-8%', t: '-10%', col: accent, anim: 'bBlobDrift1', dur: 15 },
+          { w: '52%', h: '52%', l: '56%', t: '38%', col: mutedCol, anim: 'bBlobDrift2', dur: 18 },
+          { w: '46%', h: '46%', l: '24%', t: '52%', col: accent, anim: 'bBlobDrift3', dur: 21 },
+        ];
+        specs.forEach((b) => {
+          const el = document.createElement('div');
+          el.className = 'b-aurora-blob';
+          el.style.width = b.w; el.style.height = b.h;
+          el.style.left = b.l; el.style.top = b.t;
+          el.style.background = 'radial-gradient(circle, ' + b.col + ' 0%, transparent 70%)';
+          el.style.animation = b.anim + ' ' + (b.dur / sp).toFixed(1) + 's ease-in-out infinite';
+          layer.appendChild(el);
+        });
+      } else if (bgAnim === 'M3_SHAPES') {
+        const shapes = [
+          { w: '24%', h: '20%', l: '6%', t: '8%', r: '9999px', rot: '-18deg', anim: 'bShapeFloatA', dur: 12, col: accent },
+          { w: '18%', h: '32%', l: '78%', t: '12%', r: '34%', rot: '22deg', anim: 'bShapeFloatB', dur: 14, col: mutedCol },
+          { w: '22%', h: '38%', l: '74%', t: '62%', r: '50%', rot: '0deg', anim: 'bShapeSpinSlow', dur: 28, col: accent },
+          { w: '16%', h: '28%', l: '10%', t: '64%', r: '28%', rot: '38deg', anim: 'bShapeFloatB', dur: 16, col: mutedCol },
+          { w: '10%', h: '18%', l: '44%', t: '8%', r: '50%', rot: '0deg', anim: 'bShapeFloatA', dur: 10, col: accent },
+        ];
+        shapes.forEach((s) => {
+          const el = document.createElement('div');
+          el.className = 'b-m3-shape';
+          el.style.width = s.w; el.style.height = s.h;
+          el.style.left = s.l; el.style.top = s.t;
+          el.style.borderRadius = s.r;
+          el.style.background = isLight ? hexToRgba(s.col, 0.25) : hexToRgba(s.col, 0.28);
+          el.style.border = 'calc(2px * var(--b-scale)) solid ' + hexToRgba(s.col, 0.45);
+          el.style.animation = s.anim + ' ' + (s.dur / sp).toFixed(1) + 's ease-in-out infinite';
+          layer.appendChild(el);
+        });
+      } else if (bgAnim === 'BOKEH_GLOW') {
+        const orbs = [
+          { sz: '14%', l: '12%', t: '18%', dur: 9, d: 0 },
+          { sz: '9%', l: '28%', t: '68%', dur: 11, d: 1.4 },
+          { sz: '16%', l: '72%', t: '24%', dur: 13, d: 0.7 },
+          { sz: '11%', l: '84%', t: '64%', dur: 10, d: 2.1 },
+          { sz: '7%', l: '52%', t: '14%', dur: 8.5, d: 0.9 },
+          { sz: '12%', l: '48%', t: '76%', dur: 12.5, d: 1.9 },
+          { sz: '8%', l: '18%', t: '44%', dur: 9.5, d: 2.8 },
+        ];
+        orbs.forEach((o, i) => {
+          const el = document.createElement('div');
+          el.className = 'b-bokeh-orb';
+          el.style.width = o.sz; el.style.aspectRatio = '1 / 1';
+          el.style.left = o.l; el.style.top = o.t;
+          const col = i % 2 === 0 ? accent : mutedCol;
+          el.style.background = 'radial-gradient(circle, ' + hexToRgba(col, 0.75) + ' 0%, ' + hexToRgba(col, 0.0) + ' 72%)';
+          el.style.animation = 'bBokehRise ' + (o.dur / sp).toFixed(1) + 's ease-in-out ' + o.d + 's infinite';
+          layer.appendChild(el);
+        });
+      } else if (bgAnim === 'PULSE_WAVE') {
+        [0, 1.8, 3.6].forEach((delay) => {
+          const ring = document.createElement('div');
+          ring.className = 'b-pulse-ring';
+          ring.style.animation = 'bWaveExpand ' + (5.4 / sp).toFixed(1) + 's ease-out ' + (delay / sp).toFixed(2) + 's infinite';
+          layer.appendChild(ring);
+        });
+      }
     }
 
     function drawQrCanvas(canvas, matrix, size) {
@@ -372,6 +598,7 @@ object BoardReceiverAssets {
       const stage = document.getElementById('boardStage');
       const bgImg = document.getElementById('boardBgImage');
       const bgScrim = document.getElementById('boardBgScrim');
+      const bgAnimLayer = document.getElementById('boardBgAnimLayer');
       const ledEl = document.getElementById('boardLedOverlay');
       const grainEl = document.getElementById('boardGrainOverlay');
       const layersWrap = document.getElementById('boardLayersWrap');
@@ -401,6 +628,9 @@ object BoardReceiverAssets {
       const sHex = bg.startHex || c.bgStart || '#084D3F';
       const mHex = bg.midHex || sHex;
       const eHex = bg.endHex || c.bgEnd || '#02100D';
+      const isLight = isLightHex(sHex);
+      stage.classList.toggle('light-theme', isLight);
+
       bgImg.style.display = 'none';
       bgScrim.style.display = 'none';
       if (bgType === 'SOLID') {
@@ -418,11 +648,22 @@ object BoardReceiverAssets {
         stage.style.background = 'radial-gradient(circle at 50% 24%, ' + sHex + ' 0%, ' + mHex + ' 52%, ' + eHex + ' 100%)';
       }
 
-      // LED Grid & Film Grain overlays
-      ledEl.style.display = bg.ledGridEnabled ? 'block' : 'none';
-      if (bg.ledGridEnabled) {
-        const op = typeof bg.ledGridOpacity === 'number' ? bg.ledGridOpacity : 0.22;
-        ledEl.style.backgroundImage = 'radial-gradient(rgba(255,255,255,' + op.toFixed(2) + ') 1.2px, transparent 1.2px)';
+      // Type 2A: Looping Background Animation
+      const bgAnim = (bg.loopAnimation || 'NONE').toUpperCase();
+      const motionSpeed = Math.max(0.4, Math.min(2.2, Number(bg.motionSpeed || 1.0)));
+      renderBgAnimationLayer(bgAnimLayer, bgAnim, accent, sHex, mutedCol, motionSpeed, isLight);
+
+      // LED Grid (with optional GRID_DRIFT motion) & Film Grain overlays
+      const showLed = !!(bg.ledGridEnabled || bgAnim === 'GRID_DRIFT');
+      ledEl.style.display = showLed ? 'block' : 'none';
+      if (showLed) {
+        const op = typeof bg.ledGridOpacity === 'number' ? bg.ledGridOpacity : 0.24;
+        ledEl.style.backgroundImage = 'radial-gradient(' + (isLight ? 'rgba(4,55,48,' : 'rgba(255,255,255,') + op.toFixed(2) + ') 1.25px, transparent 1.25px)';
+        ledEl.style.animation = bgAnim === 'GRID_DRIFT'
+          ? ('bGridDrift ' + (3.2 / motionSpeed).toFixed(2) + 's linear infinite')
+          : 'none';
+      } else {
+        ledEl.style.animation = 'none';
       }
       const grainAmt = Number(bg.grainAmount || 0);
       if (grainAmt > 0.01) {
@@ -436,7 +677,7 @@ object BoardReceiverAssets {
 
       // Stage Transition
       const tr = (c.transition || 'FADE').toUpperCase();
-      stage.className = '';
+      stage.classList.remove('tr-fade', 'tr-slide', 'tr-zoom');
       void stage.offsetWidth;
       if (tr === 'FADE') stage.classList.add('tr-fade');
       else if (tr === 'SLIDE') stage.classList.add('tr-slide');
@@ -447,6 +688,7 @@ object BoardReceiverAssets {
       const tm = (c.timerMode || 'NONE').toUpperCase();
       const timerNodes = [];
       const clockNodes = [];
+      const glassOn = !!bg.glassEnabled;
 
       (c.elements || []).forEach((el, idx) => {
         if (!el || el.visible === false) return;
@@ -460,28 +702,59 @@ object BoardReceiverAssets {
         layer.style.width = ((el.widthPct || 0.84) * 100) + '%';
         layer.style.zIndex = String(10 + idx);
         const sc = Number(el.scale || 1);
+        layer.style.setProperty('--el-sc', String(sc));
         layer.style.transform = 'translate(-50%, -50%) scale(' + sc + ')';
 
         const align = (el.alignment || 'CENTER').toLowerCase();
         layer.style.textAlign = align === 'left' ? 'left' : align === 'right' ? 'right' : 'center';
 
-        const anim = (el.animation || 'NONE').toUpperCase();
-        if (anim === 'FADE_IN') layer.style.animation = 'bElFade 0.65s ease-out both';
-        else if (anim === 'SLIDE_UP') layer.style.animation = 'bElSlide 0.65s cubic-bezier(0.22,1,0.36,1) both';
-        else if (anim === 'ZOOM_IN') layer.style.animation = 'bElZoom 0.58s cubic-bezier(0.22,1,0.36,1) both';
-        else if (anim === 'PULSE_GLOW') layer.style.animation = 'bPulseGlow 2.4s ease-in-out infinite';
+        // Resolve dual animations with fallback to legacy `animation`
+        const legacyAnim = (el.animation || 'NONE').toUpperCase();
+        const openAnim = el.openAnimation ? String(el.openAnimation).toUpperCase() : (
+          legacyAnim === 'FADE_IN' ? 'FADE_IN' :
+          legacyAnim === 'SLIDE_UP' ? 'SLIDE_UP' :
+          legacyAnim === 'ZOOM_IN' ? 'ZOOM_IN' :
+          legacyAnim === 'TYPEWRITER' ? 'TYPEWRITER' :
+          legacyAnim === 'MARQUEE' ? 'NONE' : 'FADE_IN'
+        );
+        const loopAnim = el.loopTextAnimation ? String(el.loopTextAnimation).toUpperCase() : (
+          legacyAnim === 'PULSE_GLOW' ? 'PULSE_GLOW' :
+          legacyAnim === 'MARQUEE' ? 'MARQUEE' : 'NONE'
+        );
+
+        // Type 1: Opening animation on outer layer (with slight stagger for polish)
+        const stagger = Math.min(0.32, idx * 0.06).toFixed(2) + 's';
+        if (openAnim === 'FADE_IN') layer.style.animation = 'bElFade 0.65s ease-out ' + stagger + ' both';
+        else if (openAnim === 'SLIDE_UP') layer.style.animation = 'bElSlide 0.65s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+        else if (openAnim === 'ZOOM_IN') layer.style.animation = 'bElZoom 0.58s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+        else if (openAnim === 'POP_BOUNCE') layer.style.animation = 'bElBounce 0.78s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+        else if (openAnim === 'WIPE_REVEAL') layer.style.animation = 'bElWipe 0.72s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+        else if (openAnim === 'FLIP_IN') layer.style.animation = 'bElFlip 0.72s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+
+        // Type 2B: Looping animation wrapper
+        const loopWrap = document.createElement('div');
+        loopWrap.className = 'b-loop-inner';
+        const lDur = (v) => (v / motionSpeed).toFixed(2) + 's';
+        if (loopAnim === 'FLOAT') loopWrap.style.animation = 'bLoopFloat ' + lDur(3.6) + ' ease-in-out infinite';
+        else if (loopAnim === 'PULSE_GLOW') loopWrap.style.animation = 'bPulseGlow ' + lDur(2.4) + ' ease-in-out infinite';
+        else if (loopAnim === 'SHIMMER') loopWrap.style.animation = 'bLoopShimmer ' + lDur(2.8) + ' ease-in-out infinite';
+        else if (loopAnim === 'JIGGLE') loopWrap.style.animation = 'bLoopJiggle ' + lDur(1.8) + ' ease-in-out infinite';
+        else if (loopAnim === 'RAINBOW') loopWrap.style.animation = 'bLoopRainbow ' + lDur(4.2) + ' linear infinite';
 
         if (kind === 'SHAPE') {
           layer.style.height = ((el.heightPct || 0.14) * 100) + '%';
           const shape = document.createElement('div');
-          shape.className = 'b-shape';
+          shape.className = 'b-shape' + (glassOn ? ' glass' : '');
           const st = (el.shapeType || 'ROUNDED_RECT').toUpperCase();
           shape.style.background = hexToRgba(el.fillColorHex || accent, el.fillOpacity != null ? el.fillOpacity : 0.18);
           const bw = Number(el.borderWidthPx || 0);
           if (bw > 0) shape.style.border = 'calc(' + bw + 'px * var(--b-scale)) solid ' + (el.borderColorHex || accent);
-          shape.style.borderRadius = st === 'PILL' ? '9999px' : st === 'CIRCLE' ? '50%' : st === 'DIVIDER' ? '9999px' : 'calc(20px * var(--b-scale))';
+          shape.style.borderRadius = st === 'PILL' ? '9999px' : st === 'CIRCLE' ? '50%' : st === 'DIVIDER' ? '9999px' : 'calc(24px * var(--b-scale))';
           if (st === 'DIVIDER') layer.style.height = 'calc(8px * var(--b-scale))';
-          layer.appendChild(shape);
+          loopWrap.style.height = '100%';
+          loopWrap.appendChild(shape);
+          layer.appendChild(loopWrap);
+          layersWrap.appendChild(layer);
         } else if (kind === 'WIDGET') {
           const wk = (el.widgetKind || 'CLOCK').toUpperCase();
           if (wk === 'QR_CODE') {
@@ -500,10 +773,11 @@ object BoardReceiverAssets {
               cap.textContent = el.text;
               card.appendChild(cap);
             }
-            layer.appendChild(card);
+            loopWrap.appendChild(card);
+            layer.appendChild(loopWrap);
           } else if (wk === 'CLOCK') {
             const cEl = document.createElement('div');
-            cEl.style.fontFamily = el.fontFamilyCss || 'ui-monospace, monospace';
+            cEl.style.fontFamily = el.fontFamilyCss || "'JetBrains Mono', ui-monospace, monospace";
             cEl.style.fontWeight = String(el.fontWeightCss || 900);
             cEl.style.fontSize = 'calc(' + (el.fontSizeSp || 84) + 'px * var(--b-scale))';
             cEl.style.color = el.textColorHex || textCol;
@@ -514,12 +788,13 @@ object BoardReceiverAssets {
             dEl.className = 'b-clock-date';
             dEl.style.color = mutedCol;
             dEl.style.display = el.showDate !== false ? 'block' : 'none';
-            layer.appendChild(cEl);
-            layer.appendChild(dEl);
+            loopWrap.appendChild(cEl);
+            loopWrap.appendChild(dEl);
+            layer.appendChild(loopWrap);
             clockNodes.push({ timeEl: cEl, dateEl: dEl, use24: !!el.use24Hour, showSec: !!el.showSeconds, showDate: el.showDate !== false });
           } else if (wk === 'TIMER') {
             const tEl = document.createElement('div');
-            tEl.style.fontFamily = el.fontFamilyCss || 'ui-monospace, monospace';
+            tEl.style.fontFamily = el.fontFamilyCss || "'JetBrains Mono', ui-monospace, monospace";
             tEl.style.fontWeight = String(el.fontWeightCss || 900);
             tEl.style.fontSize = 'calc(' + (el.fontSizeSp || 88) + 'px * var(--b-scale))';
             tEl.style.color = el.textColorHex || accent;
@@ -532,27 +807,29 @@ object BoardReceiverAssets {
             sEl.style.color = mutedCol;
             sEl.style.display = (tm === 'COUNTDOWN_TO_TIME' && c.targetTimeLabel) ? 'block' : 'none';
             sEl.textContent = c.targetTimeLabel ? ('UNTIL ' + c.targetTimeLabel) : '';
-            layer.appendChild(tEl);
-            layer.appendChild(sEl);
+            loopWrap.appendChild(tEl);
+            loopWrap.appendChild(sEl);
+            layer.appendChild(loopWrap);
             timerNodes.push({ el: tEl, baseColor: el.textColorHex || accent });
           }
+          layersWrap.appendChild(layer);
         } else {
           // TEXT
           const txt = el.text || '';
           if (!txt) return;
           const box = document.createElement('div');
-          box.className = 'b-text-box';
-          box.style.fontFamily = el.fontFamilyCss || 'sans-serif';
+          box.className = 'b-text-box' + ((el.pillEnabled && glassOn) ? ' glass-pill' : '');
+          box.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
           box.style.fontWeight = String(el.fontWeightCss || 700);
           box.style.fontSize = 'calc(' + (el.fontSizeSp || 44) + 'px * var(--b-scale))';
           box.style.letterSpacing = (el.letterSpacingEm || 0) + 'em';
           box.style.lineHeight = String(el.lineHeightMult || 1.15);
           box.style.color = el.textColorHex || textCol;
-          box.style.whiteSpace = anim === 'MARQUEE' ? 'nowrap' : 'pre-wrap';
+          box.style.whiteSpace = loopAnim === 'MARQUEE' ? 'nowrap' : 'pre-wrap';
 
           if (el.pillEnabled) {
             box.style.display = 'inline-flex';
-            box.style.padding = 'calc(10px * var(--b-scale)) calc(22px * var(--b-scale))';
+            box.style.padding = 'calc(10px * var(--b-scale)) calc(24px * var(--b-scale))';
             box.style.borderRadius = (el.pillRadiusDp >= 80 ? '9999px' : ('calc(' + (el.pillRadiusDp || 16) + 'px * var(--b-scale))'));
             box.style.background = hexToRgba(el.pillColorHex || accent, el.pillOpacity != null ? el.pillOpacity : 0.2);
           }
@@ -565,15 +842,15 @@ object BoardReceiverAssets {
             box.style.textShadow = '0 6px calc(' + blur + 'px * var(--b-scale)) ' + hexToRgba(el.shadowColorHex || '#000000', 0.65);
           }
 
-          if (anim === 'MARQUEE') {
+          if (loopAnim === 'MARQUEE') {
             const mWrap = document.createElement('div');
             mWrap.className = 'b-marquee-wrap';
             const mTrack = document.createElement('div');
             mTrack.className = 'b-marquee-track';
             const gapVw = Math.round((Number(el.marqueeGapPct || 0.25)) * 100);
-            const dur = Math.max(4, Number(el.marqueeSpeedSec || 14));
+            const dur = Math.max(4, Number(el.marqueeSpeedSec || 14) / motionSpeed);
             const dirName = (el.marqueeDirection || 'LEFT').toUpperCase() === 'RIGHT' ? 'bMarqueeRight' : 'bMarqueeLeft';
-            mTrack.style.animation = dirName + ' ' + dur + 's linear infinite';
+            mTrack.style.animation = dirName + ' ' + dur.toFixed(1) + 's linear infinite';
             const span1 = document.createElement('span');
             span1.textContent = txt;
             span1.style.paddingRight = gapVw + '%';
@@ -584,21 +861,22 @@ object BoardReceiverAssets {
             mTrack.appendChild(span2);
             mWrap.appendChild(mTrack);
             box.appendChild(mWrap);
-          } else if (anim === 'TYPEWRITER') {
+          } else if (openAnim === 'TYPEWRITER') {
             box.textContent = '';
             let ti = 0;
             const tt = setInterval(() => {
               ti++;
               box.textContent = txt.slice(0, ti);
               if (ti >= txt.length) clearInterval(tt);
-            }, 26);
+            }, 28);
             boardTypeTimers.push(tt);
           } else {
             box.textContent = txt;
           }
-          layer.appendChild(box);
+          loopWrap.appendChild(box);
+          layer.appendChild(loopWrap);
           layersWrap.appendChild(layer);
-          if (el.autoFit && anim !== 'MARQUEE' && anim !== 'TYPEWRITER') {
+          if (el.autoFit && loopAnim !== 'MARQUEE' && openAnim !== 'TYPEWRITER') {
             const maxH = (stage.clientHeight || 720) * 0.44;
             let mult = 1.0;
             while (mult > 0.42 && (box.scrollWidth > layer.clientWidth + 2 || box.scrollHeight > maxH)) {
@@ -607,7 +885,6 @@ object BoardReceiverAssets {
             }
           }
         }
-        if (kind !== 'TEXT') layersWrap.appendChild(layer);
       });
 
       // Corner Clock & Progress Bar + Dynamic Timers

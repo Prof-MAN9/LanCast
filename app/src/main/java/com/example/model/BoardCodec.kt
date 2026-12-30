@@ -45,6 +45,9 @@ internal object BoardCodec {
                 if (!bg.imageMediaId.isNullOrBlank()) put("imageMediaId", bg.imageMediaId)
                 if (bg.imagePath.isNotBlank()) put("imagePath", bg.imagePath)
                 put("imageScrimOpacity", bg.imageScrimOpacity.toDouble())
+                put("loopAnimation", bg.loopAnimation.name)
+                put("motionSpeed", bg.motionSpeed.toDouble())
+                put("glassEnabled", bg.glassEnabled)
             },
         )
 
@@ -124,6 +127,8 @@ internal object BoardCodec {
             }
         }
         put("animation", el.animation.name)
+        put("openAnimation", el.openAnimation.name)
+        put("loopTextAnimation", el.loopTextAnimation.name)
         put("marqueeSpeedSec", el.marqueeSpeedSec.toDouble())
         put("marqueeDirection", el.marqueeDirection.name)
         put("marqueeGapPct", el.marqueeGapPct.toDouble())
@@ -176,6 +181,9 @@ internal object BoardCodec {
                 imageMediaId = bgObj.optString("imageMediaId").takeIf { it.isNotBlank() },
                 imagePath = bgObj.optString("imagePath", ""),
                 imageScrimOpacity = bgObj.optDouble("imageScrimOpacity", 0.45).toFloat().coerceIn(0f, 0.9f),
+                loopAnimation = BoardBgAnimation.fromName(bgObj.optString("loopAnimation")),
+                motionSpeed = bgObj.optDouble("motionSpeed", 1.0).toFloat().coerceIn(0.4f, 2.2f),
+                glassEnabled = bgObj.optBoolean("glassEnabled", false),
             )
         } else {
             BoardBackgroundConfig(
@@ -235,6 +243,13 @@ internal object BoardCodec {
             qrSize = sz
             qrMatrix = mat
         }
+        val legacyAnim = BoardAnimation.fromName(o.optString("animation"))
+        val openAnim = if (o.has("openAnimation")) {
+            BoardOpenAnimation.fromName(o.optString("openAnimation"))
+        } else legacyAnim.toOpenAnimation()
+        val loopAnim = if (o.has("loopTextAnimation")) {
+            BoardLoopTextAnimation.fromName(o.optString("loopTextAnimation"))
+        } else legacyAnim.toLoopTextAnimation()
         return BoardElement(
             id = o.optString("id").ifBlank { UUID.randomUUID().toString().take(8) },
             kind = kind,
@@ -277,7 +292,9 @@ internal object BoardCodec {
             qrPayload = qrPayload,
             qrMatrix = qrMatrix,
             qrSize = qrSize,
-            animation = BoardAnimation.fromName(o.optString("animation")),
+            animation = legacyAnim,
+            openAnimation = openAnim,
+            loopTextAnimation = loopAnim,
             marqueeSpeedSec = o.optDouble("marqueeSpeedSec", 14.0).toFloat().coerceIn(4f, 45f),
             marqueeDirection = MarqueeDirection.fromName(o.optString("marqueeDirection")),
             marqueeGapPct = o.optDouble("marqueeGapPct", 0.25).toFloat().coerceIn(0.05f, 0.8f),

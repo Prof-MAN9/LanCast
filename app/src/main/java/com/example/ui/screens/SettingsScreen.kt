@@ -825,8 +825,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    androidx.compose.foundation.Image(
-                        painter = painterResource(R.drawable.ic_lancast_logo),
+                    com.example.ui.components.ThemedLanCastLogo(
                         contentDescription = "LanCast logo",
                         modifier = Modifier.size(28.dp),
                     )

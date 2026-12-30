@@ -109,8 +109,7 @@ fun CastStatusGraphic(
                 }
             }
 
-            Image(
-                painter = painterResource(R.drawable.ic_lancast_logo),
+            ThemedLanCastLogo(
                 contentDescription = if (isActive) "LanCast actively broadcasting" else "LanCast ready to cast",
                 modifier = Modifier.size(62.dp),
             )

@@ -109,6 +109,12 @@ private fun LanCastApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var showHelpModal by rememberSaveable { mutableStateOf(false) }
 
+    LaunchedEffect(cs, isDarkTheme) {
+        viewModel.updateThemePalette(
+            com.example.ui.theme.LanCastThemePalette.fromColorScheme(cs, isDarkTheme),
+        )
+    }
+
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)

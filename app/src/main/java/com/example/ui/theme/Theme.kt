@@ -122,3 +122,90 @@ fun LanCastTheme(
         content = content,
     )
 }
+
+/**
+ * Compact serializable snapshot of the active Material You (M3) ColorScheme,
+ * sent exclusively to the local LAN `/watch` receiver (never to the public Netlify site).
+ */
+data class LanCastThemePalette(
+    val primary: String,
+    val onPrimary: String,
+    val secondary: String,
+    val background: String,
+    val surface: String,
+    val surfaceHigh: String,
+    val text: String,
+    val muted: String,
+    val isDark: Boolean,
+) {
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("primary", primary)
+        put("onPrimary", onPrimary)
+        put("secondary", secondary)
+        put("background", background)
+        put("surface", surface)
+        put("surfaceHigh", surfaceHigh)
+        put("text", text)
+        put("muted", muted)
+        put("isDark", isDark)
+    }
+
+    companion object {
+        val DEFAULT = LanCastThemePalette(
+            primary = "#01E1A4",
+            onPrimary = "#02261E",
+            secondary = "#019D75",
+            background = "#051612",
+            surface = "#072921",
+            surfaceHigh = "#041B16",
+            text = "#ECFFF9",
+            muted = "#7DC8B4",
+            isDark = true,
+        )
+
+        fun fromColorScheme(cs: androidx.compose.material3.ColorScheme, isDark: Boolean): LanCastThemePalette =
+            LanCastThemePalette(
+                primary = cs.primary.toHexRgb(),
+                onPrimary = cs.onPrimary.toHexRgb(),
+                secondary = cs.secondary.toHexRgb(),
+                background = cs.surfaceContainerLowest.toHexRgb(),
+                surface = cs.surfaceContainerLow.toHexRgb(),
+                surfaceHigh = cs.surfaceContainerHigh.toHexRgb(),
+                text = cs.onSurface.toHexRgb(),
+                muted = cs.onSurfaceVariant.toHexRgb(),
+                isDark = isDark,
+            )
+
+        private fun parseRgb(hex: String): Triple<Int, Int, Int>? {
+            val raw = hex.trim().removePrefix("#")
+            val full = if (raw.length == 3) buildString { raw.forEach { append(it); append(it) } } else raw
+            if (full.length != 6) return null
+            val n = full.toIntOrNull(16) ?: return null
+            return Triple((n shr 16) and 0xFF, (n shr 8) and 0xFF, n and 0xFF)
+        }
+
+        fun hexToRgba(hex: String, alpha: Float, fallback: String = "rgba(1,225,164,0.30)"): String {
+            val (r, g, b) = parseRgb(hex) ?: return fallback
+            val a = alpha.coerceIn(0f, 1f)
+            return String.format(java.util.Locale.US, "rgba(%d,%d,%d,%.2f)", r, g, b, a)
+        }
+
+        fun mixHex(hexA: String, hexB: String, weightA: Float): String {
+            val a = parseRgb(hexA) ?: return hexB
+            val b = parseRgb(hexB) ?: return hexA
+            val w = weightA.coerceIn(0f, 1f)
+            val r = kotlin.math.round(a.first * w + b.first * (1f - w)).toInt().coerceIn(0, 255)
+            val g = kotlin.math.round(a.second * w + b.second * (1f - w)).toInt().coerceIn(0, 255)
+            val bl = kotlin.math.round(a.third * w + b.third * (1f - w)).toInt().coerceIn(0, 255)
+            return String.format(java.util.Locale.US, "#%02X%02X%02X", r, g, bl)
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.Color.toHexRgb(): String {
+    val r = (red * 255f).toInt().coerceIn(0, 255)
+    val g = (green * 255f).toInt().coerceIn(0, 255)
+    val b = (blue * 255f).toInt().coerceIn(0, 255)
+    return String.format(java.util.Locale.US, "#%02X%02X%02X", r, g, b)
+}
+

@@ -38,8 +38,7 @@ class VideoExtractor(appContext: Context? = null) {
         .followSslRedirects(true)
         .build()
 
-    private val desktopUserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    private val desktopUserAgent = YouTubeClientHeaders.CHROME_DESKTOP_UA
 
     private val directExtensions = listOf(".m3u8", ".mp4", ".webm", ".mkv", ".mov", ".m4v", ".mpd")
 
@@ -92,7 +91,7 @@ class VideoExtractor(appContext: Context? = null) {
                         return@withContext ytResult
                     }
                     ytDlpError = ytResult.exceptionOrNull()
-                    if (isYouTubeWebPage(normalizedUrl)) {
+                    if (YouTubeClientHeaders.isYouTubeWebPage(normalizedUrl)) {
                         return@withContext Result.failure(
                             ytDlpError ?: IllegalStateException("Could not extract playable stream from YouTube URL."),
                         )
@@ -102,7 +101,7 @@ class VideoExtractor(appContext: Context? = null) {
                         "EXTRACT",
                         "yt-dlp missed $normalizedUrl (${ytDlpError?.message ?: "no formats"}); trying HTML scraper fallback",
                     )
-                } else if (isYouTubeWebPage(normalizedUrl)) {
+                } else if (YouTubeClientHeaders.isYouTubeWebPage(normalizedUrl)) {
                     return@withContext Result.failure(
                         IllegalArgumentException("yt-dlp is not initialized in this context."),
                     )
@@ -152,7 +151,16 @@ class VideoExtractor(appContext: Context? = null) {
                                 refererUrl = effectiveRef,
                                 userAgent = detectedUa,
                                 sizeBytes = size,
-                                candidates = listOf(StreamCandidate(finalUrl, "Direct $fmt", fmt, isHls)),
+                                candidates = listOf(
+                                    StreamCandidate(
+                                        url = finalUrl,
+                                        label = "Direct $fmt",
+                                        format = fmt,
+                                        isHls = isHls,
+                                        refererUrl = effectiveRef,
+                                        userAgent = detectedUa,
+                                    ),
+                                ),
                             ),
                         )
                     }
@@ -220,14 +228,18 @@ class VideoExtractor(appContext: Context? = null) {
 
                     // Prefer browser-native MP4/WebM first so /watch decodes frames cleanly on every browser,
                     // keeping HLS (.m3u8) right after for Safari / Smart TVs / hls.js fallback.
+                    val pageRef = effectiveRef ?: finalUrl
                     val candidates = deduped.values.take(8).mapIndexed { index, url ->
                         val fmt = detectFormat(url, "")
                         val hls = fmt == "HLS"
+                        val candUa = parsed.explicitUserAgent ?: guessUserAgentForUrl(url)
                         StreamCandidate(
                             url = url,
                             label = "Stream ${index + 1} · $fmt",
                             format = fmt,
                             isHls = hls,
+                            refererUrl = pageRef,
+                            userAgent = candUa,
                         )
                     }.sortedBy { cand ->
                         when (cand.format) {
@@ -241,9 +253,7 @@ class VideoExtractor(appContext: Context? = null) {
                     }
 
                     val best = candidates.first()
-                    val bestUa = parsed.explicitUserAgent ?: guessUserAgentForUrl(best.url)
-                    // For streams extracted from an HTML page, pass the page URL as referer ONLY if not same CDN host
-                    val pageRef = effectiveRef ?: finalUrl
+                    val bestUa = best.userAgent
                     Result.success(
                         ExtractedMedia(
                             sourceUrl = normalizedUrl,
@@ -329,7 +339,16 @@ class VideoExtractor(appContext: Context? = null) {
             refererUrl = explicitReferer,
             userAgent = userAgent,
             sizeBytes = size,
-            candidates = listOf(StreamCandidate(url, "Direct $fmt", fmt, isHls)),
+            candidates = listOf(
+                StreamCandidate(
+                    url = url,
+                    label = "Direct $fmt",
+                    format = fmt,
+                    isHls = isHls,
+                    refererUrl = explicitReferer,
+                    userAgent = userAgent,
+                ),
+            ),
         )
     }
 
@@ -369,18 +388,6 @@ class VideoExtractor(appContext: Context? = null) {
         return ParsedInput(url = url, explicitReferer = referer, explicitUserAgent = userAgent)
     }
 
-    private fun isYouTubeWebPage(url: String): Boolean {
-        return try {
-            val uri = URI(url)
-            val host = (uri.host ?: "").lowercase(Locale.US).removePrefix("www.").removePrefix("m.")
-            val path = (uri.path ?: "").lowercase(Locale.US)
-            (host == "youtube.com" && (path.startsWith("/watch") || path.startsWith("/shorts/") || path.startsWith("/live/"))) ||
-                host == "youtu.be"
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     private fun looksLikeDirectMediaUrl(url: String): Boolean {
         val lower = url.lowercase(Locale.US)
         val lowerNoQuery = lower.substringBefore('#').substringBefore('?')
@@ -399,42 +406,11 @@ class VideoExtractor(appContext: Context? = null) {
             lower.contains("akamaized.net/")
     }
 
-    private fun guessUserAgentForUrl(url: String): String? {
-        val lower = url.lowercase(Locale.US)
-        if (!lower.contains("googlevideo.com") && !lower.contains("/videoplayback")) return null
-        val clientType = extractQueryParam(url, "c")?.uppercase(Locale.US) ?: return null
-        return when {
-            clientType.startsWith("ANDROID_VR") ->
-                "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            clientType.startsWith("ANDROID") ->
-                "com.google.android.youtube/19.29.37 (Linux; U; Android 11) gzip"
-            clientType.startsWith("IOS") ->
-                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
-            clientType.startsWith("TVHTML5") ->
-                "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/7.0 TV Safari/537.36"
-            clientType.startsWith("MWEB") ->
-                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-            else -> desktopUserAgent
-        }
-    }
+    private fun guessUserAgentForUrl(url: String): String? =
+        YouTubeClientHeaders.detectClientUserAgent(url)
 
-    private fun extractQueryParam(url: String, key: String): String? {
-        val query = url.substringAfter('?', "").substringBefore('#')
-        if (query.isBlank()) return null
-        for (pair in query.split('&')) {
-            val idx = pair.indexOf('=')
-            if (idx <= 0) continue
-            val k = pair.substring(0, idx)
-            if (k.equals(key, ignoreCase = true)) {
-                return try {
-                    URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
-                } catch (_: Exception) {
-                    pair.substring(idx + 1)
-                }
-            }
-        }
-        return null
-    }
+    private fun extractQueryParam(url: String, key: String): String? =
+        YouTubeClientHeaders.extractQueryParam(url, key)
 
     private fun readCappedUtf8(stream: java.io.InputStream?): String {
         if (stream == null) return ""

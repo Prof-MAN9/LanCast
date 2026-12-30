@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,11 +25,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,19 +39,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.BoardAlignment
-import com.example.model.BoardAnimation
 import com.example.model.BoardAspectRatio
 import com.example.model.BoardBackgroundType
+import com.example.model.BoardBgAnimation
 import com.example.model.BoardConfig
 import com.example.model.BoardDisplayMode
 import com.example.model.BoardElement
 import com.example.model.BoardElementKind
 import com.example.model.BoardFontFamily
 import com.example.model.BoardFontWeight
+import com.example.model.BoardLoopTextAnimation
+import com.example.model.BoardOpenAnimation
 import com.example.model.BoardPreset
 import com.example.model.BoardScreenTransition
 import com.example.model.BoardTheme
@@ -59,11 +60,11 @@ import com.example.model.MarqueeDirection
 import kotlin.math.roundToInt
 
 enum class BoardEditorTab(val label: String) {
+    PRESETS("Presets"),
     TEXT("Text"),
     STYLE("Style"),
     MOTION("Motion"),
     WIDGETS("Widgets"),
-    PRESETS("Presets"),
 }
 
 @Composable
@@ -80,6 +81,7 @@ fun BoardEditorDrawer(
     liveTimerRunning: Boolean,
     onUpdateConfig: (BoardConfig) -> Unit,
     onCastConfig: (BoardConfig) -> Unit,
+    onReplayIntro: () -> Unit = {},
     onPickBackgroundImage: () -> Unit,
     onSavePreset: (String, BoardConfig) -> Unit,
     onDuplicatePreset: (BoardPreset) -> Unit,
@@ -93,9 +95,12 @@ fun BoardEditorDrawer(
     onExportHtml: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    TabRow(
+    // ScrollableTabRow guarantees zero text truncation on even the narrowest phone screen!
+    ScrollableTabRow(
         selectedTabIndex = selectedTab.ordinal,
+        edgePadding = 4.dp,
         containerColor = cs.surfaceContainerHigh,
+        divider = {},
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp)),
@@ -108,8 +113,8 @@ fun BoardEditorDrawer(
                     Text(
                         text = tab.label,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
+                        fontWeight = if (selectedTab == tab) FontWeight.SemiBold else FontWeight.Medium,
                     )
                 },
                 modifier = Modifier
@@ -119,31 +124,19 @@ fun BoardEditorDrawer(
         }
     }
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(14.dp))
 
     when (selectedTab) {
-        BoardEditorTab.TEXT -> BoardTextTab(config = config, onUpdateConfig = onUpdateConfig)
-        BoardEditorTab.STYLE -> BoardStyleTab(
-            config = config,
-            onUpdateConfig = onUpdateConfig,
-            onPickBackgroundImage = onPickBackgroundImage,
-        )
-        BoardEditorTab.MOTION -> BoardMotionTab(config = config, onUpdateConfig = onUpdateConfig)
-        BoardEditorTab.WIDGETS -> BoardWidgetsTab(
-            config = config,
-            watchUrl = watchUrl,
-            isBoardLive = isBoardLive,
-            liveTimerRunning = liveTimerRunning,
-            onUpdateConfig = onUpdateConfig,
-            onAdjustBoardTimer = onAdjustBoardTimer,
-        )
         BoardEditorTab.PRESETS -> BoardPresetsAndQueueTab(
             config = config,
             builtInPresets = builtInPresets,
             customPresets = customPresets,
             slideQueue = slideQueue,
             activeSlideIndex = activeSlideIndex,
-            onLoadConfig = onUpdateConfig,
+            onLoadConfig = {
+                onUpdateConfig(it)
+                onReplayIntro()
+            },
             onSavePreset = onSavePreset,
             onDuplicatePreset = onDuplicatePreset,
             onDeletePreset = onDeletePreset,
@@ -154,6 +147,25 @@ fun BoardEditorDrawer(
             onPlaySlideAt = onPlaySlideAt,
             onExportPng = onExportPng,
             onExportHtml = onExportHtml,
+        )
+        BoardEditorTab.TEXT -> BoardTextTab(config = config, onUpdateConfig = onUpdateConfig)
+        BoardEditorTab.STYLE -> BoardStyleTab(
+            config = config,
+            onUpdateConfig = onUpdateConfig,
+            onPickBackgroundImage = onPickBackgroundImage,
+        )
+        BoardEditorTab.MOTION -> BoardMotionTab(
+            config = config,
+            onUpdateConfig = onUpdateConfig,
+            onReplayIntro = onReplayIntro,
+        )
+        BoardEditorTab.WIDGETS -> BoardWidgetsTab(
+            config = config,
+            watchUrl = watchUrl,
+            isBoardLive = isBoardLive,
+            liveTimerRunning = liveTimerRunning,
+            onUpdateConfig = onUpdateConfig,
+            onAdjustBoardTimer = onAdjustBoardTimer,
         )
     }
 }
@@ -182,7 +194,15 @@ private fun BoardTextTab(
             onValueChange = { txt ->
                 onUpdateConfig(
                     config.updateRoleText("title", txt) {
-                        BoardElement(id = "title", name = "Headline", fontFamily = BoardFontFamily.DISPLAY, fontWeight = BoardFontWeight.BLACK, fontSizeSp = 54f, yPct = 0.44f, textColorHex = config.theme.textHex)
+                        BoardElement(
+                            id = "title",
+                            name = "Headline",
+                            fontFamily = BoardFontFamily.DISPLAY,
+                            fontWeight = BoardFontWeight.BLACK,
+                            fontSizeSp = 56f,
+                            yPct = 0.43f,
+                            textColorHex = config.theme.textHex,
+                        )
                     },
                 )
             },
@@ -198,7 +218,15 @@ private fun BoardTextTab(
             onValueChange = { txt ->
                 onUpdateConfig(
                     config.updateRoleText("body", txt) {
-                        BoardElement(id = "body", name = "Message", fontFamily = BoardFontFamily.SANS, fontWeight = BoardFontWeight.SEMIBOLD, fontSizeSp = 28f, yPct = 0.62f, textColorHex = config.theme.mutedHex)
+                        BoardElement(
+                            id = "body",
+                            name = "Message",
+                            fontFamily = BoardFontFamily.SANS,
+                            fontWeight = BoardFontWeight.SEMIBOLD,
+                            fontSizeSp = 28f,
+                            yPct = 0.61f,
+                            textColorHex = config.theme.mutedHex,
+                        )
                     },
                 )
             },
@@ -210,38 +238,60 @@ private fun BoardTextTab(
             modifier = Modifier.fillMaxWidth().testTag("cast_board_body_input"),
         )
         Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = config.badge,
-                onValueChange = { txt ->
-                    onUpdateConfig(
-                        config.updateRoleText("badge", txt.take(20)) {
-                            BoardElement(id = "badge", name = "Badge", fontFamily = BoardFontFamily.MONO, fontWeight = BoardFontWeight.BLACK, fontSizeSp = 17f, yPct = 0.22f, textColorHex = config.theme.accentHex, pillEnabled = true, pillColorHex = config.theme.accentHex)
-                        },
-                    )
-                },
-                label = { Text("Badge") },
-                singleLine = true,
-                modifier = Modifier.weight(0.45f).testTag("board_badge_input"),
-            )
-            OutlinedTextField(
-                value = config.footer,
-                onValueChange = { txt ->
-                    onUpdateConfig(
-                        config.updateRoleText("footer", txt.take(80)) {
-                            BoardElement(id = "footer", name = "Footer", fontFamily = BoardFontFamily.MONO, fontWeight = BoardFontWeight.MEDIUM, fontSizeSp = 18f, yPct = 0.88f, textColorHex = config.theme.mutedHex)
-                        },
-                    )
-                },
-                label = { Text("Footer") },
-                singleLine = true,
-                modifier = Modifier.weight(0.55f).testTag("board_footer_input"),
-            )
-        }
+        // Stacked full-width Badge & Footer fields so labels never clip on phone screens
+        OutlinedTextField(
+            value = config.badge,
+            onValueChange = { txt ->
+                onUpdateConfig(
+                    config.updateRoleText("badge", txt.take(24)) {
+                        BoardElement(
+                            id = "badge",
+                            name = "Badge",
+                            fontFamily = BoardFontFamily.MONO,
+                            fontWeight = BoardFontWeight.BLACK,
+                            fontSizeSp = 17f,
+                            yPct = 0.23f,
+                            textColorHex = config.theme.accentHex,
+                            pillEnabled = true,
+                            pillColorHex = config.theme.accentHex,
+                        )
+                    },
+                )
+            },
+            label = { Text("Top Badge Pill (optional)") },
+            placeholder = { Text("e.g. WELCOME, LIVE, BRB") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().testTag("board_badge_input"),
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = config.footer,
+            onValueChange = { txt ->
+                onUpdateConfig(
+                    config.updateRoleText("footer", txt.take(80)) {
+                        BoardElement(
+                            id = "footer",
+                            name = "Footer",
+                            fontFamily = BoardFontFamily.MONO,
+                            fontWeight = BoardFontWeight.MEDIUM,
+                            fontSizeSp = 18f,
+                            yPct = 0.87f,
+                            textColorHex = config.theme.mutedHex,
+                        )
+                    },
+                )
+            },
+            label = { Text("Bottom Footer Note (optional)") },
+            placeholder = { Text("e.g. LanCast Display") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().testTag("board_footer_input"),
+        )
     }
 
     if (selected != null && (selected.kind == BoardElementKind.TEXT || selected.kind == BoardElementKind.WIDGET)) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
         Spacer(Modifier.height(10.dp))
         Text("TYPOGRAPHY · ${selected.name.uppercase()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
@@ -252,7 +302,7 @@ private fun BoardTextTab(
                 FilterChip(
                     selected = selected.fontFamily == fam,
                     onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(fontFamily = fam) }) },
-                    label = { Text(fam.label) },
+                    label = { Text(fam.label, maxLines = 1) },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
@@ -260,7 +310,7 @@ private fun BoardTextTab(
                 FilterChip(
                     selected = selected.alignment == al,
                     onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(alignment = al) }) },
-                    label = { Text(al.label) },
+                    label = { Text(al.label, maxLines = 1) },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
@@ -271,7 +321,7 @@ private fun BoardTextTab(
                 FilterChip(
                     selected = selected.fontWeight == wt,
                     onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(fontWeight = wt) }) },
-                    label = { Text(wt.label) },
+                    label = { Text(wt.label, maxLines = 1) },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
@@ -321,7 +371,7 @@ private fun BoardStyleTab(
             FilterChip(
                 selected = config.aspectRatio == ar,
                 onClick = { onUpdateConfig(config.copy(aspectRatio = ar)) },
-                label = { Text(ar.label) },
+                label = { Text(ar.label, maxLines = 1) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
         }
@@ -329,18 +379,18 @@ private fun BoardStyleTab(
             FilterChip(
                 selected = config.displayMode == dm,
                 onClick = { onUpdateConfig(config.copy(displayMode = dm)) },
-                label = { Text(dm.label) },
+                label = { Text(dm.label, maxLines = 1) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
         }
         OutlinedButton(
             onClick = { onUpdateConfig(config.withInvertedColors()) },
             modifier = Modifier.heightIn(min = 48.dp).testTag("board_invert_colors_button"),
-        ) { Text(if (config.invertedColors) "Dark Mode" else "Invert Colors") }
+        ) { Text(if (config.invertedColors) "Dark Mode" else "Invert Colors", maxLines = 1) }
     }
 
     Spacer(Modifier.height(10.dp))
-    Text("COLOR PALETTE", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+    Text("CLASSIC COLOR PALETTE", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
     Spacer(Modifier.height(6.dp))
     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         BoardTheme.entries.forEach { theme ->
@@ -364,7 +414,7 @@ private fun BoardStyleTab(
                     Box(Modifier.size(14.dp).clip(CircleShape).background(accent), contentAlignment = Alignment.Center) {
                         if (sel) Icon(Icons.Filled.Check, contentDescription = null, tint = bg2, modifier = Modifier.size(10.dp))
                     }
-                    Text(theme.label, color = parseBoardHex(theme.textHex), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Text(theme.label, color = parseBoardHex(theme.textHex), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }
@@ -384,12 +434,12 @@ private fun BoardStyleTab(
                         onUpdateConfig(config.copy(background = config.background.copy(type = bt)))
                     }
                 },
-                label = { Text(bt.label) },
+                label = { Text(bt.label, maxLines = 1) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
         }
         OutlinedButton(onClick = onPickBackgroundImage, modifier = Modifier.heightIn(min = 48.dp).testTag("board_pick_bg_image_button")) {
-            Text(if (config.background.imagePath.isBlank()) "Pick Image" else "Change Image")
+            Text(if (config.background.imagePath.isBlank()) "Pick Image" else "Change Image", maxLines = 1)
         }
     }
 
@@ -402,6 +452,13 @@ private fun BoardStyleTab(
         )
     }
 
+    BoardToggleRow(
+        title = "Frosted glass surfaces",
+        subtitle = "Soft blur & translucent highlight on cards and pills",
+        checked = config.background.glassEnabled,
+        onCheckedChange = { onUpdateConfig(config.copy(background = config.background.copy(glassEnabled = it))) },
+    )
+    Spacer(Modifier.height(4.dp))
     Text("Subtle Film Grain (${(config.background.grainAmount * 100).roundToInt()}%)", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
     Slider(
         value = config.background.grainAmount,
@@ -435,7 +492,8 @@ private fun BoardStyleTab(
                 val active = selected.textColorHex.equals(hex, ignoreCase = true)
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(parseBoardHex(hex))
                         .border(if (active) 3.dp else 1.dp, if (active) cs.primary else Color.White.copy(alpha = 0.35f), CircleShape)
@@ -483,64 +541,175 @@ private fun BoardStyleTab(
 private fun BoardMotionTab(
     config: BoardConfig,
     onUpdateConfig: (BoardConfig) -> Unit,
+    onReplayIntro: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val selected = config.selectedElement()
 
-    Text("SCREEN TRANSITION (ON PUSH / SLIDE SWITCH)", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-    Spacer(Modifier.height(6.dp))
-    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BoardScreenTransition.entries.forEach { tr ->
-            FilterChip(
-                selected = config.transition == tr,
-                onClick = { onUpdateConfig(config.copy(transition = tr)) },
-                label = { Text(tr.label) },
-                modifier = Modifier.heightIn(min = 48.dp),
+    // Section 1: Opening / Entrance Animation
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = cs.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "1 · OPENING ANIMATION",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.primary,
+                fontWeight = FontWeight.Bold,
             )
-        }
-    }
-
-    if (selected != null) {
-        Spacer(Modifier.height(12.dp))
-        Text("ELEMENT ANIMATION · ${selected.name.uppercase()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-        Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BoardAnimation.entries.forEach { anim ->
-                FilterChip(
-                    selected = selected.animation == anim,
-                    onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(animation = anim) }) },
-                    label = { Text(anim.label) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            }
-        }
-
-        if (selected.animation == BoardAnimation.MARQUEE) {
-            Spacer(Modifier.height(10.dp))
-            Text("MARQUEE TICKER SETTINGS", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MarqueeDirection.entries.forEach { dir ->
+            Text(
+                text = "Plays once when the board opens or switches slides",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Screen Transition", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BoardScreenTransition.entries.forEach { tr ->
                     FilterChip(
-                        selected = selected.marqueeDirection == dir,
-                        onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(marqueeDirection = dir) }) },
-                        label = { Text("Scroll ${dir.label}") },
+                        selected = config.transition == tr,
+                        onClick = {
+                            onUpdateConfig(config.copy(transition = tr))
+                            onReplayIntro()
+                        },
+                        label = { Text(tr.label, maxLines = 1) },
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
             }
-            Text("Loop Duration (${selected.marqueeSpeedSec.roundToInt()}s — lower is faster)", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            Slider(
-                value = selected.marqueeSpeedSec,
-                onValueChange = { s -> onUpdateConfig(config.updateElement(selected.id) { it.copy(marqueeSpeedSec = s) }) },
-                valueRange = 4f..36f,
+
+            if (selected != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Entrance · ${selected.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurface,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BoardOpenAnimation.entries.forEach { open ->
+                        FilterChip(
+                            selected = selected.openAnimation == open,
+                            onClick = {
+                                onUpdateConfig(config.updateElement(selected.id) { it.withDualAnimation(open = open) })
+                                onReplayIntro()
+                            },
+                            label = { Text(open.label, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
+    // Section 2: Continuous Looping Background & Text Animation
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = cs.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "2 · LOOPING ANIMATION",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.primary,
+                fontWeight = FontWeight.Bold,
             )
-            Text("Gap Between Loops (${(selected.marqueeGapPct * 100).roundToInt()}%)", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            Slider(
-                value = selected.marqueeGapPct,
-                onValueChange = { g -> onUpdateConfig(config.updateElement(selected.id) { it.copy(marqueeGapPct = g) }) },
-                valueRange = 0.08f..0.60f,
+            Text(
+                text = "Runs smoothly on loop in the background and on text",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
             )
+            Spacer(Modifier.height(8.dp))
+            Text("Background Motion", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BoardBgAnimation.entries.forEach { bgAnim ->
+                    FilterChip(
+                        selected = config.background.loopAnimation == bgAnim,
+                        onClick = {
+                            onUpdateConfig(
+                                config.copy(
+                                    background = config.background.copy(
+                                        loopAnimation = bgAnim,
+                                        glassEnabled = if (bgAnim == BoardBgAnimation.MOVING_BLURS) true else config.background.glassEnabled,
+                                    ),
+                                ),
+                            )
+                        },
+                        label = { Text(bgAnim.label, maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("board_bg_anim_${bgAnim.name.lowercase()}"),
+                    )
+                }
+            }
+
+            if (selected != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Text / Element Loop · ${selected.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurface,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BoardLoopTextAnimation.entries.forEach { loop ->
+                        FilterChip(
+                            selected = selected.loopTextAnimation == loop,
+                            onClick = { onUpdateConfig(config.updateElement(selected.id) { it.withDualAnimation(loop = loop) }) },
+                            label = { Text(loop.label, maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("board_loop_anim_${loop.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Loop Speed (${String.format("%.1f", config.background.motionSpeed)}×)",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+            )
+            Slider(
+                value = config.background.motionSpeed,
+                onValueChange = { sp -> onUpdateConfig(config.copy(background = config.background.copy(motionSpeed = sp))) },
+                valueRange = 0.4f..2.2f,
+            )
+
+            if (selected != null && selected.loopTextAnimation == BoardLoopTextAnimation.MARQUEE) {
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
+                Spacer(Modifier.height(8.dp))
+                Text("MARQUEE TICKER SETTINGS", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MarqueeDirection.entries.forEach { dir ->
+                        FilterChip(
+                            selected = selected.marqueeDirection == dir,
+                            onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(marqueeDirection = dir) }) },
+                            label = { Text("Scroll ${dir.label}", maxLines = 1) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+                Text("Scroll Duration (${selected.marqueeSpeedSec.roundToInt()}s — lower is faster)", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Slider(
+                    value = selected.marqueeSpeedSec,
+                    onValueChange = { s -> onUpdateConfig(config.updateElement(selected.id) { it.copy(marqueeSpeedSec = s) }) },
+                    valueRange = 4f..36f,
+                )
+                Text("Gap Between Loops (${(selected.marqueeGapPct * 100).roundToInt()}%)", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Slider(
+                    value = selected.marqueeGapPct,
+                    onValueChange = { g -> onUpdateConfig(config.updateElement(selected.id) { it.copy(marqueeGapPct = g) }) },
+                    valueRange = 0.08f..0.60f,
+                )
+            }
         }
     }
 }
