@@ -1,4 +1,4 @@
-2719d603fd9fb972588ece9ff3e5a0a469f23bef95f5d0ae0d019bd531ee2fd0  LanCast-v7.0-arm64-v8a-debug.apk
-35a77312e8c42ba577fc7ad8ee4778d34b43c180f23a1673ad2ecaf42dfa1bb3  LanCast-v7.0-armeabi-v7a-debug.apk
-0e043cb14ccf6b5a2c717b48779fe9954bcd3cbc1ccf44161d1bf65b9c802e5a  LanCast-v7.0-x86_64-debug.apk
-49deb66d85211d722a96900ec372f910f1fd901804708c2cb877bb7abed3c6d5  LanCast-v7.0-universal-debug.apk
+015b793697e95b8c6a1656a7471980899a9d8fba986e4e0206d67ecc89847420  LanCast-v13.0-beta-arm64-v8a-debug.apk
+38388487245944bd5bfe876c30b5c412515d64256dddd71d5d50c8ae5e521b75  LanCast-v13.0-beta-armeabi-v7a-debug.apk
+b79f0734d63de69bb3ec69613cebc2cfd252fbf0f1f705bd1e3103c637373855  LanCast-v13.0-beta-x86_64-debug.apk
+d2f5a9cef9620fc608637a258da90712083dc521cb7879b2f72d0c5c0653aa25  LanCast-v13.0-beta-universal-debug.apk

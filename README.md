@@ -12,7 +12,7 @@
 <p>No cloud accounts, no trackers, no Google Play Services. Stop sharing and the local server shuts right down.</p>
 
 <p>
-<a href="releases/"><img src="https://img.shields.io/badge/version-v11.0-01E1A4?style=flat-square&labelColor=043730" alt="Version v11.0"></a>
+<a href="releases/"><img src="https://img.shields.io/badge/version-v13.0--beta-01E1A4?style=flat-square&labelColor=043730" alt="Version v13.0-beta"></a>
 <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024–37)-043730?style=flat-square" alt="Android 7.0+">
 <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-019D75?style=flat-square&labelColor=043730" alt="Kotlin & Jetpack Compose">
 <a href="LICENSE"><img src="https://img.shields.io/badge/GPL--3.0-only-01E1A4?style=flat-square&labelColor=043730" alt="GPL-3.0-only"></a>
