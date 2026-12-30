@@ -609,6 +609,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     let currentCastKey = '';
     let currentCastProxyUrl = '';
     let currentCastDirectUrl = '';
+    let currentCastIsHls = false;
     let castFallbackTried = false;
     let castFrameWatchTimer = null;
     let rtcConnectTimer = null;
@@ -1198,19 +1199,32 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       }
     };
 
+    async function probeFailedVideoUrl(url) {
+      if (!url) return '';
+      try {
+        const res = await fetch(url, { method: 'GET', headers: { 'Range': 'bytes=0-15' }, cache: 'no-store' });
+        const ct = res.headers.get('content-type') || '?';
+        rxLog('WARN', 'VIDEO', 'Error probe HTTP ' + res.status + ' ct=' + ct + ' url=' + url.slice(0, 100));
+        return res.status === 200 || res.status === 206 ? ('ct=' + ct) : ('HTTP ' + res.status);
+      } catch (e) {
+        rxLog('WARN', 'VIDEO', 'Error probe blocked/network: ' + ((e && e.message) || e));
+        return '';
+      }
+    }
+
     function tryCastFallbackOrReport(reason) {
       if (currentMode === 'CASTING' && !castFallbackTried && currentCastDirectUrl && currentCastDirectUrl !== currentCastUrl) {
         castFallbackTried = true;
         rxLog('WARN', 'CAST', 'Proxy failed (' + reason + '), trying direct URL fallback');
         showBanner('Retrying stream directly…');
-        loadCastSource(currentCastDirectUrl, currentCastDirectUrl, false);
+        loadCastSource(currentCastDirectUrl, currentCastDirectUrl, currentCastIsHls);
         return;
       }
       if (currentMode === 'CASTING' && !castFallbackTried && currentCastProxyUrl && currentCastProxyUrl !== currentCastUrl) {
         castFallbackTried = true;
         rxLog('WARN', 'CAST', 'Direct failed (' + reason + '), trying local proxy fallback');
         showBanner('Retrying via phone proxy…');
-        loadCastSource(currentCastProxyUrl, currentCastDirectUrl, false);
+        loadCastSource(currentCastProxyUrl, currentCastDirectUrl, currentCastIsHls);
         return;
       }
       reportCastFailure(reason);
@@ -1234,8 +1248,14 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       const me = castVideo.error;
       const code = me ? me.code : -1;
       const emsg = me && me.message ? me.message : '';
-      rxLog('ERROR', 'VIDEO', 'MediaError code=' + code + ' msg=' + emsg + ' rs=' + castVideo.readyState + ' ns=' + castVideo.networkState);
-      tryCastFallbackOrReport('Stream failed to decode (code ' + code + ') — checking backup');
+      const failedUrl = currentCastUrl;
+      rxLog('ERROR', 'VIDEO', 'MediaError code=' + code + ' msg=' + emsg + ' rs=' + castVideo.readyState + ' ns=' + castVideo.networkState + ' src=' + (failedUrl || '').slice(0, 100));
+      probeFailedVideoUrl(failedUrl).then((hint) => {
+        if (currentCastUrl !== failedUrl || currentMode !== 'CASTING') return;
+        const suffix = hint ? (' [' + hint + ']') : '';
+        const label = castFallbackTried ? ('Playback failed (code ' + code + ')' + suffix) : ('Stream failed to decode (code ' + code + ')' + suffix + ' — trying backup');
+        tryCastFallbackOrReport(label);
+      });
     });
     castVideo.addEventListener('playing', () => {
       showBanner('');
@@ -1326,9 +1346,10 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       const normalizedProxy = appendAuthToken(url || '');
       currentCastProxyUrl = normalizedProxy;
       currentCastDirectUrl = directUrl || '';
+      currentCastIsHls = !!isHls;
       currentCastKey = 'VIDEO|' + normalizedProxy + '|' + currentCastDirectUrl;
       castFallbackTried = false;
-      loadCastSource(normalizedProxy || currentCastDirectUrl, currentCastDirectUrl, isHls);
+      loadCastSource(normalizedProxy || currentCastDirectUrl, currentCastDirectUrl, currentCastIsHls);
     }
 
 ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}

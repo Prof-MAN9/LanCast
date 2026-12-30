@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -276,9 +277,11 @@ class LanStreamServer(
     private var healthState: ServerHealthState = ServerHealthState.OFFLINE
 
     private val proxyClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -970,7 +973,10 @@ class LanStreamServer(
                     val end = if (bytes.isNotEmpty() && prev == '\r'.code) bytes.size - 1 else bytes.size
                     return String(bytes, 0, end, StandardCharsets.US_ASCII)
                 }
-                if (lineBuf.size() > 8192) return null
+                if (lineBuf.size() > 32768) {
+                    DiagnosticLogger.logApp("WARN", "HTTP", "Dropped oversized request/header line (>32KB)")
+                    return null
+                }
                 lineBuf.write(b)
                 prev = b
             }
@@ -1357,6 +1363,7 @@ class LanStreamServer(
                 }
                 "/api/proxy" -> {
                     if (securityConfig.isLockActive && !isAuthorized(headers, params)) {
+                        DiagnosticLogger.logApp("WARN", "PROXY", "Rejected unauthorized /api/proxy request from $remoteIp")
                         writeResponse(output, 401, "Unauthorized", "text/plain", "PIN required".toByteArray())
                     } else {
                         val targetUrl = params["url"].orEmpty()
@@ -1656,8 +1663,9 @@ class LanStreamServer(
                 }
                 "stream_error" -> {
                     val reason = json.optString("reason")
+                    val errUrl = json.optString("url").take(120)
                     logEvent("WARN", "CAST", "Receiver playback error: $reason")
-                    DiagnosticLogger.logReceiver(wsClient.clientId, "ERROR", "CAST", reason)
+                    DiagnosticLogger.logReceiver(wsClient.clientId, "ERROR", "CAST", "$reason${if (errUrl.isNotBlank()) " url=$errUrl" else ""}")
                     _castErrorSignal.value = System.currentTimeMillis()
                 }
                 "client_log" -> {
@@ -1804,18 +1812,18 @@ class LanStreamServer(
         output: OutputStream,
     ) {
         if (!targetUrl.startsWith("http://", ignoreCase = true) && !targetUrl.startsWith("https://", ignoreCase = true)) {
+            DiagnosticLogger.logApp("WARN", "PROXY", "Invalid proxy target URL: ${targetUrl.take(80)}")
             writeResponse(output, 400, "Bad Request", "text/plain", "Invalid URL parameter".toByteArray())
             return
         }
 
         val chromeDesktopUa =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         val androidMobileUa =
-            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         val targetHost = extractHostLower(targetUrl)
         val refererHost = refererHeader?.let { extractHostLower(it) }
-        // Only send explicit Referer if it actually came from a different page/origin (never fake self-pointing CDN headers!)
         val safeExternalReferer = refererHeader?.takeIf {
             it.isNotBlank() && (refererHost == null || targetHost == null || refererHost != targetHost)
         }
@@ -1825,24 +1833,24 @@ class LanStreamServer(
             targetUrl.contains("/videoplayback", ignoreCase = true)
 
         val profiles = buildList {
-            // 1) Explicit external page referer + preferred UA (when extracted from an HTML page or |Referer=...)
             if (!safeExternalReferer.isNullOrBlank()) {
                 add(ProxyHeaderProfile("ext-ref", preferredUa, safeExternalReferer, deriveOrigin(safeExternalReferer)))
             }
-            // 2) Clean direct profile (NO Referer / NO Origin) — best match for yt-dlp, CloudFront, S3, R2, direct MP4
+            // Clean direct profile (NO Referer / NO Origin) — best match for yt-dlp, CloudFront, S3, R2, direct MP4
             add(ProxyHeaderProfile("clean-ua", preferredUa, null, null))
-            // 3) YouTube origin profile for googlevideo / videoplayback retries
             if (isGoogleVideo) {
+                if (!detectedYtUa.isNullOrBlank() && detectedYtUa != preferredUa) {
+                    add(ProxyHeaderProfile("yt-client-ua", detectedYtUa, null, null))
+                }
                 add(
                     ProxyHeaderProfile(
                         name = "yt-origin",
-                        userAgent = detectedYtUa ?: chromeDesktopUa,
+                        userAgent = chromeDesktopUa,
                         referer = "https://www.youtube.com/",
                         origin = "https://www.youtube.com",
                     ),
                 )
             }
-            // 4) Fallback mobile UA without Referer/Origin
             if (preferredUa != androidMobileUa) {
                 add(ProxyHeaderProfile("mobile-clean", androidMobileUa, null, null))
             }
@@ -1850,7 +1858,9 @@ class LanStreamServer(
 
         var lastError: Exception? = null
         var lastFailedCode = 502
+        var lastErrorBody = ""
         var headersSentToClient = false
+        var activeRangeHeader = rangeHeader
 
         for ((idx, profile) in profiles.withIndex()) {
             val isLast = idx == profiles.lastIndex
@@ -1862,7 +1872,7 @@ class LanStreamServer(
                     .header("Accept", "*/*")
                 if (!profile.referer.isNullOrBlank()) reqBuilder.header("Referer", profile.referer)
                 if (!profile.origin.isNullOrBlank()) reqBuilder.header("Origin", profile.origin)
-                if (!rangeHeader.isNullOrBlank()) reqBuilder.header("Range", rangeHeader)
+                if (!activeRangeHeader.isNullOrBlank()) reqBuilder.header("Range", activeRangeHeader)
                 if (isHead) reqBuilder.head()
 
                 val tStartMs = System.currentTimeMillis()
@@ -1870,30 +1880,47 @@ class LanStreamServer(
                     val ttfbMs = System.currentTimeMillis() - tStartMs
                     lastFailedCode = resp.code
 
-                    val shouldRetryProfile = !isLast && (
-                        resp.code in listOf(400, 401, 403, 502, 503, 504)
-                        )
-                    if (shouldRetryProfile) {
-                        DiagnosticLogger.logApp(
-                            "WARN",
-                            "PROXY",
-                            "Profile=${profile.name} HTTP ${resp.code} (${ttfbMs}ms) retrying next · ${targetUrl.take(110)}",
-                        )
-                        if (resp.code >= 500) Thread.sleep(200L * (idx + 1))
-                        return@use
-                    }
-
                     val rawContentType = resp.header("Content-Type") ?: ""
                     val contentType = normalizeProxyMimeType(targetUrl, rawContentType)
                     val isHlsPlaylist = !isHead && (
                         targetUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true) ||
                             contentType.contains("mpegurl", ignoreCase = true)
                         )
+                    val looksLikeTextError = !isHlsPlaylist && !isHead &&
+                        (resp.isSuccessful || resp.code == 206) &&
+                        (rawContentType.startsWith("text/", true) || rawContentType.contains("json", true) || rawContentType.contains("xml", true))
+
+                    if (resp.code == 416 && !activeRangeHeader.isNullOrBlank() && !isLast) {
+                        DiagnosticLogger.logApp("WARN", "PROXY", "HTTP 416 on range=$activeRangeHeader; retrying without Range")
+                        activeRangeHeader = null
+                        return@use
+                    }
+
+                    val shouldRetryProfile = !isLast && (
+                        resp.code in listOf(400, 401, 403, 404, 410, 429, 502, 503, 504) || looksLikeTextError
+                        )
+                    if (shouldRetryProfile) {
+                        val snippet = if (!isHead) {
+                            runCatching { resp.peekBody(200).string().replace(Regex("\\s+"), " ").trim().take(120) }.getOrDefault("")
+                        } else ""
+                        lastErrorBody = snippet
+                        DiagnosticLogger.logApp(
+                            "WARN",
+                            "PROXY",
+                            "Profile=${profile.name} HTTP ${resp.code} ct=$rawContentType (${ttfbMs}ms) retrying next${if (snippet.isNotEmpty()) " body=$snippet" else ""} · ${targetUrl.take(90)}",
+                        )
+                        if (resp.code >= 500 || resp.code == 429) Thread.sleep(200L * (idx + 1))
+                        return@use
+                    }
+
+                    if (!resp.isSuccessful && resp.code != 206 && !isHead) {
+                        lastErrorBody = runCatching { resp.peekBody(240).string().replace(Regex("\\s+"), " ").trim().take(160) }.getOrDefault("")
+                    }
 
                     DiagnosticLogger.logApp(
                         if (resp.isSuccessful || resp.code == 206) "INFO" else "WARN",
                         "PROXY",
-                        "${if (isHead) "HEAD" else "GET"} ${resp.code} (${ttfbMs}ms) profile=${profile.name} type=$contentType len=${resp.header("Content-Length") ?: "?"} range=${rangeHeader ?: "none"} ${targetUrl.take(110)}",
+                        "${if (isHead) "HEAD" else "GET"} ${resp.code} (${ttfbMs}ms) profile=${profile.name} type=$contentType len=${resp.header("Content-Length") ?: "?"} range=${activeRangeHeader ?: "none"}${if (lastErrorBody.isNotEmpty() && !resp.isSuccessful && resp.code != 206) " body=$lastErrorBody" else ""} ${targetUrl.take(100)}",
                     )
 
                     if (isHlsPlaylist && resp.isSuccessful) {
@@ -1907,6 +1934,7 @@ class LanStreamServer(
 
                     val statusText = resp.message.ifBlank { if (resp.code == 206) "Partial Content" else "OK" }
                     val contentEncoding = resp.header("Content-Encoding").orEmpty()
+                    val acceptRanges = resp.header("Accept-Ranges")
                     val sb = StringBuilder()
                     sb.append("HTTP/1.1 ${resp.code} $statusText\r\n")
                     sb.append("Content-Type: $contentType\r\n")
@@ -1914,7 +1942,11 @@ class LanStreamServer(
                     sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n")
                     sb.append("Cross-Origin-Resource-Policy: cross-origin\r\n")
                     sb.append("Cache-Control: no-store\r\n")
-                    sb.append("Accept-Ranges: ${resp.header("Accept-Ranges") ?: "bytes"}\r\n")
+                    if (!acceptRanges.isNullOrBlank()) {
+                        sb.append("Accept-Ranges: $acceptRanges\r\n")
+                    } else if (resp.code == 206 || resp.header("Content-Range") != null) {
+                        sb.append("Accept-Ranges: bytes\r\n")
+                    }
                     resp.header("Content-Range")?.let { sb.append("Content-Range: $it\r\n") }
                     if (contentEncoding.isBlank() || contentEncoding.equals("identity", true)) {
                         resp.header("Content-Length")?.let { sb.append("Content-Length: $it\r\n") }
@@ -1936,7 +1968,9 @@ class LanStreamServer(
                                 bytesCopied += read
                                 if (bytesCopied <= 262_144L) output.flush()
                             } catch (_: IOException) {
-                                // Client aborted Range probe / closed socket — stop immediately, do NOT retry upstream!
+                                if (bytesCopied < 16_384L) {
+                                    DiagnosticLogger.logApp("INFO", "PROXY", "Client closed early after ${bytesCopied}B (range=${activeRangeHeader ?: "none"})")
+                                }
                                 return
                             }
                         }
@@ -1961,17 +1995,19 @@ class LanStreamServer(
             } catch (e: Exception) {
                 if (headersSentToClient) return
                 lastError = e
+                DiagnosticLogger.logApp("ERROR", "PROXY", "Unexpected error profile=${profile.name}: ${e.javaClass.simpleName}: ${e.message}")
                 break
             }
         }
 
         if (!headersSentToClient) {
+            val detail = lastErrorBody.ifBlank { lastError?.message ?: "Upstream rejected request" }
             writeResponse(
                 output,
                 if (lastFailedCode in 400..599) lastFailedCode else 502,
                 if (lastFailedCode == 403) "Forbidden" else "Bad Gateway",
                 "text/plain",
-                "Proxy error (HTTP $lastFailedCode): ${lastError?.message ?: "Upstream rejected request"}".toByteArray(StandardCharsets.UTF_8),
+                "Proxy error (HTTP $lastFailedCode): $detail".toByteArray(StandardCharsets.UTF_8),
             )
         }
     }
@@ -1997,15 +2033,15 @@ class LanStreamServer(
         } ?: return null
         return when {
             cVal.startsWith("ANDROID_VR") ->
-                "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             cVal.startsWith("ANDROID") ->
-                "com.google.android.youtube/19.29.37 (Linux; U; Android 11) gzip"
+                "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
             cVal.startsWith("IOS") ->
-                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             cVal.startsWith("TVHTML5") ->
-                "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/7.0 TV Safari/537.36"
+                "Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/8.0 TV Safari/537.36"
             cVal.startsWith("MWEB") ->
-                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
             else -> null
         }
     }

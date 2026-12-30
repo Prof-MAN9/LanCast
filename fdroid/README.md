@@ -1,28 +1,37 @@
 # Submitting LanCast to F-Droid
 
-This project cannot be submitted to F-Droid automatically from AI Studio because F-Droid submissions require a signed-in GitLab account and a Merge Request against `fdroid/fdroiddata`. The metadata templates in this folder and `fastlane/metadata/android/en-US/` are ready for you to finalize.
+This project cannot be submitted to F-Droid automatically because submissions require a GitLab account and a Merge Request against `fdroid/fdroiddata`. The repository licensing, Gradle setup, and Fastlane metadata in `fastlane/metadata/android/en-US/` are prepared below.
 
-## Current Blockers to Resolve Before Submission
+## Completed
 
-1. **Open-source license & public repository**:
-   - Add a `LICENSE` file (e.g., GPL-3.0-only, Apache-2.0, or MIT) to the repository root.
-   - Replace `License: Unknown` and all `YOUR_USERNAME/YOUR_REPO` URLs in `fdroid/com.aistudio.lancast.xktqvb.yml` with your real GitHub repository URL and tag (e.g., `v8.0`).
-2. **`com.google.gms.google-services` Gradle plugin**:
-   - `app/build.gradle.kts` currently applies the `google-services` plugin (`MissingGoogleServicesStrategy.WARN`). Even without Firebase dependencies enabled, F-Droid reviewers generally flag the proprietary Google Services plugin and ask to remove it (or gate it behind a FOSS flavor).
-3. **`youtubedl-android` prebuilt binaries**:
-   - `io.github.junkfood02.youtubedl-android:library:0.18.1` bundles prebuilt Python/native `.so` archives and `yt-dlp`. F-Droid's Inclusion Policy rejects prebuilt binaries that are not compiled from source during the F-Droid build.
-   - Options: either replace it with a FOSS build step from source (or a F-Droid-approved recipe), or offer a separate FOSS flavor without embedded `yt-dlp`.
-4. **Release signing & `dependenciesInfo`**:
-   - Ensure `dependenciesInfo { includeInApk = false }` stays set in `app/build.gradle.kts` (already configured) so APK builds do not embed Google Play dependency metadata.
-   - Tag the exact commit for `versionCode = 8` / `versionName = "8.0"`.
+1. **Open-source license**: Added GNU GPL v3.0 (`LICENSE`) at the repository root (`GPL-3.0-only`).
+2. **Removed proprietary plugins & dependency references**:
+   - Removed `com.google.gms.google-services`, `com.google.android.libraries.mapsplatform.secrets-gradle-plugin`, and unused KSP plugin declarations.
+   - Removed commented-out Firebase, Play Services, Google ID, Credentials, and App Check references from `app/build.gradle.kts` and `gradle/libs.versions.toml`, plus `googleServices.missing.passthrough` from `gradle.properties`.
+   - Disabled Play dependency metadata in both APKs and bundles (`dependenciesInfo { includeInApk = false; includeInBundle = false }`).
+3. **Standard FOSS repositories**: Restricted `google()` in `settings.gradle.kts` to `com.android.*` and `androidx.*` groups only; all remaining dependencies resolve from `mavenCentral()`.
+4. **Fastlane metadata**: `fastlane/metadata/android/en-US/` contains `title.txt`, `short_description.txt`, `full_description.txt`, and `changelogs/11.txt`.
+
+## Remaining Items Before Opening an F-Droid Merge Request
+
+1. **Public repository & release tag**:
+   - Replace `YOUR_USERNAME/YOUR_REPO` in `fdroid/com.aistudio.lancast.xktqvb.yml` with your public Git repository URL and push tag `v11.0` matching `versionCode = 11` / `versionName = "11.0"`.
+2. **`youtubedl-android` prebuilt native binaries**:
+   - `io.github.junkfood02.youtubedl-android:library:0.18.1` is open-source (GPL-3.0), **but** the Maven artifact bundles prebuilt Python/native `.so` binaries and `yt-dlp`. F-Droid's Inclusion Policy rejects prebuilt binaries that are not compiled from source during the F-Droid build.
+   - Options: compile the native binaries from source via F-Droid `build:` commands, or add a separate `foss` flavor without embedded `yt-dlp`.
+3. **Self-updating `yt-dlp` script & optional CDN fallback**:
+   - Settings includes a toggleable weekly `yt-dlp` self-updater (`Auto-update yt-dlp weekly`) that downloads the latest upstream `yt-dlp` Python zipapp; F-Droid prefers updates to be disabled/removed in store builds (`UpstreamNonFree` / self-update policy).
+   - `netlify_receiver.html` loads `hls.js` from `cdn.jsdelivr.net` as an optional HLS fallback when browsers lack native HLS playback.
+4. **Committed APK binaries in `releases/`**:
+   - F-Droid flags prebuilt `.apk` files checked into source control; consider moving release APKs to GitHub Releases or excluding `releases/` from the tagged F-Droid branch.
 
 ## Submission Steps
 
-1. Resolve the blockers above and push the tagged release (e.g., `v8.0`) to your public Git repository.
+1. Resolve the remaining items above and push the tagged release (`v11.0`) to your public Git repository.
 2. Fork [fdroid/fdroiddata](https://gitlab.com/fdroid/fdroiddata) on GitLab.
 3. Copy `fdroid/com.aistudio.lancast.xktqvb.yml` into `metadata/com.aistudio.lancast.xktqvb.yml` in your fork.
-4. Run F-Droid's linter/build tools locally if available:
+4. Run F-Droid's linter and build verification locally:
    - `fdroid lint com.aistudio.lancast.xktqvb`
    - `fdroid build --all com.aistudio.lancast.xktqvb`
 5. Open a Merge Request on `fdroid/fdroiddata` titled `New App: LanCast`.
-6. Once accepted, F-Droid will pull the app title, descriptions, and changelog from `fastlane/metadata/android/en-US/`. You can also add screenshots under `fastlane/metadata/android/en-US/images/phoneScreenshots/`.
+6. Once accepted, F-Droid will pull the app title, descriptions, and changelogs from `fastlane/metadata/android/en-US/`. You can also add screenshots under `fastlane/metadata/android/en-US/images/phoneScreenshots/`.

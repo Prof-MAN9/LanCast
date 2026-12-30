@@ -1,0 +1,4 @@
+* Hardened YouTube/yt-dlp stream selection with live HTTP range probing and per-stream failover headers.
+* Improved local HTTP/1.1 proxy reliability and diagnostic error reporting (including HTTPS mixed-content guidance).
+* Added weekly yt-dlp auto-update option with a toggle and manual update button in Settings.
+* Removed proprietary Google Services and Secrets Gradle plugins, added GPL-3.0 license, and restricted Gradle repositories for F-Droid readiness.

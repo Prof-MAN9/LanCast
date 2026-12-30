@@ -768,6 +768,7 @@
       let currentCastKey = '';
       let currentCastProxyUrl = '';
       let currentCastDirectUrl = '';
+      let currentCastIsHls = false;
       let castFallbackTried = false;
       let hlsInstance = null;
       let hlsLoadPromise = null;
@@ -1410,14 +1411,33 @@
         return hlsLoadPromise;
       }
 
+      async function probeFailedVideoUrl(url) {
+        if (!url) return '';
+        try {
+          const res = await fetch(url, { method: 'GET', headers: { 'Range': 'bytes=0-15' }, cache: 'no-store' });
+          const ct = res.headers.get('content-type') || '?';
+          rxLog('WARN', 'VIDEO', 'Error probe HTTP ' + res.status + ' ct=' + ct + ' url=' + url.slice(0, 100));
+          return res.status === 200 || res.status === 206 ? ('ct=' + ct) : ('HTTP ' + res.status);
+        } catch (e) {
+          rxLog('WARN', 'VIDEO', 'Error probe blocked/network: ' + ((e && e.message) || e));
+          return '';
+        }
+      }
+
       function tryCastFallbackOrReport(reason) {
         if (currentMode === 'CASTING' && !castFallbackTried) {
           const alt = (currentCastUrl === currentCastDirectUrl) ? currentCastProxyUrl : currentCastDirectUrl;
           if (alt && alt !== currentCastUrl) {
+            if (location.protocol === 'https:' && alt.toLowerCase().startsWith('http://')) {
+              const localWatch = activeBase ? (activeBase + '/watch') : 'the phone /watch link';
+              rxLog('WARN', 'CAST', 'Skipped HTTP proxy fallback on HTTPS page (Mixed Content blocked)');
+              reportCastFailure('Stream blocked by browser HTTPS — open ' + localWatch + ' for this video');
+              return;
+            }
             castFallbackTried = true;
             rxLog('WARN', 'CAST', 'Primary failed (' + reason + '), trying fallback source');
             showBanner('Retrying stream via alternate source…');
-            loadCastSource(alt, currentCastDirectUrl, false);
+            loadCastSource(alt, currentCastDirectUrl, currentCastIsHls);
             return;
           }
         }
@@ -1441,8 +1461,14 @@
         const me = castVideo.error;
         const code = me ? me.code : -1;
         const emsg = me && me.message ? me.message : '';
-        rxLog('ERROR', 'VIDEO', 'MediaError code=' + code + ' msg=' + emsg + ' rs=' + castVideo.readyState + ' ns=' + castVideo.networkState);
-        tryCastFallbackOrReport('Stream failed to decode (code ' + code + ') — checking backup');
+        const failedUrl = currentCastUrl;
+        rxLog('ERROR', 'VIDEO', 'MediaError code=' + code + ' msg=' + emsg + ' rs=' + castVideo.readyState + ' ns=' + castVideo.networkState + ' src=' + (failedUrl || '').slice(0, 100));
+        probeFailedVideoUrl(failedUrl).then((hint) => {
+          if (currentCastUrl !== failedUrl || currentMode !== 'CASTING') return;
+          const suffix = hint ? (' [' + hint + ']') : '';
+          const label = castFallbackTried ? ('Playback failed (code ' + code + ')' + suffix) : ('Stream failed to decode (code ' + code + ')' + suffix + ' — trying backup');
+          tryCastFallbackOrReport(label);
+        });
       });
       castVideo.addEventListener('playing', () => {
         showBanner('');
@@ -1551,6 +1577,7 @@
         const directFull = directUrl || '';
         currentCastProxyUrl = proxyFull;
         currentCastDirectUrl = directFull;
+        currentCastIsHls = !!isHls;
         currentCastKey = 'VIDEO|' + proxyFull + '|' + directFull;
         castFallbackTried = false;
 
@@ -1562,7 +1589,7 @@
         if (primaryUrl === directFull && proxyIsHttp && hasHttpsDirect) {
           rxLog('INFO', 'CAST', 'HTTPS receiver preferring direct HTTPS stream to avoid mixed content');
         }
-        loadCastSource(primaryUrl, directFull, isHls);
+        loadCastSource(primaryUrl, directFull, currentCastIsHls);
       }
 
       let boardTickTimer = null;

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 96" role="img" aria-label="LanCast">
+  <g transform="translate(8, 4) scale(0.88)">
+    <g transform="translate(50 50) scale(1.22) translate(-50 -50)">
+      <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="65" cy="41" r="6.6" fill="#01E1A4"/>
+      <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+      <path d="M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+    </g>
+  </g>
+  <text x="116" y="65" font-family="'Space Grotesk', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="52" font-weight="700" letter-spacing="-1.5" fill="#E8FFF8">Lan<tspan fill="#01E1A4">Cast</tspan></text>
+</svg>

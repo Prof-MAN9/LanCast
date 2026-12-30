@@ -455,6 +455,8 @@ private fun ActiveModeContent(
                 onToggleKeepScreenAwake = { viewModel.toggleKeepScreenAwake() },
                 onToggleDefaultLoop = { viewModel.toggleCastLoop() },
                 onSelectDefaultSpeed = { viewModel.setCastPlaybackSpeed(it) },
+                onToggleYtDlpAutoUpdate = { viewModel.toggleYtDlpAutoUpdate() },
+                onUpdateYtDlpNow = { viewModel.checkYtDlpUpdateNow() },
                 onMessage = { viewModel.showMessage(it) },
             )
         }

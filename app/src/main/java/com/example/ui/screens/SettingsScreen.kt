@@ -111,6 +111,8 @@ fun SettingsScreen(
     onToggleKeepScreenAwake: () -> Unit,
     onToggleDefaultLoop: () -> Unit,
     onSelectDefaultSpeed: (Float) -> Unit,
+    onToggleYtDlpAutoUpdate: () -> Unit,
+    onUpdateYtDlpNow: () -> Unit,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -872,6 +874,46 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("yt-dlp Engine", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    Text(
+                        text = state.ytDlpVersion.ifBlank { "Bundled (checks weekly)" },
+                        fontFamily = JetBrainsMono,
+                        fontSize = 12.sp,
+                        color = cs.onSurface,
+                        modifier = Modifier.testTag("settings_ytdlp_version_text"),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                SwitchSettingRow(
+                    title = "Auto-update yt-dlp weekly",
+                    subtitle = "Checks for newer extractor releases on startup every 7 days",
+                    checked = state.ytDlpAutoUpdate,
+                    onToggle = onToggleYtDlpAutoUpdate,
+                    testTag = "settings_ytdlp_autoupdate_switch",
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onUpdateYtDlpNow,
+                    enabled = !state.ytDlpUpdating,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_ytdlp_update_button"),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_restart),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (state.ytDlpUpdating) "Updating yt-dlp…" else "Update yt-dlp Now", maxLines = 1)
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = deviceLabel,
                     fontFamily = JetBrainsMono,

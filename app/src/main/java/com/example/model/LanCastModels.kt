@@ -274,6 +274,8 @@ data class StreamCandidate(
     val format: String,
     val isHls: Boolean,
     val failed: Boolean = false,
+    val refererUrl: String? = null,
+    val userAgent: String? = null,
 )
 
 data class ExtractedMedia(
@@ -420,4 +422,8 @@ data class BroadcastUiState(
     val boardInstantSync: Boolean = false,
     val boardSlideQueue: List<BoardPreset> = emptyList(),
     val activeBoardSlideIndex: Int = -1,
+    val ytDlpAutoUpdate: Boolean = true,
+    val ytDlpVersion: String = "",
+    val ytDlpLastUpdateMs: Long = 0L,
+    val ytDlpUpdating: Boolean = false,
 )

@@ -23,6 +23,14 @@ class VideoExtractor(appContext: Context? = null) {
 
     private val ytDlpExtractor: YtDlpExtractor? = appContext?.applicationContext?.let { YtDlpExtractor(it) }
 
+    fun getYtDlpVersion(): String = ytDlpExtractor?.readInstalledVersion() ?: "unavailable"
+
+    suspend fun updateYtDlpEngine(): YtDlpExtractor.UpdateResult {
+        val engine = ytDlpExtractor
+            ?: return YtDlpExtractor.UpdateResult(false, false, "unavailable", "yt-dlp is not initialized.")
+        return engine.updateEngine()
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(18, TimeUnit.SECONDS)

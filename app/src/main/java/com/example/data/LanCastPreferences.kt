@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -61,6 +62,11 @@ class LanCastPreferences(private val context: Context) {
         val DEFAULT_LOOP = booleanPreferencesKey("default_loop")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
         val BOARD_PRESETS_JSON = stringPreferencesKey("board_presets_json")
+
+        // Weekly yt-dlp auto-update
+        val YTDLP_AUTO_UPDATE = booleanPreferencesKey("ytdlp_auto_update")
+        val YTDLP_LAST_UPDATE_MS = longPreferencesKey("ytdlp_last_update_ms")
+        val YTDLP_VERSION = stringPreferencesKey("ytdlp_version")
     }
 
     suspend fun runV7DefaultsMigrationIfNeeded() {
@@ -182,6 +188,18 @@ class LanCastPreferences(private val context: Context) {
         BoardPreset.deserializeList(prefs[Keys.BOARD_PRESETS_JSON].orEmpty())
     }
 
+    val savedYtDlpAutoUpdate: Flow<Boolean> = context.lanCastDataStore.data.map { prefs ->
+        prefs[Keys.YTDLP_AUTO_UPDATE] ?: true
+    }
+
+    val savedYtDlpLastUpdateMs: Flow<Long> = context.lanCastDataStore.data.map { prefs ->
+        prefs[Keys.YTDLP_LAST_UPDATE_MS] ?: 0L
+    }
+
+    val savedYtDlpVersion: Flow<String> = context.lanCastDataStore.data.map { prefs ->
+        prefs[Keys.YTDLP_VERSION].orEmpty()
+    }
+
     suspend fun saveResolution(preset: ResolutionPreset) {
         context.lanCastDataStore.edit { it[Keys.RESOLUTION] = preset.name }
     }
@@ -285,6 +303,19 @@ class LanCastPreferences(private val context: Context) {
     suspend fun saveBoardPresets(presets: List<BoardPreset>) {
         context.lanCastDataStore.edit { prefs ->
             prefs[Keys.BOARD_PRESETS_JSON] = BoardPreset.serializeList(presets)
+        }
+    }
+
+    suspend fun saveYtDlpAutoUpdate(enabled: Boolean) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.YTDLP_AUTO_UPDATE] = enabled
+        }
+    }
+
+    suspend fun saveYtDlpUpdateMeta(timestampMs: Long, version: String) {
+        context.lanCastDataStore.edit { prefs ->
+            if (timestampMs > 0L) prefs[Keys.YTDLP_LAST_UPDATE_MS] = timestampMs
+            if (version.isNotBlank()) prefs[Keys.YTDLP_VERSION] = version
         }
     }
 }

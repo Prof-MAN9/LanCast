@@ -1,12 +1,12 @@
-LanCast turns your Android device into a local-network screen mirroring and casting station with no cloud account required.
+LanCast turns your Android device into a local-network screen mirroring and casting station with no cloud account, ads, or Google Play Services required.
 
 Features:
 * Screen Mirroring: Stream your Android screen and audio to any browser on the same Wi-Fi network over WebSocket/MJPEG with optional WebRTC transport.
-* Built-in URL Casting: Paste direct media links, webpages, or video links (such as YouTube) to resolve playable streams with embedded yt-dlp.
+* URL Casting: Paste direct media links, webpages, or video links (such as YouTube) to resolve playable streams via embedded yt-dlp, with live playability probing and local HTTP proxy failover.
 * Local File Casting: Cast videos, photos, and audio stored on your device directly to the receiver.
 * Board Studio: Design custom TV message boards with themes, live countdown timers, stopwatch, clocks, animations, badges, footers, and saved presets.
-* WebSocket Receiver & 6-Digit Pairing: Open the built-in local page or drop the single-file receiver onto Netlify and join with a short 6-digit numeric pairing code.
-* Security & Controls: Optional access PIN protection, viewer management, wake lock, Fit/Crop/Fill scaling, Picture-in-Picture, and snapshots.
+* WebSocket Receiver & 6-Digit Pairing: Open the built-in local page or self-host the single-file receiver and join with a short 6-digit numeric pairing code.
+* Security & Controls: Optional access PIN protection, viewer management, wake lock, Fit/Crop/Fill scaling, Picture-in-Picture, snapshots, and a toggle for weekly yt-dlp updates.
 
 Privacy:
-LanCast operates over your local network. Remote URL extraction only fetches the links you choose to cast.
+LanCast operates over your local network with zero analytics or tracking. Remote URL extraction only fetches the links you choose to cast.

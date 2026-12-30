@@ -335,6 +335,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             val keepAwake = prefs.savedKeepScreenAwake.first()
             val defaultLoop = prefs.savedDefaultLoop.first()
             val defaultSpeed = prefs.savedDefaultSpeed.first()
+            val ytAutoUpdate = prefs.savedYtDlpAutoUpdate.first()
+            val ytLastUpdateMs = prefs.savedYtDlpLastUpdateMs.first()
+            val ytVersion = prefs.savedYtDlpVersion.first()
 
             _uiState.update { s ->
                 s.copy(
@@ -347,8 +350,21 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     keepScreenAwake = keepAwake,
                     defaultLoopEnabled = defaultLoop,
                     defaultPlaybackSpeed = defaultSpeed,
+                    ytDlpAutoUpdate = ytAutoUpdate,
+                    ytDlpLastUpdateMs = ytLastUpdateMs,
+                    ytDlpVersion = ytVersion,
                     telemetry = s.telemetry.copy(pinRequired = security.isLockActive),
                 )
+            }
+            if (ytAutoUpdate) {
+                val weekMs = 7L * 24 * 60 * 60 * 1000L
+                val elapsed = System.currentTimeMillis() - ytLastUpdateMs
+                if (ytLastUpdateMs == 0L || elapsed >= weekMs) {
+                    launch {
+                        delay(3_000L)
+                        runYtDlpUpdate(manual = false)
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -518,12 +534,16 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
         failoversCount += 1
         val baseUrl = state.telemetry.baseUrl
-        val nextProxy = extractor.buildProxyUrl(baseUrl, nextHealthy.url, media.refererUrl, media.userAgent)
+        val nextRef = nextHealthy.refererUrl ?: media.refererUrl
+        val nextUa = nextHealthy.userAgent ?: media.userAgent
+        val nextProxy = extractor.buildProxyUrl(baseUrl, nextHealthy.url, nextRef, nextUa)
         val switchedMedia = media.copy(
             streamUrl = nextHealthy.url,
             proxyUrl = nextProxy,
             format = nextHealthy.format,
             isHls = nextHealthy.isHls,
+            refererUrl = nextRef,
+            userAgent = nextUa,
             contentType = if (nextHealthy.isHls) "application/vnd.apple.mpegurl" else "video/mp4",
             candidates = updatedCandidates,
         )
@@ -930,16 +950,58 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     fun selectCandidate(candidate: StreamCandidate) {
         val current = _uiState.value.extractedMedia ?: return
         val baseUrl = _uiState.value.telemetry.baseUrl
+        val ref = candidate.refererUrl ?: current.refererUrl
+        val ua = candidate.userAgent ?: current.userAgent
         _uiState.update { s ->
             s.copy(
                 extractedMedia = current.copy(
                     streamUrl = candidate.url,
-                    proxyUrl = extractor.buildProxyUrl(baseUrl, candidate.url, current.refererUrl, current.userAgent),
+                    proxyUrl = extractor.buildProxyUrl(baseUrl, candidate.url, ref, ua),
                     format = candidate.format,
                     isHls = candidate.isHls,
+                    refererUrl = ref,
+                    userAgent = ua,
                     contentType = if (candidate.isHls) "application/vnd.apple.mpegurl" else "video/mp4",
                 ),
             )
+        }
+    }
+
+    fun toggleYtDlpAutoUpdate() {
+        val next = !_uiState.value.ytDlpAutoUpdate
+        _uiState.update { it.copy(ytDlpAutoUpdate = next) }
+        viewModelScope.launch { prefs.saveYtDlpAutoUpdate(next) }
+    }
+
+    fun checkYtDlpUpdateNow() {
+        if (_uiState.value.ytDlpUpdating) return
+        viewModelScope.launch { runYtDlpUpdate(manual = true) }
+    }
+
+    private suspend fun runYtDlpUpdate(manual: Boolean) {
+        if (_uiState.value.ytDlpUpdating) return
+        _uiState.update { it.copy(ytDlpUpdating = true) }
+        if (manual) _uiState.update { it.copy(statusMessage = "Checking for yt-dlp update…") }
+        val res = extractor.updateYtDlpEngine()
+        val nowMs = System.currentTimeMillis()
+        if (res.success) {
+            prefs.saveYtDlpUpdateMeta(nowMs, res.version)
+            _uiState.update {
+                it.copy(
+                    ytDlpUpdating = false,
+                    ytDlpVersion = res.version,
+                    ytDlpLastUpdateMs = nowMs,
+                    statusMessage = if (manual || res.updated) res.message else it.statusMessage,
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    ytDlpUpdating = false,
+                    ytDlpVersion = res.version.ifBlank { it.ytDlpVersion },
+                    statusMessage = if (manual) res.message else it.statusMessage,
+                )
+            }
         }
     }
 
