@@ -1,10 +1,12 @@
 package com.example.ui.components
 
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -123,6 +125,7 @@ fun EmbeddedCastPlayerCard(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     var isFullscreen by remember { mutableStateOf(false) }
     var isBuffering by remember(playback.activeStreamUrl) { mutableStateOf(true) }
     var localError by remember(playback.activeStreamUrl) { mutableStateOf<String?>(null) }
@@ -131,6 +134,8 @@ fun EmbeddedCastPlayerCard(
     var localPositionSec by remember(playback.activeStreamUrl) { mutableLongStateOf(playback.positionSeconds) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+    var pairedAudioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var pairedAudioPrepared by remember { mutableStateOf(false) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf(0f) }
 
@@ -140,40 +145,129 @@ fun EmbeddedCastPlayerCard(
     } else {
         playback.localPlayerUrl.ifBlank { playback.activeStreamUrl }
     }
+    val audioPlayerUrl = if (useDirectFallback && playback.directAudioUrl.isNotBlank()) {
+        playback.directAudioUrl
+    } else {
+        playback.localAudioUrl.ifBlank { playback.activeAudioUrl }
+    }
+    val hasPairedAudio = audioPlayerUrl.isNotBlank()
     val effectiveDuration = maxOf(localDurationSec, playback.durationSeconds)
     val effectivePosition = if (localDurationSec > 0L) localPositionSec else playback.positionSeconds
 
-    // Keep phone VideoView volume synchronized with cast volume/mute
-    LaunchedEffect(playback.volume, playback.isMuted, mediaPlayerRef) {
-        val mp = mediaPlayerRef ?: return@LaunchedEffect
-        val v = if (playback.isMuted) 0f else playback.volume.coerceIn(0f, 1f)
-        runCatching { mp.setVolume(v, v) }
-    }
-
-    // Keep phone VideoView loop & playback speed synchronized with cast extras
-    LaunchedEffect(playback.loopEnabled, playback.playbackSpeed, mediaPlayerRef) {
-        val mp = mediaPlayerRef ?: return@LaunchedEffect
-        runCatching { mp.isLooping = playback.loopEnabled }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+    // Manage companion MediaPlayer for split HD DASH video + audio (e.g. 1080p MP4+AAC)
+    DisposableEffect(audioPlayerUrl, retryToken) {
+        if (audioPlayerUrl.isBlank()) {
+            pairedAudioPlayer = null
+            pairedAudioPrepared = false
+            onDispose { }
+        } else {
+            val amp = MediaPlayer()
+            pairedAudioPlayer = amp
+            pairedAudioPrepared = false
             runCatching {
-                val safeSpeed = playback.playbackSpeed.coerceIn(0.5f, 2.5f)
-                mp.playbackParams = mp.playbackParams.setSpeed(safeSpeed)
+                amp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build(),
+                )
+                amp.setDataSource(context, Uri.parse(audioPlayerUrl))
+                amp.setOnPreparedListener { readyMp ->
+                    pairedAudioPrepared = true
+                    val v = if (playback.isMuted) 0f else playback.volume.coerceIn(0f, 1f)
+                    runCatching { readyMp.setVolume(v, v) }
+                    runCatching { readyMp.isLooping = playback.loopEnabled }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && playback.playbackSpeed != 1.0f) {
+                        runCatching {
+                            readyMp.playbackParams = readyMp.playbackParams.setSpeed(playback.playbackSpeed.coerceIn(0.5f, 2.5f))
+                        }
+                    }
+                    val vPos = runCatching { videoViewRef?.currentPosition ?: 0 }.getOrDefault(0)
+                    if (vPos > 300) runCatching { readyMp.seekTo(vPos) }
+                    if (playback.isPlaying && !isBuffering && localError == null) {
+                        runCatching { readyMp.start() }
+                    }
+                }
+                amp.setOnErrorListener { _, what, extra ->
+                    onLocalPlayerLog("WARN", "Phone paired audio error ($what/$extra)")
+                    true
+                }
+                amp.prepareAsync()
+            }.onFailure { err ->
+                onLocalPlayerLog("WARN", "Phone paired audio setup failed: ${err.message}")
+            }
+            onDispose {
+                pairedAudioPrepared = false
+                pairedAudioPlayer = null
+                runCatching {
+                    if (amp.isPlaying) amp.stop()
+                    amp.release()
+                }
             }
         }
     }
 
-    // Keep phone VideoView play/pause synced with playback state
-    LaunchedEffect(playback.isPlaying, videoViewRef, localError) {
+    // Keep phone VideoView / companion audio volume synchronized with cast volume/mute
+    LaunchedEffect(playback.volume, playback.isMuted, mediaPlayerRef, pairedAudioPlayer, pairedAudioPrepared, hasPairedAudio) {
+        val v = if (playback.isMuted) 0f else playback.volume.coerceIn(0f, 1f)
+        mediaPlayerRef?.let { mp ->
+            val videoVol = if (hasPairedAudio) 0f else v
+            runCatching { mp.setVolume(videoVol, videoVol) }
+        }
+        if (hasPairedAudio && pairedAudioPrepared) {
+            pairedAudioPlayer?.let { amp ->
+                runCatching { amp.setVolume(v, v) }
+            }
+        }
+    }
+
+    // Keep phone VideoView / companion audio loop & playback speed synchronized with cast extras
+    LaunchedEffect(playback.loopEnabled, playback.playbackSpeed, mediaPlayerRef, pairedAudioPlayer, pairedAudioPrepared) {
+        val safeSpeed = playback.playbackSpeed.coerceIn(0.5f, 2.5f)
+        mediaPlayerRef?.let { mp ->
+            runCatching { mp.isLooping = playback.loopEnabled }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching { mp.playbackParams = mp.playbackParams.setSpeed(safeSpeed) }
+            }
+        }
+        if (pairedAudioPrepared) {
+            pairedAudioPlayer?.let { amp ->
+                runCatching { amp.isLooping = playback.loopEnabled }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    runCatching { amp.playbackParams = amp.playbackParams.setSpeed(safeSpeed) }
+                }
+            }
+        }
+    }
+
+    // Keep phone VideoView & paired audio play/pause synced with playback state
+    LaunchedEffect(playback.isPlaying, isBuffering, videoViewRef, pairedAudioPlayer, pairedAudioPrepared, localError) {
         val vv = videoViewRef ?: return@LaunchedEffect
         if (localError != null) return@LaunchedEffect
         runCatching {
             if (playback.isPlaying && !vv.isPlaying) vv.start()
             else if (!playback.isPlaying && vv.isPlaying) vv.pause()
         }
+        if (hasPairedAudio && pairedAudioPrepared) {
+            val amp = pairedAudioPlayer
+            if (amp != null) {
+                runCatching {
+                    if (playback.isPlaying && !isBuffering) {
+                        val vPos = vv.currentPosition
+                        if (kotlin.math.abs(vPos - amp.currentPosition) > 350) {
+                            amp.seekTo(vPos)
+                        }
+                        if (!amp.isPlaying) amp.start()
+                    } else if (amp.isPlaying) {
+                        amp.pause()
+                    }
+                }
+            }
+        }
     }
 
-    // Update position bar smoothly every 500ms while playing
-    LaunchedEffect(playback.activeStreamUrl, playback.isPlaying, videoViewRef) {
+    // Update position bar & keep paired A/V drift within ±300ms every 500ms while playing
+    LaunchedEffect(playback.activeStreamUrl, audioPlayerUrl, playback.isPlaying, videoViewRef) {
         while (true) {
             val vv = videoViewRef
             if (vv != null && !isDraggingSlider && localError == null) {
@@ -181,7 +275,15 @@ fun EmbeddedCastPlayerCard(
                     val dur = vv.duration
                     if (dur > 0) localDurationSec = dur / 1000L
                     val pos = vv.currentPosition
-                    if (pos >= 0) localPositionSec = pos / 1000L
+                    if (pos >= 0) {
+                        localPositionSec = pos / 1000L
+                        val amp = pairedAudioPlayer
+                        if (hasPairedAudio && pairedAudioPrepared && amp != null && playback.isPlaying && vv.isPlaying && !isBuffering) {
+                            if (kotlin.math.abs(pos - amp.currentPosition) > 320) {
+                                amp.seekTo(pos)
+                            }
+                        }
+                    }
                 }
             }
             delay(500L)
@@ -199,7 +301,11 @@ fun EmbeddedCastPlayerCard(
     val seekEverywhere: (Long) -> Unit = { targetSec ->
         val clamped = if (effectiveDuration > 0L) targetSec.coerceIn(0L, effectiveDuration) else targetSec.coerceAtLeast(0L)
         localPositionSec = clamped
-        runCatching { videoViewRef?.seekTo((clamped * 1000L).toInt()) }
+        val targetMs = (clamped * 1000L).toInt()
+        runCatching { videoViewRef?.seekTo(targetMs) }
+        if (hasPairedAudio && pairedAudioPrepared) {
+            runCatching { pairedAudioPlayer?.seekTo(targetMs) }
+        }
         onSeek(clamped)
     }
 
@@ -267,12 +373,18 @@ fun EmbeddedCastPlayerCard(
                     retryToken = retryToken,
                     initialPositionSec = effectivePosition,
                     shouldPlay = playback.isPlaying,
-                    volume = if (playback.isMuted) 0f else playback.volume,
+                    volume = if (hasPairedAudio || playback.isMuted) 0f else playback.volume,
                     loopEnabled = playback.loopEnabled,
                     playbackSpeed = playback.playbackSpeed,
                     onViewReady = { vv, mp ->
                         videoViewRef = vv
                         mediaPlayerRef = mp
+                    },
+                    onViewReleased = { vv ->
+                        if (videoViewRef === vv) {
+                            videoViewRef = null
+                            mediaPlayerRef = null
+                        }
                     },
                     onBufferingChange = { isBuffering = it },
                     onError = { err -> localError = err },
@@ -483,12 +595,18 @@ fun EmbeddedCastPlayerCard(
                     retryToken = retryToken,
                     initialPositionSec = effectivePosition,
                     shouldPlay = playback.isPlaying,
-                    volume = if (playback.isMuted) 0f else playback.volume,
+                    volume = if (hasPairedAudio || playback.isMuted) 0f else playback.volume,
                     loopEnabled = playback.loopEnabled,
                     playbackSpeed = playback.playbackSpeed,
                     onViewReady = { vv, mp ->
                         videoViewRef = vv
                         mediaPlayerRef = mp
+                    },
+                    onViewReleased = { vv ->
+                        if (videoViewRef === vv) {
+                            videoViewRef = null
+                            mediaPlayerRef = null
+                        }
                     },
                     onBufferingChange = { isBuffering = it },
                     onError = { err -> localError = err },
@@ -571,6 +689,7 @@ private fun EmbeddedVideoSurface(
     loopEnabled: Boolean,
     playbackSpeed: Float,
     onViewReady: (VideoView, MediaPlayer) -> Unit,
+    onViewReleased: (VideoView) -> Unit = {},
     onBufferingChange: (Boolean) -> Unit,
     onError: (String?) -> Unit,
     onDuration: (Long) -> Unit,
@@ -650,7 +769,7 @@ private fun EmbeddedVideoSurface(
                         vv.setVideoURI(parsedUri)
                     } else {
                         val headers = mapOf(
-                            "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                            "User-Agent" to com.example.castor.YouTubeClientHeaders.ANDROID_MOBILE_UA,
                             "Accept" to "*/*",
                         )
                         vv.setVideoURI(parsedUri, headers)
@@ -661,6 +780,10 @@ private fun EmbeddedVideoSurface(
                     onLog("ERROR", "VideoView setVideoURI failed: ${err.message}")
                 }
             }
+        },
+        onRelease = { vv ->
+            runCatching { vv.stopPlayback() }
+            onViewReleased(vv)
         },
         modifier = modifier.fillMaxSize(),
     )

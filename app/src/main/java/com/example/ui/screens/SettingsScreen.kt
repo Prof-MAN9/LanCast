@@ -101,8 +101,6 @@ fun SettingsScreen(
     onToggleKeepWifiAwake: () -> Unit,
     onForceRestartServer: () -> Unit,
     onKickClient: (String) -> Unit,
-    onGenerateManualOffer: () -> Unit,
-    onAcceptManualAnswer: (String) -> Unit,
     onToggleDiagnostics: () -> Unit,
     onClearLogs: () -> Unit,
     onResetDefaults: () -> Unit,
@@ -647,10 +645,6 @@ fun SettingsScreen(
         item {
             NetlifyFallbackCard(
                 syncCode = state.telemetry.syncCode,
-                manualOfferCode = state.manualOfferCode,
-                isGeneratingOffer = state.isGeneratingOffer,
-                onGenerateOffer = onGenerateManualOffer,
-                onAcceptAnswer = onAcceptManualAnswer,
                 onMessage = onMessage,
             )
         }

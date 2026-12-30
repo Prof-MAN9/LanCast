@@ -114,6 +114,8 @@ data class CastQueueItem(
     val boardConfigJson: String = "",
     val localMediaId: String? = null,
     val isHls: Boolean = false,
+    val audioUrl: String? = null,
+    val directAudioUrl: String? = null,
 )
 
 enum class LogSource(val label: String) {
@@ -276,6 +278,11 @@ data class StreamCandidate(
     val failed: Boolean = false,
     val refererUrl: String? = null,
     val userAgent: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val audioUrl: String? = null,
+    val audioHeaders: Map<String, String> = emptyMap(),
+    val height: Int = 0,
+    val hasAudio: Boolean = true,
 )
 
 data class ExtractedMedia(
@@ -289,12 +296,19 @@ data class ExtractedMedia(
     val useProxy: Boolean = true,
     val refererUrl: String? = null,
     val userAgent: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val audioUrl: String? = null,
+    val audioProxyUrl: String? = null,
+    val audioHeaders: Map<String, String> = emptyMap(),
     val sizeBytes: Long? = null,
     val thumbnailUrl: String? = null,
     val candidates: List<StreamCandidate> = emptyList(),
 ) {
     val effectiveUrl: String
         get() = if (useProxy) proxyUrl else streamUrl
+
+    val effectiveAudioUrl: String?
+        get() = if (useProxy) (audioProxyUrl ?: audioUrl) else audioUrl
 
     val backupCount: Int
         get() = candidates.count { it.url != streamUrl && !it.failed }
@@ -336,6 +350,9 @@ data class CastPlaybackState(
     val activeStreamUrl: String = "",
     val localPlayerUrl: String = "",
     val directStreamUrl: String = "",
+    val activeAudioUrl: String = "",
+    val localAudioUrl: String = "",
+    val directAudioUrl: String = "",
     val activeMediaKind: CastMediaKind = CastMediaKind.VIDEO,
     val boardTitle: String = "",
     val boardBody: String = "",
@@ -388,8 +405,6 @@ data class BroadcastUiState(
     val connectedClients: List<ConnectedClientInfo> = emptyList(),
     val serverEvents: List<ServerEvent> = emptyList(),
     val bitrateHistory: List<BitrateSample> = emptyList(),
-    val manualOfferCode: String = "",
-    val isGeneratingOffer: Boolean = false,
     val urlInput: String = "",
     val extractedMedia: ExtractedMedia? = null,
     val extractionError: String? = null,

@@ -12,9 +12,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 
 private val LanCastDarkColorScheme = darkColorScheme(
@@ -167,7 +171,7 @@ data class LanCastThemePalette(
             LanCastThemePalette(
                 primary = cs.primary.toHexRgb(),
                 onPrimary = cs.onPrimary.toHexRgb(),
-                secondary = cs.secondary.toHexRgb(),
+                secondary = resolveMaterialYouSecondaryWaveColor(cs, isDark).toHexRgb(),
                 background = cs.surfaceContainerLowest.toHexRgb(),
                 surface = cs.surfaceContainerLow.toHexRgb(),
                 surfaceHigh = cs.surfaceContainerHigh.toHexRgb(),
@@ -202,7 +206,41 @@ data class LanCastThemePalette(
     }
 }
 
-private fun androidx.compose.ui.graphics.Color.toHexRgb(): String {
+/**
+ * Derives a vibrant secondary accent color from Material You's `ColorScheme.secondary`.
+ * Dynamic Android 12+ schemes derive `secondary` from low-chroma neutral accent (`a2`) which
+ * frequently resolves near-white in dark mode or near-black in light mode. Preserving the
+ * Material You `secondary` hue while boosting chroma and clamping lightness guarantees crisp,
+ * colorful secondary Wi-Fi waves that are never pure white, black, or muddy gray.
+ */
+fun resolveMaterialYouSecondaryWaveColor(
+    cs: androidx.compose.material3.ColorScheme,
+    isDark: Boolean = cs.background.luminance() < 0.5f,
+): Color {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(cs.secondary.toArgb(), hsl)
+    val sat = hsl[1]
+    val lum = hsl[2]
+    if (sat >= 0.40f && lum in 0.28f..0.68f) {
+        return cs.secondary
+    }
+    if (sat < 0.08f) {
+        val altHsl = FloatArray(3)
+        ColorUtils.colorToHSL(cs.tertiary.toArgb(), altHsl)
+        if (altHsl[1] >= 0.12f) {
+            hsl[0] = altHsl[0]
+        } else {
+            val priHsl = FloatArray(3)
+            ColorUtils.colorToHSL(cs.primary.toArgb(), priHsl)
+            hsl[0] = (priHsl[0] + 38f) % 360f
+        }
+    }
+    hsl[1] = sat.coerceAtLeast(0.56f).coerceIn(0.56f, 0.86f)
+    hsl[2] = if (isDark) lum.coerceIn(0.48f, 0.64f) else lum.coerceIn(0.34f, 0.48f)
+    return Color(ColorUtils.HSLToColor(hsl))
+}
+
+private fun Color.toHexRgb(): String {
     val r = (red * 255f).toInt().coerceIn(0, 255)
     val g = (green * 255f).toInt().coerceIn(0, 255)
     val b = (blue * 255f).toInt().coerceIn(0, 255)

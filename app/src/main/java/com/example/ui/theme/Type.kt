@@ -29,6 +29,40 @@ val JetBrainsMono = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold),
 )
 
+val OutfitFont = FontFamily(
+    Font(R.font.outfit, FontWeight.Normal),
+    Font(R.font.outfit, FontWeight.Medium),
+    Font(R.font.outfit, FontWeight.SemiBold),
+    Font(R.font.outfit, FontWeight.Bold),
+    Font(R.font.outfit, FontWeight.Black),
+)
+
+val PlusJakartaSansFont = FontFamily(
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+)
+
+val PlayfairDisplayFont = FontFamily(
+    Font(R.font.playfair_display, FontWeight.Normal),
+    Font(R.font.playfair_display, FontWeight.Medium),
+    Font(R.font.playfair_display, FontWeight.SemiBold),
+    Font(R.font.playfair_display, FontWeight.Bold),
+    Font(R.font.playfair_display, FontWeight.Black),
+)
+
+val PacificoFont = FontFamily(
+    Font(R.font.pacifico, FontWeight.Normal),
+    Font(R.font.pacifico, FontWeight.Bold),
+)
+
+val BebasNeueFont = FontFamily(
+    Font(R.font.bebas_neue, FontWeight.Normal),
+    Font(R.font.bebas_neue, FontWeight.Bold),
+    Font(R.font.bebas_neue, FontWeight.Black),
+)
+
 val LanCastTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = SpaceGrotesk,

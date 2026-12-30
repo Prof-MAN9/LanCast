@@ -766,23 +766,27 @@ private fun PresetShowcaseCard(
     val bg1 = parseBoardHex(cfg.theme.bgStartHex)
     val bg2 = parseBoardHex(cfg.theme.bgEndHex)
     val accent = parseBoardHex(cfg.theme.accentHex)
+    val secondaryAccent = parseBoardHex(cfg.theme.secondaryAccentHex, accent)
     val textCol = parseBoardHex(cfg.theme.textHex)
     val mutedCol = parseBoardHex(cfg.theme.mutedHex)
+    val titleEl = cfg.elementById("title")
     val hasQr = cfg.elements.any { it.widgetKind == BoardWidgetKind.QR_CODE }
     val hasJiggle = cfg.elements.any { it.loopTextAnimation == BoardLoopTextAnimation.JIGGLE }
     val isLight = cfg.theme == com.example.model.BoardTheme.MINIMAL_LIGHT
 
     val featureTag = remember(cfg) {
         when {
-            hasQr -> "QR CODE"
+            hasQr -> "QR + WI-FI"
             hasJiggle -> "JIGGLE"
             cfg.elements.any { it.loopTextAnimation == BoardLoopTextAnimation.MARQUEE } -> "TICKER"
-            cfg.timerMode == BoardTimerMode.CLOCK -> "CLOCK"
+            cfg.timerMode == BoardTimerMode.CLOCK -> "LIVE CLOCK"
             cfg.timerMode == BoardTimerMode.COUNTDOWN_TO_TIME -> "UNTIL TIME"
             cfg.timerMode == BoardTimerMode.COUNTDOWN -> "TIMER"
+            cfg.background.loopAnimation == BoardBgAnimation.GRID_DRIFT -> "GRID"
             cfg.background.loopAnimation == BoardBgAnimation.M3_SHAPES -> "M3 SHAPES"
             cfg.background.loopAnimation == BoardBgAnimation.MOVING_BLURS -> "GLASS"
             cfg.background.loopAnimation == BoardBgAnimation.BOKEH_GLOW -> "BOKEH"
+            cfg.background.loopAnimation == BoardBgAnimation.PULSE_WAVE -> "PULSE"
             else -> "CLASSIC"
         }
     }
@@ -793,45 +797,91 @@ private fun PresetShowcaseCard(
         cfg.title.isNotBlank() -> cfg.title
         else -> preset.name
     }
+    val headlineFont = when {
+        cfg.timerMode == BoardTimerMode.CLOCK || cfg.timerMode == BoardTimerMode.COUNTDOWN -> JetBrainsMono
+        titleEl != null -> resolveBoardFontFamily(titleEl.fontFamily)
+        else -> SpaceGrotesk
+    }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
         modifier = modifier
-            .heightIn(min = 100.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 118.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(Brush.radialGradient(listOf(bg1, bg2)))
             .border(
-                width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) cs.primary else if (cfg.background.glassEnabled && !isLight) Color.White.copy(alpha = 0.28f) else accent.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(14.dp),
+                width = if (selected) 2.5.dp else 1.2.dp,
+                color = if (selected) cs.primary else if (cfg.background.glassEnabled && !isLight) Color.White.copy(alpha = 0.36f) else accent.copy(alpha = 0.48f),
+                shape = RoundedCornerShape(16.dp),
             )
             .clickable(onClick = onClick)
             .testTag("board_builtin_${preset.id}"),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().height(102.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(118.dp)) {
             if (cfg.background.loopAnimation != BoardBgAnimation.NONE) {
                 BoardBgAnimationCanvas(
                     animation = cfg.background.loopAnimation,
-                    phase = 0.18f,
+                    phase = 0.22f,
                     accent = accent,
+                    secondaryAccent = secondaryAccent,
                     muted = mutedCol,
+                    isLightTheme = isLight,
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (cfg.background.ledGridEnabled || cfg.background.loopAnimation == BoardBgAnimation.GRID_DRIFT) {
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val step = 12.dp.toPx()
+                    val lineCol = accent.copy(alpha = if (isLight) 0.24f else 0.22f)
+                    val dotCol = accent.copy(alpha = if (isLight) 0.54f else 0.50f)
+                    var gx = 6.dp.toPx()
+                    while (gx < size.width) {
+                        drawLine(lineCol, androidx.compose.ui.geometry.Offset(gx, 0f), androidx.compose.ui.geometry.Offset(gx, size.height), strokeWidth = 0.6.dp.toPx())
+                        gx += step
+                    }
+                    var gy = 6.dp.toPx()
+                    while (gy < size.height) {
+                        drawLine(lineCol, androidx.compose.ui.geometry.Offset(0f, gy), androidx.compose.ui.geometry.Offset(size.width, gy), strokeWidth = 0.6.dp.toPx())
+                        var ix = 6.dp.toPx()
+                        while (ix < size.width) {
+                            drawCircle(dotCol, radius = 1.dp.toPx(), center = androidx.compose.ui.geometry.Offset(ix, gy))
+                            ix += step
+                        }
+                        gy += step
+                    }
+                }
+            }
+            if (cfg.background.glassEnabled && cfg.elements.any { it.id == "glass_backdrop" }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (isLight) 0.55f else 0.16f),
+                                    Color.White.copy(alpha = if (isLight) 0.30f else 0.06f),
+                                ),
+                            ),
+                        )
+                        .border(0.8.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
                 )
             }
             if (hasQr) {
                 Surface(
-                    shape = RoundedCornerShape(5.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = Color.White,
-                    shadowElevation = 2.dp,
+                    shadowElevation = 3.dp,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(28.dp),
+                        .padding(9.dp)
+                        .size(34.dp),
                 ) {
                     val qrEl = cfg.elements.firstOrNull { it.widgetKind == BoardWidgetKind.QR_CODE }
                     if (qrEl != null && qrEl.qrSize > 0 && qrEl.qrMatrix.isNotBlank()) {
-                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
                             val cell = size.width / qrEl.qrSize
                             val dark = Color(0xFF042720)
                             for (y in 0 until qrEl.qrSize) {
@@ -852,12 +902,12 @@ private fun PresetShowcaseCard(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(10.dp),
+                    .padding(11.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = if (isLight) accent.copy(alpha = 0.16f) else accent.copy(alpha = 0.22f),
+                    color = if (isLight) accent.copy(alpha = 0.16f) else accent.copy(alpha = 0.24f),
                 ) {
                     Text(
                         text = featureTag,
@@ -870,19 +920,19 @@ private fun PresetShowcaseCard(
                     )
                 }
                 Column(
-                    modifier = if (hasJiggle) Modifier.graphicsLayer { rotationZ = -2.5f } else Modifier,
+                    modifier = if (hasJiggle) Modifier.graphicsLayer { rotationZ = -2.2f } else Modifier,
                 ) {
                     Text(
                         text = previewHeadline,
-                        fontFamily = if (cfg.timerMode == BoardTimerMode.CLOCK || cfg.timerMode == BoardTimerMode.COUNTDOWN) JetBrainsMono else SpaceGrotesk,
+                        fontFamily = headlineFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         color = textCol,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = preset.name,
+                        text = "${preset.name} · ${titleEl?.fontFamily?.label ?: cfg.theme.label}",
                         style = MaterialTheme.typography.labelSmall,
                         color = mutedCol,
                         maxLines = 1,

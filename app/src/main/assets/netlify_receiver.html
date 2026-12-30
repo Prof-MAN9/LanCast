@@ -180,14 +180,12 @@
     .b-aurora-blob {
       position: absolute;
       border-radius: 50%;
-      filter: blur(calc(68px * var(--b-scale)));
-      opacity: 0.46;
+      filter: blur(calc(54px * var(--b-scale)));
+      opacity: 0.62;
       will-change: transform;
-      mix-blend-mode: screen;
     }
     #boardStage.light-theme .b-aurora-blob {
-      mix-blend-mode: multiply;
-      opacity: 0.22;
+      opacity: 0.44;
     }
     @keyframes bBlobDrift1 {
       0%, 100% { transform: translate(-12%, -10%) scale(1.0); }
@@ -207,18 +205,15 @@
     .b-m3-shape {
       position: absolute;
       will-change: transform;
-      opacity: 0.20;
-    }
-    #boardStage.light-theme .b-m3-shape {
-      opacity: 0.14;
+      opacity: 1;
     }
     @keyframes bShapeFloatA {
       0%, 100% { transform: translate(0, 0) rotate(0deg); }
-      50% { transform: translate(calc(34px * var(--b-scale)), calc(-42px * var(--b-scale))) rotate(24deg); }
+      50% { transform: translate(calc(36px * var(--b-scale)), calc(-42px * var(--b-scale))) rotate(24deg); }
     }
     @keyframes bShapeFloatB {
       0%, 100% { transform: translate(0, 0) rotate(12deg); }
-      50% { transform: translate(calc(-40px * var(--b-scale)), calc(32px * var(--b-scale))) rotate(-22deg); }
+      50% { transform: translate(calc(-40px * var(--b-scale)), calc(34px * var(--b-scale))) rotate(-22deg); }
     }
     @keyframes bShapeSpinSlow {
       0% { transform: rotate(0deg) scale(1); }
@@ -230,44 +225,58 @@
       position: absolute;
       border-radius: 50%;
       will-change: transform, opacity;
-      filter: blur(calc(6px * var(--b-scale)));
+      filter: blur(calc(2.2px * var(--b-scale)));
     }
     @keyframes bBokehRise {
-      0% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.85); opacity: 0.10; }
-      50% { transform: translate(calc(20px * var(--b-scale)), calc(-32px * var(--b-scale))) scale(1.12); opacity: 0.42; }
-      100% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.85); opacity: 0.10; }
+      0% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.88); opacity: 0.28; }
+      50% { transform: translate(calc(20px * var(--b-scale)), calc(-32px * var(--b-scale))) scale(1.14); opacity: 0.78; }
+      100% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.88); opacity: 0.28; }
     }
-    /* Pulse radial wave */
+    /* Pulse radial wave + radiant core aura */
+    .b-pulse-core {
+      position: absolute;
+      left: 50%;
+      top: 44%;
+      width: 64%;
+      aspect-ratio: 1 / 1;
+      border-radius: 50%;
+      transform: translate(-50%, -50%) scale(0.92);
+      will-change: transform, opacity;
+      animation: bCoreBreathe 3.2s ease-in-out infinite;
+    }
+    @keyframes bCoreBreathe {
+      0%, 100% { transform: translate(-50%, -50%) scale(0.88); opacity: 0.52; }
+      50% { transform: translate(-50%, -50%) scale(1.12); opacity: 0.85; }
+    }
     .b-pulse-ring {
       position: absolute;
       left: 50%;
-      top: 42%;
+      top: 44%;
       width: 58%;
       aspect-ratio: 1 / 1;
       border-radius: 50%;
-      transform: translate(-50%, -50%) scale(0.4);
-      border: calc(3px * var(--b-scale)) solid var(--b-accent);
+      transform: translate(-50%, -50%) scale(0.32);
+      border: calc(3.2px * var(--b-scale)) solid var(--b-accent);
       opacity: 0;
       will-change: transform, opacity;
     }
     @keyframes bWaveExpand {
-      0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.36; }
-      100% { transform: translate(-50%, -50%) scale(2.0); opacity: 0; }
+      0% { transform: translate(-50%, -50%) scale(0.28); opacity: 0.88; }
+      65% { opacity: 0.42; }
+      100% { transform: translate(-50%, -50%) scale(2.05); opacity: 0; }
     }
-    /* Drifting dot-matrix / LED grid */
+    /* Crisp accent-tinted grid lines + glowing intersection dots */
     #boardLedOverlay {
       position: absolute;
-      inset: -24px;
+      inset: -32px;
       display: none;
       pointer-events: none;
       z-index: 2;
-      background-image: radial-gradient(rgba(255, 255, 255, 0.22) 1.2px, transparent 1.2px);
-      background-size: 16px 16px;
-      mix-blend-mode: overlay;
+      background-size: 24px 24px;
     }
     @keyframes bGridDrift {
       0% { transform: translate(0px, 0px); }
-      100% { transform: translate(16px, 16px); }
+      100% { transform: translate(24px, 24px); }
     }
     #boardGrainOverlay {
       position: absolute;
@@ -803,6 +812,7 @@
     <img id="screenFeed" alt="Screen stream" />
     <canvas id="offloadCanvas"></canvas>
     <video id="castVideo" playsinline autoplay muted controls></video>
+    <audio id="castVideoAudio" preload="auto" style="display:none;"></audio>
     <img id="castImage" alt="Cast photo" />
     <div id="castAudioPanel">
       <div class="audio-disc">
@@ -947,6 +957,7 @@
       const offloadCanvas = $('offloadCanvas');
       const offloadCtx = offloadCanvas.getContext('2d', { alpha: false });
       const castVideo = $('castVideo');
+      const castVideoAudio = $('castVideoAudio');
       const castImage = $('castImage');
       const castAudioPanel = $('castAudioPanel');
       const castAudioTitle = $('castAudioTitle');
@@ -993,9 +1004,16 @@
       let currentCastProxyUrl = '';
       let currentCastDirectUrl = '';
       let currentCastIsHls = false;
+      let currentCastAudioUrl = '';
+      let currentCastProxyAudioUrl = '';
+      let currentCastDirectAudioUrl = '';
+      let currentCastAudioFallbackTried = false;
       let castFallbackTried = false;
       let hlsInstance = null;
       let hlsLoadPromise = null;
+      let castHlsRes = '';
+      let castHlsBitrateKbps = 0;
+      let castSyncTimer = null;
       let castFrameWatchTimer = null;
       let rtcConnectTimer = null;
       let rtcPc = null;
@@ -1050,12 +1068,31 @@
         castSpeed = Math.max(0.5, Math.min(2.5, Number(speed) || 1.0));
         castVideo.loop = castLoop;
         castAudio.loop = castLoop;
+        castVideoAudio.loop = castLoop;
         try { castVideo.playbackRate = castSpeed; } catch (e) {}
         try { castAudio.playbackRate = castSpeed; } catch (e) {}
+        try { castVideoAudio.playbackRate = castSpeed; } catch (e) {}
+      }
+
+      function hasPairedAudio() {
+        return !!(currentCastAudioUrl && currentMode === 'CASTING' && currentCastKind === 'VIDEO');
+      }
+
+      function stopCastVideoAudio() {
+        if (castSyncTimer) { clearInterval(castSyncTimer); castSyncTimer = null; }
+        castVideoAudio.pause();
+        castVideoAudio.removeAttribute('src');
+        currentCastAudioUrl = '';
+        currentCastProxyAudioUrl = '';
+        currentCastDirectAudioUrl = '';
+        currentCastAudioFallbackTried = false;
       }
 
       function hideAllCastMedia(keepImage) {
         destroyHls();
+        stopCastVideoAudio();
+        castHlsRes = '';
+        castHlsBitrateKbps = 0;
         if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
         castVideo.pause();
         castVideo.removeAttribute('src');
@@ -1333,6 +1370,13 @@
           if (shouldUseOffload()) bits.push('UPSCALE');
           if (typeof fps === 'number') bits.push(fps + ' FPS');
           if (typeof bitrate === 'number') bits.push(bitrate.toFixed(1) + ' Mbps');
+        } else if (currentMode === 'CASTING' && currentCastKind === 'VIDEO') {
+          const resLabel = castVideo.videoHeight ? (castVideo.videoHeight + 'p') : castHlsRes;
+          if (resLabel) bits.push(resLabel);
+          if (currentCastIsHls) bits.push('HLS');
+          else if (currentCastAudioUrl) bits.push('MP4+AAC');
+          else if (currentCastUrl) bits.push('MP4');
+          if (castHlsBitrateKbps > 0) bits.push(castHlsBitrateKbps + ' kbps');
         }
         if (rttMs !== null) bits.push(rttMs + 'ms');
         metaText.textContent = bits.length ? ' · ' + bits.join(' · ') : '';
@@ -1365,9 +1409,16 @@
       function unlockAudio() {
         audioEnabled = true;
         ensureAudioGraph(audioSampleRate, false);
-        castVideo.muted = false;
+        castVideo.muted = hasPairedAudio();
+        castVideoAudio.muted = false;
         castAudio.muted = false;
-        if (currentMode === 'CASTING' && currentCastKind === 'VIDEO' && castVideo.style.display === 'block') castVideo.play().catch(() => {});
+        if (currentMode === 'CASTING' && currentCastKind === 'VIDEO' && castVideo.style.display === 'block') {
+          castVideo.play().catch(() => {});
+          if (hasPairedAudio()) {
+            syncPairedAudioPosition(true);
+            castVideoAudio.play().catch(() => {});
+          }
+        }
         if (currentMode === 'CASTING' && currentCastKind === 'AUDIO' && castAudioPanel.style.display === 'flex') castAudio.play().catch(() => {});
         audioToggleBtn.textContent = 'Audio On';
         audioToggleBtn.classList.add('active');
@@ -1383,6 +1434,7 @@
           audioEnabled = false;
           stopAudioHttpFallback();
           castVideo.muted = true;
+          castVideoAudio.muted = true;
           castAudio.muted = true;
           audioToggleBtn.textContent = 'Audio Off';
           audioToggleBtn.classList.remove('active');
@@ -1613,7 +1665,7 @@
         updateHudMeta();
       }
 
-      // --- Cast Video Lifecycle, HTTPS Mixed-Content Direct Preference & Lazy hls.js ---
+      // --- Cast Video Lifecycle, HTTPS Mixed-Content Direct Preference & Bundled/CDN hls.js ---
       function destroyHls() {
         if (hlsInstance) {
           try { hlsInstance.destroy(); } catch (e) {}
@@ -1626,13 +1678,55 @@
         if (hlsLoadPromise) return hlsLoadPromise;
         hlsLoadPromise = new Promise((resolve, reject) => {
           const s = document.createElement('script');
-          s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+          const localUrl = (location.protocol !== 'https:' && activeBase) ? (activeBase + '/js/hls.min.js') : '';
+          s.src = localUrl || 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
           s.async = true;
           s.onload = () => (window.Hls ? resolve(window.Hls) : reject(new Error('Hls global missing')));
           s.onerror = () => { hlsLoadPromise = null; reject(new Error('Failed to load hls.js')); };
           document.head.appendChild(s);
         });
         return hlsLoadPromise;
+      }
+
+      function syncPairedAudioPosition(forceSnap) {
+        if (!hasPairedAudio() || castVideoAudio.readyState < 1) return;
+        const vt = castVideo.currentTime || 0;
+        const at = castVideoAudio.currentTime || 0;
+        const diff = vt - at;
+        const absDiff = Math.abs(diff);
+        if (forceSnap || absDiff > 0.30) {
+          try { castVideoAudio.currentTime = vt; } catch (e) {}
+          try { castVideoAudio.playbackRate = castSpeed; } catch (e) {}
+        } else if (absDiff > 0.08) {
+          try {
+            const nudge = diff > 0 ? 1.05 : 0.95;
+            castVideoAudio.playbackRate = Math.max(0.5, Math.min(2.5, castSpeed * nudge));
+          } catch (e) {}
+        } else if (Math.abs((castVideoAudio.playbackRate || castSpeed) - castSpeed) > 0.01) {
+          try { castVideoAudio.playbackRate = castSpeed; } catch (e) {}
+        }
+      }
+
+      function startCastSyncLoop() {
+        if (castSyncTimer) { clearInterval(castSyncTimer); castSyncTimer = null; }
+        if (!hasPairedAudio()) return;
+        castSyncTimer = setInterval(() => {
+          if (!hasPairedAudio()) {
+            clearInterval(castSyncTimer);
+            castSyncTimer = null;
+            return;
+          }
+          if (castVideo.paused) {
+            if (!castVideoAudio.paused) castVideoAudio.pause();
+            return;
+          }
+          if (castVideo.readyState >= 2 && castVideoAudio.paused && !castVideo.seeking) {
+            syncPairedAudioPosition(true);
+            castVideoAudio.play().catch(() => {});
+          } else {
+            syncPairedAudioPosition(false);
+          }
+        }, 400);
       }
 
       async function probeFailedVideoUrl(url) {
@@ -1648,6 +1742,13 @@
         }
       }
 
+      function pickPreferredUrl(proxyFull, directFull) {
+        const isHttpsPage = location.protocol === 'https:';
+        const hasHttpsDirect = (directFull || '').toLowerCase().startsWith('https://');
+        const proxyIsHttp = (proxyFull || '').toLowerCase().startsWith('http://');
+        return (isHttpsPage && proxyIsHttp && hasHttpsDirect) ? directFull : (proxyFull || directFull || '');
+      }
+
       function tryCastFallbackOrReport(reason) {
         if (currentMode === 'CASTING' && !castFallbackTried) {
           const alt = (currentCastUrl === currentCastDirectUrl) ? currentCastProxyUrl : currentCastDirectUrl;
@@ -1661,7 +1762,7 @@
             castFallbackTried = true;
             rxLog('WARN', 'CAST', 'Primary failed (' + reason + '), trying fallback source');
             showBanner('Retrying stream via alternate source…');
-            loadCastSource(alt, currentCastDirectUrl, currentCastIsHls);
+            loadCastSource(alt, currentCastDirectUrl, currentCastIsHls, currentCastAudioUrl || currentCastDirectAudioUrl, currentCastDirectAudioUrl);
             return;
           }
         }
@@ -1677,11 +1778,66 @@
         }
       }
       castVideo.addEventListener('loadstart', () => rxLog('INFO', 'VIDEO', 'loadstart src=' + (currentCastUrl || '').slice(0, 110)));
-      castVideo.addEventListener('loadedmetadata', () => rxLog('INFO', 'VIDEO', 'loadedmetadata ' + castVideo.videoWidth + 'x' + castVideo.videoHeight + ' dur=' + Math.round(castVideo.duration || 0) + 's'));
+      castVideo.addEventListener('loadedmetadata', () => {
+        rxLog('INFO', 'VIDEO', 'loadedmetadata ' + castVideo.videoWidth + 'x' + castVideo.videoHeight + ' dur=' + Math.round(castVideo.duration || 0) + 's');
+        updateHudMeta();
+      });
       castVideo.addEventListener('canplay', () => rxLog('INFO', 'VIDEO', 'canplay rs=' + castVideo.readyState));
-      castVideo.addEventListener('waiting', () => rxLog('WARN', 'VIDEO', 'waiting t=' + Math.round(castVideo.currentTime || 0) + 's'));
-      castVideo.addEventListener('stalled', () => rxLog('WARN', 'VIDEO', 'stalled ns=' + castVideo.networkState));
+      castVideo.addEventListener('waiting', () => {
+        rxLog('WARN', 'VIDEO', 'waiting t=' + Math.round(castVideo.currentTime || 0) + 's');
+        if (hasPairedAudio() && !castVideoAudio.paused) castVideoAudio.pause();
+      });
+      castVideo.addEventListener('stalled', () => {
+        rxLog('WARN', 'VIDEO', 'stalled ns=' + castVideo.networkState);
+        if (hasPairedAudio() && !castVideoAudio.paused) castVideoAudio.pause();
+      });
+      castVideo.addEventListener('play', () => {
+        if (hasPairedAudio()) {
+          syncPairedAudioPosition(true);
+          castVideoAudio.play().catch(() => { unmuteOverlay.style.display = 'block'; });
+        }
+      });
+      castVideo.addEventListener('pause', () => {
+        if (hasPairedAudio() && !castVideoAudio.paused) castVideoAudio.pause();
+      });
+      castVideo.addEventListener('seeking', () => {
+        if (hasPairedAudio()) syncPairedAudioPosition(true);
+      });
+      castVideo.addEventListener('seeked', () => {
+        if (hasPairedAudio()) {
+          syncPairedAudioPosition(true);
+          if (!castVideo.paused) castVideoAudio.play().catch(() => {});
+        }
+      });
+      castVideo.addEventListener('ratechange', () => {
+        if (hasPairedAudio()) {
+          try { castVideoAudio.playbackRate = castVideo.playbackRate || castSpeed; } catch (e) {}
+        }
+      });
+      castVideo.addEventListener('volumechange', () => {
+        if (hasPairedAudio()) {
+          castVideoAudio.volume = castVideo.volume;
+          if (!castVideo.muted && !audioEnabled) unlockAudio();
+        }
+      });
+      castVideoAudio.addEventListener('error', () => {
+        if (!hasPairedAudio()) return;
+        rxLog('WARN', 'AUDIO', 'Paired audio error src=' + (currentCastAudioUrl || '').slice(0, 90));
+        if (!currentCastAudioFallbackTried) {
+          const altAudio = (currentCastAudioUrl === currentCastDirectAudioUrl) ? currentCastProxyAudioUrl : currentCastDirectAudioUrl;
+          if (altAudio && altAudio !== currentCastAudioUrl && !(location.protocol === 'https:' && altAudio.toLowerCase().startsWith('http://'))) {
+            currentCastAudioFallbackTried = true;
+            currentCastAudioUrl = altAudio;
+            castVideoAudio.src = altAudio;
+            castVideoAudio.muted = !audioEnabled;
+            try { castVideoAudio.load(); } catch (e) {}
+            syncPairedAudioPosition(true);
+            if (!castVideo.paused) castVideoAudio.play().catch(() => {});
+          }
+        }
+      });
       castVideo.addEventListener('error', () => {
+        if (hlsInstance) return;
         const me = castVideo.error;
         const code = me ? me.code : -1;
         const emsg = me && me.message ? me.message : '';
@@ -1697,10 +1853,18 @@
       castVideo.addEventListener('playing', () => {
         showBanner('');
         applyLoopAndSpeed(castLoop, castSpeed);
-        rxLog('INFO', 'VIDEO', 'playing ' + castVideo.videoWidth + 'x' + castVideo.videoHeight);
+        updateHudMeta();
+        rxLog('INFO', 'VIDEO', 'playing ' + castVideo.videoWidth + 'x' + castVideo.videoHeight + (hasPairedAudio() ? ' (paired MP4+AAC)' : ''));
         if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
+        if (hasPairedAudio()) {
+          castVideo.muted = true;
+          castVideoAudio.muted = !audioEnabled;
+          syncPairedAudioPosition(true);
+          castVideoAudio.play().catch(() => { unmuteOverlay.style.display = 'block'; });
+        }
       });
       castVideo.addEventListener('ended', () => {
+        if (hasPairedAudio()) castVideoAudio.pause();
         if (currentMode === 'CASTING' && currentCastKind === 'VIDEO' && !castVideo.loop) {
           sendWsJson({ type: 'ended' });
         }
@@ -1741,40 +1905,82 @@
           const decoded = (typeof castVideo.webkitDecodedFrameCount === 'number') ? castVideo.webkitDecodedFrameCount : (castVideo.videoWidth > 0 ? 1 : 0);
           if (castVideo.videoWidth === 0 || decoded === 0 || castVideo.readyState < 2) {
             if (!extended && castVideo.networkState === 2) {
-              rxLog('INFO', 'VIDEO', 'Still loading slow stream, extending watchdog 5s');
+              rxLog('INFO', 'VIDEO', 'Still loading slow stream, extending watchdog 4s');
               scheduleCastWatchdog(activeUrl, true);
               return;
             }
             tryCastFallbackOrReport('No video frames received — trying backup stream');
           }
-        }, extended ? 5000 : 9000);
+        }, extended ? 4000 : 6500);
       }
 
-      function loadCastSource(srcUrl, directUrl, looksHlsFlag) {
+      function loadCastSource(srcUrl, directUrl, looksHlsFlag, audioUrl, directAudioUrl) {
         if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
         destroyHls();
+        if (castSyncTimer) { clearInterval(castSyncTimer); castSyncTimer = null; }
+        castHlsRes = '';
+        castHlsBitrateKbps = 0;
+
         const lower = (srcUrl || '').toLowerCase();
         const looksHls = !!looksHlsFlag || lower.includes('.m3u8');
         const nativeHls = castVideo.canPlayType('application/vnd.apple.mpegurl') !== '';
         currentCastUrl = srcUrl;
+        currentCastAudioUrl = audioUrl || '';
+        currentCastDirectAudioUrl = directAudioUrl || '';
+        currentCastAudioFallbackTried = false;
         failReportedUrl = '';
-        castVideo.muted = !audioEnabled;
+
+        if (currentCastAudioUrl) {
+          castVideo.muted = true;
+          castVideoAudio.src = currentCastAudioUrl;
+          castVideoAudio.volume = castVideo.volume;
+          castVideoAudio.muted = !audioEnabled;
+          try { castVideoAudio.load(); } catch (e) {}
+          startCastSyncLoop();
+        } else {
+          castVideoAudio.pause();
+          castVideoAudio.removeAttribute('src');
+          castVideo.muted = !audioEnabled;
+        }
 
         if (looksHls && !nativeHls) {
           rxLog('INFO', 'VIDEO', 'Loading hls.js for non-native HLS stream');
+          let netRetries = 0;
+          let mediaRetries = 0;
           ensureHlsJs().then((HlsLib) => {
             if (currentMode !== 'CASTING' || currentCastUrl !== srcUrl) return;
             if (!HlsLib || !HlsLib.isSupported()) {
               tryCastFallbackOrReport('Browser lacks HLS support — switching to MP4 backup');
               return;
             }
-            hlsInstance = new HlsLib({ enableWorker: true, lowLatencyMode: false });
-            hlsInstance.on(HlsLib.Events.ERROR, (_, data) => {
-              if (data && data.fatal) {
-                rxLog('ERROR', 'HLS', 'Fatal hls.js error type=' + data.type + ' details=' + data.details);
-                destroyHls();
-                tryCastFallbackOrReport('HLS playback failed (' + (data.details || data.type) + ')');
+            hlsInstance = new HlsLib({ enableWorker: true, lowLatencyMode: false, maxBufferLength: 30, maxMaxBufferLength: 60 });
+            hlsInstance.on(HlsLib.Events.LEVEL_SWITCHED, (_, data) => {
+              if (!hlsInstance || !hlsInstance.levels) return;
+              const lvl = hlsInstance.levels[data.level];
+              if (lvl) {
+                castHlsRes = lvl.height ? (lvl.height + 'p') : '';
+                castHlsBitrateKbps = lvl.bitrate ? Math.round(lvl.bitrate / 1000) : 0;
+                rxLog('INFO', 'HLS', 'Level ' + (lvl.height || '?') + 'p @ ' + castHlsBitrateKbps + 'kbps');
+                updateHudMeta();
               }
+            });
+            hlsInstance.on(HlsLib.Events.ERROR, (_, data) => {
+              if (!data || !data.fatal) return;
+              if (data.type === HlsLib.ErrorTypes.NETWORK_ERROR && netRetries < 1) {
+                netRetries++;
+                rxLog('WARN', 'HLS', 'Network error (' + data.details + '), retrying startLoad()');
+                hlsInstance.startLoad();
+                return;
+              }
+              if (data.type === HlsLib.ErrorTypes.MEDIA_ERROR && mediaRetries < 1) {
+                mediaRetries++;
+                rxLog('WARN', 'HLS', 'Media error (' + data.details + '), calling recoverMediaError()');
+                hlsInstance.recoverMediaError();
+                return;
+              }
+              rxLog('ERROR', 'HLS', 'Fatal hls.js error type=' + data.type + ' details=' + data.details);
+              destroyHls();
+              tryCastFallbackOrReport('HLS playback failed (' + (data.details || data.type) + ')');
             });
             hlsInstance.loadSource(srcUrl);
             hlsInstance.attachMedia(castVideo);
@@ -1787,7 +1993,6 @@
         }
 
         castVideo.src = srcUrl;
-        castVideo.muted = !audioEnabled;
         applyLoopAndSpeed(castLoop, castSpeed);
         try { castVideo.load(); } catch (e) {}
         castVideo.play().then(() => {
@@ -1796,24 +2001,27 @@
         scheduleCastWatchdog(srcUrl, false);
       }
 
-      function startCastVideo(url, directUrl, isHls) {
+      function startCastVideo(url, directUrl, isHls, audioUrl, directAudioUrl) {
         const proxyFull = resolveCastUrl(url || '');
         const directFull = directUrl || '';
+        const proxyAudioFull = resolveCastUrl(audioUrl || '');
+        const directAudioFull = directAudioUrl || '';
         currentCastProxyUrl = proxyFull;
         currentCastDirectUrl = directFull;
+        currentCastProxyAudioUrl = proxyAudioFull;
+        currentCastDirectAudioUrl = directAudioFull;
         currentCastIsHls = !!isHls;
-        currentCastKey = 'VIDEO|' + proxyFull + '|' + directFull;
+        currentCastAudioFallbackTried = false;
+        currentCastKey = 'VIDEO|' + proxyFull + '|' + directFull + '|' + proxyAudioFull + '|' + directAudioFull;
         castFallbackTried = false;
 
         // On HTTPS Netlify, prefer direct HTTPS URL first to avoid browser Mixed-Content blocks against http://<lan-ip>:8080/api/proxy
-        const isHttpsPage = location.protocol === 'https:';
-        const hasHttpsDirect = directFull.toLowerCase().startsWith('https://');
-        const proxyIsHttp = proxyFull.toLowerCase().startsWith('http://');
-        const primaryUrl = (isHttpsPage && proxyIsHttp && hasHttpsDirect) ? directFull : (proxyFull || directFull);
-        if (primaryUrl === directFull && proxyIsHttp && hasHttpsDirect) {
+        const primaryUrl = pickPreferredUrl(proxyFull, directFull);
+        const primaryAudioUrl = pickPreferredUrl(proxyAudioFull, directAudioFull);
+        if (primaryUrl === directFull && proxyFull.toLowerCase().startsWith('http://') && directFull.toLowerCase().startsWith('https://')) {
           rxLog('INFO', 'CAST', 'HTTPS receiver preferring direct HTTPS stream to avoid mixed content');
         }
-        loadCastSource(primaryUrl, directFull, currentCastIsHls);
+        loadCastSource(primaryUrl, directFull, currentCastIsHls, primaryAudioUrl, directAudioFull);
       }
 
       let boardTickTimer = null;
@@ -1960,32 +2168,43 @@
         return Object.assign({}, c, { schemaVersion: 2, background: { type: 'RADIAL_GRADIENT', startHex: c.bgStart || '#084D3F', endHex: c.bgEnd || '#02100D', loopAnimation: 'NONE', motionSpeed: 1 }, elements: els });
       }
 
-      function renderBgAnimationLayer(layer, bgAnim, accent, sHex, mutedCol, speed, isLight) {
+      function resolveContrastPartner(accent, isLight) {
+        const a = String(accent || '#01E1A4').toUpperCase();
+        if (a.indexOf('01E1A4') !== -1) return '#38BDF8';
+        if (a.indexOf('38BDF8') !== -1) return '#A78BFA';
+        if (a.indexOf('FF8A4C') !== -1) return '#F43F5E';
+        if (a.indexOf('FF2D55') !== -1) return '#FACC15';
+        if (a.indexOf('FACC15') !== -1) return '#FB7185';
+        return isLight ? '#0284C7' : '#38BDF8';
+      }
+
+      function renderBgAnimationLayer(layer, bgAnim, accent, sHex, mutedCol, speed, isLight, secondaryAccent) {
         if (!layer) return;
         layer.innerHTML = '';
         const sp = Math.max(0.4, Math.min(2.2, Number(speed || 1)));
+        const secCol = secondaryAccent || resolveContrastPartner(accent, isLight);
         if (bgAnim === 'MOVING_BLURS') {
           const specs = [
-            { w: '58%', h: '58%', l: '-8%', t: '-10%', col: accent, anim: 'bBlobDrift1', dur: 15 },
-            { w: '52%', h: '52%', l: '56%', t: '38%', col: mutedCol, anim: 'bBlobDrift2', dur: 18 },
-            { w: '46%', h: '46%', l: '24%', t: '52%', col: accent, anim: 'bBlobDrift3', dur: 21 },
+            { w: '58%', h: '58%', l: '-8%', t: '-10%', col: accent, anim: 'bBlobDrift1', dur: 14 },
+            { w: '54%', h: '54%', l: '54%', t: '34%', col: secCol, anim: 'bBlobDrift2', dur: 17 },
+            { w: '46%', h: '46%', l: '24%', t: '52%', col: mutedCol, anim: 'bBlobDrift3', dur: 20 },
           ];
           specs.forEach((b) => {
             const el = document.createElement('div');
             el.className = 'b-aurora-blob';
             el.style.width = b.w; el.style.height = b.h;
             el.style.left = b.l; el.style.top = b.t;
-            el.style.background = 'radial-gradient(circle, ' + b.col + ' 0%, transparent 70%)';
+            el.style.background = 'radial-gradient(circle, ' + hexToRgba(b.col, isLight ? 0.65 : 0.85) + ' 0%, transparent 70%)';
             el.style.animation = b.anim + ' ' + (b.dur / sp).toFixed(1) + 's ease-in-out infinite';
             layer.appendChild(el);
           });
         } else if (bgAnim === 'M3_SHAPES') {
           const shapes = [
-            { w: '24%', h: '20%', l: '6%', t: '8%', r: '9999px', rot: '-18deg', anim: 'bShapeFloatA', dur: 12, col: accent },
-            { w: '18%', h: '32%', l: '78%', t: '12%', r: '34%', rot: '22deg', anim: 'bShapeFloatB', dur: 14, col: mutedCol },
-            { w: '22%', h: '38%', l: '74%', t: '62%', r: '50%', rot: '0deg', anim: 'bShapeSpinSlow', dur: 28, col: accent },
-            { w: '16%', h: '28%', l: '10%', t: '64%', r: '28%', rot: '38deg', anim: 'bShapeFloatB', dur: 16, col: mutedCol },
-            { w: '10%', h: '18%', l: '44%', t: '8%', r: '50%', rot: '0deg', anim: 'bShapeFloatA', dur: 10, col: accent },
+            { w: '24%', h: '20%', l: '5%', t: '8%', r: '9999px', anim: 'bShapeFloatA', dur: 12, col: accent },
+            { w: '18%', h: '32%', l: '77%', t: '12%', r: '34%', anim: 'bShapeFloatB', dur: 14, col: secCol },
+            { w: '22%', h: '38%', l: '74%', t: '62%', r: '50%', anim: 'bShapeSpinSlow', dur: 26, col: accent },
+            { w: '16%', h: '28%', l: '9%', t: '64%', r: '26%', anim: 'bShapeFloatB', dur: 16, col: secCol },
+            { w: '11%', h: '19%', l: '44%', t: '6%', r: '50%', anim: 'bShapeFloatA', dur: 10, col: secCol },
           ];
           shapes.forEach((s) => {
             const el = document.createElement('div');
@@ -1993,35 +2212,45 @@
             el.style.width = s.w; el.style.height = s.h;
             el.style.left = s.l; el.style.top = s.t;
             el.style.borderRadius = s.r;
-            el.style.background = isLight ? hexToRgba(s.col, 0.25) : hexToRgba(s.col, 0.28);
-            el.style.border = 'calc(2px * var(--b-scale)) solid ' + hexToRgba(s.col, 0.45);
+            el.style.background = 'linear-gradient(135deg, ' + hexToRgba(s.col, isLight ? 0.34 : 0.42) + ', ' + hexToRgba(s.col, isLight ? 0.14 : 0.18) + ')';
+            el.style.border = 'calc(2.2px * var(--b-scale)) solid ' + hexToRgba(s.col, 0.85);
+            el.style.boxShadow = '0 10px 28px ' + hexToRgba(s.col, isLight ? 0.18 : 0.28);
             el.style.animation = s.anim + ' ' + (s.dur / sp).toFixed(1) + 's ease-in-out infinite';
             layer.appendChild(el);
           });
         } else if (bgAnim === 'BOKEH_GLOW') {
           const orbs = [
             { sz: '14%', l: '12%', t: '18%', dur: 9, d: 0 },
-            { sz: '9%', l: '28%', t: '68%', dur: 11, d: 1.4 },
+            { sz: '9.5%', l: '28%', t: '68%', dur: 11, d: 1.4 },
             { sz: '16%', l: '72%', t: '24%', dur: 13, d: 0.7 },
             { sz: '11%', l: '84%', t: '64%', dur: 10, d: 2.1 },
-            { sz: '7%', l: '52%', t: '14%', dur: 8.5, d: 0.9 },
-            { sz: '12%', l: '48%', t: '76%', dur: 12.5, d: 1.9 },
-            { sz: '8%', l: '18%', t: '44%', dur: 9.5, d: 2.8 },
+            { sz: '7.5%', l: '52%', t: '14%', dur: 8.5, d: 0.9 },
+            { sz: '12.5%', l: '48%', t: '76%', dur: 12.5, d: 1.9 },
+            { sz: '8.5%', l: '18%', t: '44%', dur: 9.5, d: 2.8 },
           ];
           orbs.forEach((o, i) => {
             const el = document.createElement('div');
             el.className = 'b-bokeh-orb';
             el.style.width = o.sz; el.style.aspectRatio = '1 / 1';
             el.style.left = o.l; el.style.top = o.t;
-            const col = i % 2 === 0 ? accent : mutedCol;
-            el.style.background = 'radial-gradient(circle, ' + hexToRgba(col, 0.75) + ' 0%, ' + hexToRgba(col, 0.0) + ' 72%)';
+            const col = i % 2 === 0 ? accent : secCol;
+            el.style.background = 'radial-gradient(circle, ' + hexToRgba(col, 0.82) + ' 0%, ' + hexToRgba(col, 0.34) + ' 55%, ' + hexToRgba(col, 0.0) + ' 74%)';
+            el.style.border = 'calc(1.6px * var(--b-scale)) solid ' + hexToRgba(col, 0.72);
+            el.style.boxShadow = '0 0 calc(20px * var(--b-scale)) ' + hexToRgba(col, 0.38);
             el.style.animation = 'bBokehRise ' + (o.dur / sp).toFixed(1) + 's ease-in-out ' + o.d + 's infinite';
             layer.appendChild(el);
           });
         } else if (bgAnim === 'PULSE_WAVE') {
-          [0, 1.8, 3.6].forEach((delay) => {
+          const core = document.createElement('div');
+          core.className = 'b-pulse-core';
+          core.style.background = 'radial-gradient(circle, ' + hexToRgba(accent, isLight ? 0.28 : 0.38) + ' 0%, ' + hexToRgba(secCol, isLight ? 0.14 : 0.18) + ' 45%, transparent 72%)';
+          layer.appendChild(core);
+          [0, 1.35, 2.7, 4.05].forEach((delay, idx) => {
             const ring = document.createElement('div');
+            const rCol = idx % 2 === 0 ? accent : secCol;
             ring.className = 'b-pulse-ring';
+            ring.style.borderColor = rCol;
+            ring.style.boxShadow = '0 0 calc(22px * var(--b-scale)) ' + hexToRgba(rCol, 0.55) + ', inset 0 0 calc(14px * var(--b-scale)) ' + hexToRgba(rCol, 0.25);
             ring.style.animation = 'bWaveExpand ' + (5.4 / sp).toFixed(1) + 's ease-out ' + (delay / sp).toFixed(2) + 's infinite';
             layer.appendChild(ring);
           });
@@ -2083,6 +2312,7 @@
         const mHex = bg.midHex || sHex;
         const eHex = bg.endHex || c.bgEnd || '#02100D';
         const isLight = isLightHex(sHex);
+        const secondaryAccent = c.secondaryAccent || resolveContrastPartner(accent, isLight);
         stage.classList.toggle('light-theme', isLight);
 
         bgImg.style.display = 'none';
@@ -2105,16 +2335,22 @@
         // Type 2A: Looping Background Animation
         const bgAnim = (bg.loopAnimation || 'NONE').toUpperCase();
         const motionSpeed = Math.max(0.4, Math.min(2.2, Number(bg.motionSpeed || 1.0)));
-        renderBgAnimationLayer(bgAnimLayer, bgAnim, accent, sHex, mutedCol, motionSpeed, isLight);
+        renderBgAnimationLayer(bgAnimLayer, bgAnim, accent, sHex, mutedCol, motionSpeed, isLight, secondaryAccent);
 
-        // LED Grid (with optional GRID_DRIFT motion) & Film Grain overlays
+        // High-contrast Grid + Glowing Dots (with optional GRID_DRIFT motion) & Film Grain overlays
         const showLed = !!(bg.ledGridEnabled || bgAnim === 'GRID_DRIFT');
         ledEl.style.display = showLed ? 'block' : 'none';
         if (showLed) {
           const op = typeof bg.ledGridOpacity === 'number' ? bg.ledGridOpacity : 0.24;
-          ledEl.style.backgroundImage = 'radial-gradient(' + (isLight ? 'rgba(4,55,48,' : 'rgba(255,255,255,') + op.toFixed(2) + ') 1.25px, transparent 1.25px)';
+          const lineAlpha = Math.max(0.20, Math.min(0.36, op));
+          const dotAlpha = Math.max(0.50, Math.min(0.75, op * 2.2));
+          ledEl.style.backgroundImage =
+            'radial-gradient(circle, ' + hexToRgba(accent, dotAlpha) + ' 1.6px, transparent 1.6px), ' +
+            'linear-gradient(to right, ' + hexToRgba(accent, lineAlpha) + ' 1px, transparent 1px), ' +
+            'linear-gradient(to bottom, ' + hexToRgba(accent, lineAlpha) + ' 1px, transparent 1px)';
+          ledEl.style.backgroundSize = '24px 24px';
           ledEl.style.animation = bgAnim === 'GRID_DRIFT'
-            ? ('bGridDrift ' + (3.2 / motionSpeed).toFixed(2) + 's linear infinite')
+            ? ('bGridDrift ' + (2.6 / motionSpeed).toFixed(2) + 's linear infinite')
             : 'none';
         } else {
           ledEl.style.animation = 'none';
@@ -2419,7 +2655,7 @@
         applyBurnInTimer();
       }
 
-      function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig) {
+      function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl) {
         const safeKind = (kind || 'VIDEO').toUpperCase();
         currentCastKind = safeKind;
         showBanner('');
@@ -2466,7 +2702,7 @@
         }
         hideAllCastMedia(false);
         castVideo.style.display = 'block';
-        startCastVideo(url, directUrl, isHls);
+        startCastVideo(url, directUrl, isHls, audioUrl, directAudioUrl);
       }
 
       // --- Apply Host State (identical rules to /watch) ---
@@ -2532,13 +2768,16 @@
           const target = d.castStreamUrl || '';
           const normalizedProxy = resolveCastUrl(target);
           const directTarget = d.castDirectUrl || '';
+          const audioTarget = d.castAudioUrl || '';
+          const normalizedAudio = resolveCastUrl(audioTarget);
+          const directAudioTarget = d.castDirectAudioUrl || '';
           const bCfg = d.castBoardConfig || null;
           const nextKey = castKind === 'TEXT'
             ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || '') + '|' + (bCfg ? JSON.stringify(bCfg) : ''))
-            : (castKind + '|' + normalizedProxy + '|' + directTarget);
+            : (castKind + '|' + normalizedProxy + '|' + directTarget + '|' + normalizedAudio + '|' + directAudioTarget);
           if (currentCastKey !== nextKey) {
             currentCastKey = nextKey;
-            startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg);
+            startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg, audioTarget, directAudioTarget);
           }
           if (d.castTitle && castKind !== 'TEXT') { titleToast.textContent = d.castTitle; titleToast.style.display = 'block'; }
           else { titleToast.style.display = 'none'; }
@@ -2652,15 +2891,26 @@
             if (msg.sessionToken) sessionToken = msg.sessionToken;
             if (msg.type === 'command') {
               const el = getActiveMediaEl();
-              if (msg.action === 'play') el.play().catch(() => {});
-              else if (msg.action === 'pause') el.pause();
-              else if (msg.action === 'stop') { el.pause(); el.currentTime = 0; }
-              else if (msg.action === 'seek' && typeof msg.position === 'number') el.currentTime = Math.max(0, msg.position);
-              else if (msg.action === 'volume' && typeof msg.volume === 'number') {
+              if (msg.action === 'play') {
+                el.play().catch(() => {});
+                if (hasPairedAudio()) { syncPairedAudioPosition(true); castVideoAudio.play().catch(() => {}); }
+              } else if (msg.action === 'pause') {
+                el.pause();
+                if (hasPairedAudio()) castVideoAudio.pause();
+              } else if (msg.action === 'stop') {
+                el.pause(); el.currentTime = 0;
+                if (hasPairedAudio()) { castVideoAudio.pause(); castVideoAudio.currentTime = 0; }
+              } else if (msg.action === 'seek' && typeof msg.position === 'number') {
+                const p = Math.max(0, msg.position);
+                el.currentTime = p;
+                if (hasPairedAudio()) { try { castVideoAudio.currentTime = p; } catch (e) {} }
+              } else if (msg.action === 'volume' && typeof msg.volume === 'number') {
                 const v = Math.max(0, Math.min(1, msg.volume));
-                castVideo.volume = v; castAudio.volume = v;
+                castVideo.volume = v; castVideoAudio.volume = v; castAudio.volume = v;
               } else if (msg.action === 'mute') {
-                castVideo.muted = !!msg.muted; castAudio.muted = !!msg.muted;
+                castVideo.muted = hasPairedAudio() ? true : !!msg.muted;
+                castVideoAudio.muted = !!msg.muted;
+                castAudio.muted = !!msg.muted;
               } else if (msg.action === 'speed' && typeof msg.speed === 'number') {
                 applyLoopAndSpeed(castLoop, msg.speed);
               } else if (msg.action === 'loop') {
@@ -2672,7 +2922,7 @@
             else if (msg.type === 'pong' && typeof msg.ts === 'number') { rttMs = Math.max(1, Date.now() - msg.ts); updateHudMeta(); }
             else if (msg.type === 'failover' && msg.streamUrl) {
               titleToast.textContent = 'Switched to backup stream'; titleToast.style.display = 'block';
-              startCastVideo(msg.streamUrl, msg.directUrl || '', !!msg.isHls);
+              startCastVideo(msg.streamUrl, msg.directUrl || '', !!msg.isHls, msg.audioUrl || '', msg.directAudioUrl || '');
             }
           };
           ws.onclose = (ev) => {

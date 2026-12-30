@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.castor.ProxyHeaderStore
 import com.example.castor.VideoExtractor
 import com.example.castor.YouTubeClientHeaders
 import com.example.castor.YtDlpExtractor
@@ -137,6 +138,168 @@ class YtDlpPipelineTest {
     }
 
     @Test
+    fun `parseInfoJson pairs 1080p DASH video with matching m4a audio and outranks 360p muxed MP4`() {
+        val json = """
+            {
+              "title": "HD Tech Talk",
+              "formats": [
+                {
+                  "format_id": "18",
+                  "url": "https://rr1---sn-test.googlevideo.com/videoplayback?c=ANDROID_VR&itag=18",
+                  "ext": "mp4",
+                  "protocol": "https",
+                  "vcodec": "avc1.42001E",
+                  "acodec": "mp4a.40.2",
+                  "height": 360
+                },
+                {
+                  "format_id": "137",
+                  "url": "https://rr1---sn-test.googlevideo.com/videoplayback?c=ANDROID_VR&itag=137",
+                  "ext": "mp4",
+                  "protocol": "https",
+                  "vcodec": "avc1.640028",
+                  "acodec": "none",
+                  "height": 1080,
+                  "tbr": 2800
+                },
+                {
+                  "format_id": "140",
+                  "url": "https://rr1---sn-test.googlevideo.com/videoplayback?c=ANDROID_VR&itag=140",
+                  "ext": "m4a",
+                  "protocol": "https",
+                  "vcodec": "none",
+                  "acodec": "mp4a.40.2",
+                  "tbr": 128
+                },
+                {
+                  "format_id": "251",
+                  "url": "https://rr1---sn-test.googlevideo.com/videoplayback?c=ANDROID_VR&itag=251",
+                  "ext": "webm",
+                  "protocol": "https",
+                  "vcodec": "none",
+                  "acodec": "opus",
+                  "tbr": 160
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = YtDlpExtractor.parseInfoJson(json, linkedSetOf())
+        val sorted = parsed.formats.sortedByDescending { it.score }
+        assertEquals(2, sorted.size)
+
+        val top = sorted[0]
+        assertEquals("137+140", top.id)
+        assertEquals(1080, top.height)
+        assertEquals("1080p · MP4+AAC", top.label)
+        assertTrue(top.hasAudio)
+        assertEquals(
+            "https://rr1---sn-test.googlevideo.com/videoplayback?c=ANDROID_VR&itag=140",
+            top.audioUrl,
+        )
+
+        val backup = sorted[1]
+        assertEquals("18", backup.id)
+        assertEquals("360p · MP4", backup.label)
+        assertNull(backup.audioUrl)
+        assertTrue("1080p paired DASH must beat 360p muxed", top.score > backup.score)
+    }
+
+    @Test
+    fun `parseInfoJson extracts hls_manifest_url and demotes silent unpaired video below muxed 360p`() {
+        val json = """
+            {
+              "title": "HLS Plus VideoOnly",
+              "hls_manifest_url": "https://cdn.example.com/stream/master.m3u8",
+              "height": 1080,
+              "formats": [
+                {
+                  "format_id": "18",
+                  "url": "https://cdn.example.com/low_360.mp4",
+                  "ext": "mp4",
+                  "protocol": "https",
+                  "vcodec": "avc1.42001E",
+                  "acodec": "mp4a.40.2",
+                  "height": 360
+                },
+                {
+                  "format_id": "137",
+                  "url": "https://cdn.example.com/silent_1080.mp4",
+                  "ext": "mp4",
+                  "protocol": "https",
+                  "vcodec": "avc1.640028",
+                  "acodec": "none",
+                  "height": 1080
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = YtDlpExtractor.parseInfoJson(json, linkedSetOf())
+        val sorted = parsed.formats.sortedByDescending { it.score }
+        assertEquals(3, sorted.size)
+        assertEquals("hls-master", sorted[0].id)
+        assertTrue(sorted[0].isHls)
+        assertEquals("18", sorted[1].id)
+        assertEquals("137", sorted[2].id)
+        assertFalse(sorted[2].hasAudio)
+        assertTrue("Silent video-only must rank below audio-bearing 360p", sorted[1].score > sorted[2].score)
+    }
+
+    @Test
+    fun `parseInfoJson captures Cookie and Origin headers and buildProxyUrl registers hid token`() {
+        val json = """
+            {
+              "title": "Protected Stream",
+              "cookies": "session=xyz123; path=/",
+              "http_headers": {
+                "Referer": "https://player.example.com/embed/1",
+                "Origin": "https://player.example.com",
+                "User-Agent": "Mozilla/5.0 Test"
+              },
+              "formats": [
+                {
+                  "format_id": "hd",
+                  "url": "https://media.example.com/video.m3u8",
+                  "ext": "m3u8",
+                  "protocol": "m3u8_native",
+                  "vcodec": "avc1.4d401f",
+                  "acodec": "mp4a.40.2",
+                  "height": 1080,
+                  "http_headers": {
+                    "Authorization": "Bearer secret-tok"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = YtDlpExtractor.parseInfoJson(json, linkedSetOf())
+        assertEquals(1, parsed.formats.size)
+        val fmt = parsed.formats.first()
+        assertEquals("session=xyz123; path=/", fmt.httpHeaders["Cookie"])
+        assertEquals("https://player.example.com", fmt.httpHeaders["Origin"])
+        assertEquals("Bearer secret-tok", fmt.httpHeaders["Authorization"])
+        assertEquals("https://player.example.com/embed/1", fmt.referer)
+        assertEquals("Mozilla/5.0 Test", fmt.userAgent)
+
+        val extractor = VideoExtractor(appContext = null)
+        val proxyUrl = extractor.buildProxyUrl(
+            localBaseUrl = "http://192.168.1.5:8080",
+            targetUrl = fmt.url,
+            refererUrl = fmt.referer,
+            userAgent = fmt.userAgent,
+            httpHeaders = fmt.httpHeaders,
+        )
+        assertTrue(proxyUrl.contains("&hid=h"))
+        val hid = Regex("[?&]hid=([^&]+)").find(proxyUrl)?.groupValues?.get(1)
+        assertNotNull(hid)
+        val resolved = ProxyHeaderStore.get(hid)
+        assertEquals("session=xyz123; path=/", resolved["Cookie"])
+        assertEquals("Bearer secret-tok", resolved["Authorization"])
+    }
+
+    @Test
     fun `readCappedBytes stops reading at maxBytes even on huge HTTP 200 streams`() {
         val bigPayload = ByteArray(100_000) { (it % 256).toByte() }
         val sample = YtDlpExtractor.readCappedBytes(ByteArrayInputStream(bigPayload), 16)
@@ -157,5 +320,6 @@ class YtDlpPipelineTest {
         assertTrue(built.startsWith("http://192.168.1.5:8080/api/proxy?url="))
         assertFalse(built.contains("&ref="))
         assertTrue(built.contains("&ua=CustomAgent%2F2.0"))
+        assertFalse(built.contains("&hid="))
     }
 }

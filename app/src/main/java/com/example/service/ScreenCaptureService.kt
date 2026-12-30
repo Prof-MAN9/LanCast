@@ -133,6 +133,31 @@ class ScreenCaptureService : Service() {
             Intent(context, ScreenCaptureService::class.java).apply {
                 action = ACTION_STOP
             }
+        internal fun computeDimensionsForDisplay(
+            nativeWidthPx: Int,
+            nativeHeightPx: Int,
+            densityDpi: Int,
+            preset: ResolutionPreset,
+        ): Triple<Int, Int, Int> {
+            val nativeW = if (nativeWidthPx > 0) nativeWidthPx else 1080
+            val nativeH = if (nativeHeightPx > 0) nativeHeightPx else 1920
+            val density = if (densityDpi > 0) densityDpi else DisplayMetrics.DENSITY_HIGH
+
+            if (preset == ResolutionPreset.NATIVE) {
+                val maxEdge = 1600f
+                val scale = if (max(nativeW, nativeH) > maxEdge) maxEdge / max(nativeW, nativeH) else 1f
+                val w = ((nativeW * scale).toInt() / 2) * 2
+                val h = ((nativeH * scale).toInt() / 2) * 2
+                return Triple(w.coerceAtLeast(320), h.coerceAtLeast(320), density)
+            }
+
+            val targetMax = preset.width.toFloat()
+            val currentMax = max(nativeW, nativeH).toFloat()
+            val scale = (targetMax / currentMax).coerceAtMost(1f)
+            val w = ((nativeW * scale).toInt() / 2) * 2
+            val h = ((nativeH * scale).toInt() / 2) * 2
+            return Triple(w.coerceAtLeast(320), h.coerceAtLeast(320), density)
+        }
     }
 
     private val tag = "ScreenCaptureService"
@@ -141,7 +166,11 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
     private var activeResolutionPreset: ResolutionPreset = ResolutionPreset.HD_720
+    private var activeCaptureWidth: Int = 0
+    private var activeCaptureHeight: Int = 0
+    private var activeCaptureDensity: Int = 0
 
     private val bitmapLock = Any()
     private var reusableFullBitmap: Bitmap? = null
@@ -154,7 +183,8 @@ class ScreenCaptureService : Service() {
     private var mixerThread: Thread? = null
     private var sysReaderThread: Thread? = null
     private var micReaderThread: Thread? = null
-    private val audioRunning = AtomicBoolean(false)
+    @Volatile
+    private var activeAudioSessionFlag: AtomicBoolean? = null
     private val isCapturing = AtomicBoolean(false)
     private val audioPacketsTotal = AtomicLong(0L)
 
@@ -292,6 +322,9 @@ class ScreenCaptureService : Service() {
             val hasTv = sharedServer?.hasTvViewer() == true
             activeResolutionPreset = _config.value.effectiveCaptureResolution(hasTvViewer = hasTv)
             val (width, height, density) = computeCaptureDimensions(activeResolutionPreset)
+            activeCaptureWidth = width
+            activeCaptureHeight = height
+            activeCaptureDensity = density
             val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             imageReader = reader
 
@@ -322,6 +355,20 @@ class ScreenCaptureService : Service() {
                 captureHandler,
             )
 
+            val dm = getSystemService(DisplayManager::class.java)
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) {}
+                override fun onDisplayRemoved(displayId: Int) {}
+                override fun onDisplayChanged(displayId: Int) {
+                    if (displayId != Display.DEFAULT_DISPLAY || !isCapturing.get()) return
+                    val hasTvNow = sharedServer?.hasTvViewer() == true
+                    val desired = _config.value.effectiveCaptureResolution(hasTvViewer = hasTvNow)
+                    maybeResizeVirtualDisplay(desired)
+                }
+            }
+            dm?.registerDisplayListener(listener, captureHandler)
+            displayListener = listener
+
             startReliableAudioEngine(projection)
             sharedServer?.logEvent("OK", "CAPTURE", "Screen capture started (${width}x$height)")
         } catch (e: Exception) {
@@ -334,11 +381,17 @@ class ScreenCaptureService : Service() {
     }
 
     private fun maybeResizeVirtualDisplay(requestedPreset: ResolutionPreset) {
-        if (requestedPreset == activeResolutionPreset) return
         val display = virtualDisplay ?: return
         val handler = captureHandler ?: return
         try {
             val (newW, newH, newDensity) = computeCaptureDimensions(requestedPreset)
+            if (requestedPreset == activeResolutionPreset &&
+                newW == activeCaptureWidth &&
+                newH == activeCaptureHeight &&
+                newDensity == activeCaptureDensity
+            ) {
+                return
+            }
             val newReader = ImageReader.newInstance(newW, newH, PixelFormat.RGBA_8888, 2)
             newReader.setOnImageAvailableListener({ r -> processAvailableFrame(r) }, handler)
             val oldReader = imageReader
@@ -346,6 +399,9 @@ class ScreenCaptureService : Service() {
             display.surface = newReader.surface
             imageReader = newReader
             activeResolutionPreset = requestedPreset
+            activeCaptureWidth = newW
+            activeCaptureHeight = newH
+            activeCaptureDensity = newDensity
             recycleBitmaps()
             oldReader?.close()
             sharedServer?.logEvent("INFO", "CAPTURE", "Resized capture to ${newW}x$newH ($requestedPreset)")
@@ -360,24 +416,12 @@ class ScreenCaptureService : Service() {
         val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
         @Suppress("DEPRECATION")
         display?.getRealMetrics(dm)
-        val nativeW = if (dm.widthPixels > 0) dm.widthPixels else 1080
-        val nativeH = if (dm.heightPixels > 0) dm.heightPixels else 1920
-        val density = if (dm.densityDpi > 0) dm.densityDpi else DisplayMetrics.DENSITY_HIGH
-
-        if (preset == ResolutionPreset.NATIVE) {
-            val maxEdge = 1600f
-            val scale = if (max(nativeW, nativeH) > maxEdge) maxEdge / max(nativeW, nativeH) else 1f
-            val w = ((nativeW * scale).toInt() / 2) * 2
-            val h = ((nativeH * scale).toInt() / 2) * 2
-            return Triple(w.coerceAtLeast(320), h.coerceAtLeast(320), density)
-        }
-
-        val targetMax = preset.width.toFloat()
-        val currentMax = max(nativeW, nativeH).toFloat()
-        val scale = (targetMax / currentMax).coerceAtMost(1f)
-        val w = ((nativeW * scale).toInt() / 2) * 2
-        val h = ((nativeH * scale).toInt() / 2) * 2
-        return Triple(w.coerceAtLeast(320), h.coerceAtLeast(320), density)
+        return computeDimensionsForDisplay(
+            nativeWidthPx = dm.widthPixels,
+            nativeHeightPx = dm.heightPixels,
+            densityDpi = dm.densityDpi,
+            preset = preset,
+        )
     }
 
     private fun processAvailableFrame(reader: ImageReader) {
@@ -476,7 +520,7 @@ class ScreenCaptureService : Service() {
                     outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, jpegBuffer)
                     val jpegBytes = jpegBuffer.toByteArray()
                     srv.broadcastMjpegFrame(jpegBytes)
-                    frameBytes = jpegBytes.size.toLong()
+                    frameBytes += jpegBytes.size.toLong()
                 }
 
                 if (encodeStartNs > 0L) {
@@ -569,7 +613,9 @@ class ScreenCaptureService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startReliableAudioEngine(projection: MediaProjection) {
-        audioRunning.set(true)
+        activeAudioSessionFlag?.set(false)
+        val sessionRunning = AtomicBoolean(true)
+        activeAudioSessionFlag = sessionRunning
         val sysRing = PcmRingBuffer(48000 * 2) // ~1s stereo safety ring
         val micRing = PcmRingBuffer(48000 * 2)
         val activePresetRef = java.util.concurrent.atomic.AtomicReference(_config.value.audioQuality)
@@ -584,7 +630,7 @@ class ScreenCaptureService : Service() {
             var backoffMs = 400L
 
             try {
-                while (audioRunning.get() && isCapturing.get()) {
+                while (sessionRunning.get() && isCapturing.get() && !Thread.currentThread().isInterrupted) {
                     val cfg = _config.value
                     val preset = cfg.audioQuality
                     if (!cfg.systemAudioEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -659,7 +705,7 @@ class ScreenCaptureService : Service() {
             var backoffMs = 400L
 
             try {
-                while (audioRunning.get() && isCapturing.get()) {
+                while (sessionRunning.get() && isCapturing.get() && !Thread.currentThread().isInterrupted) {
                     val cfg = _config.value
                     val preset = cfg.audioQuality
                     if (!cfg.micEnabled) {
@@ -741,7 +787,7 @@ class ScreenCaptureService : Service() {
             var nextTickNs = System.nanoTime()
 
             try {
-                while (audioRunning.get() && isCapturing.get()) {
+                while (sessionRunning.get() && isCapturing.get() && !Thread.currentThread().isInterrupted) {
                     val cfg = _config.value
                     if (cfg.audioQuality != activePreset) {
                         activePreset = cfg.audioQuality
@@ -997,10 +1043,18 @@ class ScreenCaptureService : Service() {
 
     private fun stopCaptureInternal() {
         isCapturing.set(false)
-        audioRunning.set(false)
+        activeAudioSessionFlag?.set(false)
+        activeAudioSessionFlag = null
         sysAudioActive = false
         micAudioActive = false
         releaseKeepAliveLocks()
+        displayListener?.let { listener ->
+            runCatching { getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(listener) }
+        }
+        displayListener = null
+        activeCaptureWidth = 0
+        activeCaptureHeight = 0
+        activeCaptureDensity = 0
         sharedServer?.webRtcEngine?.closeAllPeers()
         listOf(mixerThread, sysReaderThread, micReaderThread).forEach {
             try {

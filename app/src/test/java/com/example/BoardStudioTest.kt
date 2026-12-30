@@ -3,14 +3,22 @@ package com.example
 import com.example.model.BoardBgAnimation
 import com.example.model.BoardConfig
 import com.example.model.BoardElementKind
+import com.example.model.BoardFontFamily
 import com.example.model.BoardLoopTextAnimation
 import com.example.model.BoardOpenAnimation
 import com.example.model.BoardPreset
 import com.example.model.BoardTimerMode
 import com.example.model.BoardWidgetKind
+import com.example.server.BoardReceiverAssets
 import com.example.server.WatchWebAssets
 import com.example.ui.theme.LanCastThemePalette
+import com.example.ui.theme.resolveMaterialYouSecondaryWaveColor
 import android.content.Context
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ApplicationProvider
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -137,8 +145,84 @@ class BoardStudioTest {
         assertTrue("Watch HTML must load local Space Grotesk font", watchHtml.contains("/fonts/space_grotesk.ttf"))
         assertTrue("Watch HTML must load local Inter font", watchHtml.contains("/fonts/inter.ttf"))
         assertTrue("Watch HTML must load local JetBrains Mono font", watchHtml.contains("/fonts/jetbrains_mono.ttf"))
+        assertTrue("Watch HTML must load local Outfit font", watchHtml.contains("/fonts/outfit.ttf"))
+        assertTrue("Watch HTML must load local Plus Jakarta Sans font", watchHtml.contains("/fonts/plus_jakarta_sans.ttf"))
+        assertTrue("Watch HTML must load local Playfair Display font", watchHtml.contains("/fonts/playfair_display.ttf"))
+        assertTrue("Watch HTML must load local Pacifico font", watchHtml.contains("/fonts/pacifico.ttf"))
+        assertTrue("Watch HTML must load local Bebas Neue font", watchHtml.contains("/fonts/bebas_neue.ttf"))
+        assertFalse("Watch CSS must not clamp static TTF weight ranges", watchHtml.contains("font-weight: 400 900"))
         assertTrue("Favicon SVG must use Material You colors", favicon.contains("#7C3AED") && favicon.contains("#06B6D4"))
         assertTrue("Watch HTML must include board dual animation layer", watchHtml.contains("boardBgAnimLayer"))
+    }
+
+    @Test
+    fun materialYouWaveColor_neverFallsBackToNearWhiteOrNearBlack() {
+        val dynamicDark = darkColorScheme(
+            primary = Color(0xFF8CD6B6),
+            secondary = Color(0xFFC5CFC9), // washed-out near-white dynamic secondary
+            tertiary = Color(0xFF9ACCE2),
+            background = Color(0xFF0E1512),
+        )
+        val darkWave = resolveMaterialYouSecondaryWaveColor(dynamicDark, isDark = true)
+        val darkHsl = FloatArray(3)
+        ColorUtils.colorToHSL(darkWave.toArgb(), darkHsl)
+        assertTrue("Dark wave saturation should be vibrant, was ${darkHsl[1]}", darkHsl[1] >= 0.45f)
+        assertTrue("Dark wave lightness should avoid near-white/black, was ${darkHsl[2]}", darkHsl[2] in 0.35f..0.70f)
+
+        val dynamicLight = lightColorScheme(
+            primary = Color(0xFF1A6B52),
+            secondary = Color(0xFF4B5650), // dark muted charcoal dynamic secondary
+            tertiary = Color(0xFF39657B),
+            background = Color(0xFFF6FBF7),
+        )
+        val lightWave = resolveMaterialYouSecondaryWaveColor(dynamicLight, isDark = false)
+        val lightHsl = FloatArray(3)
+        ColorUtils.colorToHSL(lightWave.toArgb(), lightHsl)
+        assertTrue("Light wave saturation should be vibrant, was ${lightHsl[1]}", lightHsl[1] >= 0.45f)
+        assertTrue("Light wave lightness should avoid near-black/white, was ${lightHsl[2]}", lightHsl[2] in 0.28f..0.60f)
+
+        val darkPalette = LanCastThemePalette.fromColorScheme(dynamicDark, isDark = true)
+        assertFalse("Wave secondary hex must differ from raw washed-out white", darkPalette.secondary.equals("#C5CFC9", ignoreCase = true))
+    }
+
+    @Test
+    fun builtInPresets_useRichFontsHighContrastAnimationsAndNonOverlappingJoinQr() {
+        val presets = BoardPreset.builtInPresets("192.168.1.42", 8080, "123456")
+        assertTrue("Expected 12 showcase presets", presets.size >= 12)
+
+        val usedFonts = presets.flatMap { it.config.elements }.map { it.fontFamily }.toSet()
+        assertTrue(
+            "Presets should showcase diverse typography across families, got $usedFonts",
+            usedFonts.containsAll(
+                listOf(
+                    BoardFontFamily.CLASSIC,
+                    BoardFontFamily.ROUNDED,
+                    BoardFontFamily.SERIF,
+                    BoardFontFamily.SCRIPT,
+                    BoardFontFamily.POSTER,
+                    BoardFontFamily.DISPLAY,
+                    BoardFontFamily.MONO,
+                )
+            )
+        )
+        assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.PULSE_WAVE })
+        assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.GRID_DRIFT })
+
+        val joinPreset = presets.firstOrNull { it.id == "builtin_wifi" }
+        assertNotNull("Join QR preset must exist", joinPreset)
+        val titleEl = joinPreset!!.config.elementById("title")!!
+        val qrEl = joinPreset.config.elements.first { it.widgetKind == BoardWidgetKind.QR_CODE }
+        assertTrue("Join QR title must sit cleanly on left column", titleEl.xPct < 0.45f)
+        assertTrue("Join QR widget must sit cleanly on right column", qrEl.xPct > 0.65f)
+    }
+
+    @Test
+    fun boardReceiverAssets_preserveHighContrastBackgroundAnimations() {
+        assertFalse("M3 shapes must not double-multiply with opacity: 0.20", BoardReceiverAssets.BOARD_CSS.contains("opacity: 0.20;"))
+        assertFalse("LED grid must not wash out with mix-blend-mode: overlay", BoardReceiverAssets.BOARD_CSS.contains("mix-blend-mode: overlay;"))
+        assertTrue("Pulse wave CSS must include central core aura", BoardReceiverAssets.BOARD_CSS.contains(".b-pulse-core"))
+        val script = BoardReceiverAssets.buildBoardScript("identityUrl")
+        assertTrue("Board receiver JS must include resolveContrastPartner", script.contains("resolveContrastPartner"))
     }
 
     @Test
@@ -148,6 +232,7 @@ class BoardStudioTest {
         assertTrue("Netlify asset must include boardBgAnimLayer", html.contains("boardBgAnimLayer"))
         assertTrue("Netlify asset must include jiggle loop animation", html.contains("bLoopJiggle"))
         assertTrue("Netlify asset must include M3 shapes", html.contains("b-m3-shape"))
+        assertTrue("Netlify asset must include high-contrast resolveContrastPartner", html.contains("resolveContrastPartner"))
         assertTrue("Netlify asset must include manual color preset button", html.contains("colorPresetBtn"))
         assertFalse("Netlify asset must NOT auto-apply phone Material You theme", html.contains("applyThemePalette"))
     }

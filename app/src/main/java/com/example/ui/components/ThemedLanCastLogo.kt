@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import com.example.ui.theme.resolveMaterialYouSecondaryWaveColor
 
 /**
  * In-app LanCast logo mark drawn with exact `ic_lancast_logo.xml` geometry
@@ -30,7 +31,7 @@ fun ThemedLanCastLogo(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     frameColor: Color = MaterialTheme.colorScheme.primary,
-    waveColor: Color = MaterialTheme.colorScheme.secondary,
+    waveColor: Color = resolveMaterialYouSecondaryWaveColor(MaterialTheme.colorScheme),
 ) {
     val semanticsModifier = if (contentDescription != null) {
         modifier.semantics {

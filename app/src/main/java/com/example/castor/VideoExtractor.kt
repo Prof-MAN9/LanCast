@@ -12,6 +12,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -25,10 +26,14 @@ class VideoExtractor(appContext: Context? = null) {
 
     fun getYtDlpVersion(): String = ytDlpExtractor?.readInstalledVersion() ?: "unavailable"
 
-    suspend fun updateYtDlpEngine(): YtDlpExtractor.UpdateResult {
+    suspend fun warmUpYtDlp() {
+        ytDlpExtractor?.warmUp()
+    }
+
+    suspend fun updateYtDlpEngine(isBackground: Boolean = false): YtDlpExtractor.UpdateResult {
         val engine = ytDlpExtractor
             ?: return YtDlpExtractor.UpdateResult(false, false, "unavailable", "yt-dlp is not initialized.")
-        return engine.updateEngine()
+        return engine.updateEngine(isBackground = isBackground)
     }
 
     private val client = OkHttpClient.Builder()
@@ -50,7 +55,60 @@ class VideoExtractor(appContext: Context? = null) {
         val explicitUserAgent: String? = null,
     )
 
-    suspend fun extract(rawInput: String, localBaseUrl: String): Result<ExtractedMedia> =
+    private data class CachedExtraction(
+        val media: ExtractedMedia,
+        val storedAtMs: Long,
+    )
+
+    private val extractionCache = ConcurrentHashMap<String, CachedExtraction>()
+
+    companion object {
+        private const val CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val MAX_CACHE_ENTRIES = 32
+    }
+
+    fun clearCache() {
+        extractionCache.clear()
+    }
+
+    private fun cacheKey(normalizedUrl: String, ref: String?, ua: String?): String =
+        "$normalizedUrl|${ref.orEmpty()}|${ua.orEmpty()}"
+
+    private fun rebindProxyUrls(media: ExtractedMedia, localBaseUrl: String): ExtractedMedia {
+        val freshProxy = buildProxyUrl(
+            localBaseUrl = localBaseUrl,
+            targetUrl = media.streamUrl,
+            refererUrl = media.refererUrl,
+            userAgent = media.userAgent,
+            httpHeaders = media.httpHeaders,
+        )
+        val freshAudioProxy = media.audioUrl?.takeIf { it.isNotBlank() }?.let { aUrl ->
+            buildProxyUrl(
+                localBaseUrl = localBaseUrl,
+                targetUrl = aUrl,
+                refererUrl = ProxyHeaderStore.headerIgnoreCase(media.audioHeaders, "Referer"),
+                userAgent = ProxyHeaderStore.headerIgnoreCase(media.audioHeaders, "User-Agent") ?: media.userAgent,
+                httpHeaders = media.audioHeaders,
+            )
+        }
+        return media.copy(proxyUrl = freshProxy, audioProxyUrl = freshAudioProxy)
+    }
+
+    private fun storeInCache(key: String, media: ExtractedMedia) {
+        val now = System.currentTimeMillis()
+        extractionCache.entries.removeIf { now - it.value.storedAtMs >= CACHE_TTL_MS }
+        if (extractionCache.size >= MAX_CACHE_ENTRIES) {
+            val oldestKey = extractionCache.entries.minByOrNull { it.value.storedAtMs }?.key
+            if (oldestKey != null) extractionCache.remove(oldestKey)
+        }
+        extractionCache[key] = CachedExtraction(media = media, storedAtMs = now)
+    }
+
+    suspend fun extract(
+        rawInput: String,
+        localBaseUrl: String,
+        forceRefresh: Boolean = false,
+    ): Result<ExtractedMedia> =
         withContext(Dispatchers.IO) {
             val trimmed = rawInput.trim()
             if (trimmed.isEmpty()) {
@@ -64,19 +122,37 @@ class VideoExtractor(appContext: Context? = null) {
                 parsed.url
             }
 
+            val cKey = cacheKey(normalizedUrl, parsed.explicitReferer, parsed.explicitUserAgent)
+            if (!forceRefresh) {
+                val cached = extractionCache[cKey]
+                if (cached != null) {
+                    val ageMs = System.currentTimeMillis() - cached.storedAtMs
+                    if (ageMs < CACHE_TTL_MS) {
+                        com.example.util.DiagnosticLogger.logApp(
+                            "INFO",
+                            "EXTRACT",
+                            "Cache hit for $normalizedUrl (age=${ageMs / 1000}s)",
+                        )
+                        return@withContext Result.success(rebindProxyUrls(cached.media, localBaseUrl))
+                    } else {
+                        extractionCache.remove(cKey, cached)
+                    }
+                }
+            }
+
             try {
                 val detectedUa = parsed.explicitUserAgent ?: guessUserAgentForUrl(normalizedUrl)
                 val effectiveRef = parsed.explicitReferer
 
                 if (looksLikeDirectMediaUrl(normalizedUrl)) {
-                    return@withContext Result.success(
-                        probeDirectStream(
-                            url = normalizedUrl,
-                            localBaseUrl = localBaseUrl,
-                            explicitReferer = effectiveRef,
-                            userAgent = detectedUa,
-                        ),
+                    val directMedia = probeDirectStream(
+                        url = normalizedUrl,
+                        localBaseUrl = localBaseUrl,
+                        explicitReferer = effectiveRef,
+                        userAgent = detectedUa,
                     )
+                    storeInCache(cKey, directMedia)
+                    return@withContext Result.success(directMedia)
                 }
 
                 // Try embedded yt-dlp first for YouTube, Shorts, Vimeo, TikTok, Reddit, Twitch, X, etc.
@@ -88,9 +164,13 @@ class VideoExtractor(appContext: Context? = null) {
                         buildProxyUrl = ::buildProxyUrl,
                     )
                     if (ytResult.isSuccess) {
+                        ytResult.getOrNull()?.let { storeInCache(cKey, it) }
                         return@withContext ytResult
                     }
                     ytDlpError = ytResult.exceptionOrNull()
+                    if (ytDlpError is kotlinx.coroutines.CancellationException) {
+                        throw ytDlpError
+                    }
                     if (YouTubeClientHeaders.isYouTubeWebPage(normalizedUrl)) {
                         return@withContext Result.failure(
                             ytDlpError ?: IllegalStateException("Could not extract playable stream from YouTube URL."),
@@ -138,31 +218,31 @@ class VideoExtractor(appContext: Context? = null) {
                         val fmt = detectFormat(finalUrl, contentType.ifBlank { mimeFromQuery.orEmpty() })
                         val isHls = fmt == "HLS"
                         val normalizedCt = normalizeMimeType(finalUrl, contentType, isHls)
-                        return@withContext Result.success(
-                            ExtractedMedia(
-                                sourceUrl = normalizedUrl,
-                                streamUrl = finalUrl,
-                                proxyUrl = buildProxyUrl(localBaseUrl, finalUrl, effectiveRef, detectedUa),
-                                title = guessTitleFromUrl(finalUrl),
-                                format = fmt,
-                                contentType = normalizedCt,
-                                isHls = isHls,
-                                useProxy = true,
-                                refererUrl = effectiveRef,
-                                userAgent = detectedUa,
-                                sizeBytes = size,
-                                candidates = listOf(
-                                    StreamCandidate(
-                                        url = finalUrl,
-                                        label = "Direct $fmt",
-                                        format = fmt,
-                                        isHls = isHls,
-                                        refererUrl = effectiveRef,
-                                        userAgent = detectedUa,
-                                    ),
+                        val directMedia = ExtractedMedia(
+                            sourceUrl = normalizedUrl,
+                            streamUrl = finalUrl,
+                            proxyUrl = buildProxyUrl(localBaseUrl, finalUrl, effectiveRef, detectedUa),
+                            title = guessTitleFromUrl(finalUrl),
+                            format = fmt,
+                            contentType = normalizedCt,
+                            isHls = isHls,
+                            useProxy = true,
+                            refererUrl = effectiveRef,
+                            userAgent = detectedUa,
+                            sizeBytes = size,
+                            candidates = listOf(
+                                StreamCandidate(
+                                    url = finalUrl,
+                                    label = "Direct $fmt",
+                                    format = fmt,
+                                    isHls = isHls,
+                                    refererUrl = effectiveRef,
+                                    userAgent = detectedUa,
                                 ),
                             ),
                         )
+                        storeInCache(cKey, directMedia)
+                        return@withContext Result.success(directMedia)
                     }
 
                     // Strictly cap HTML reads to prevent OOM on large non-HTML payloads
@@ -254,23 +334,25 @@ class VideoExtractor(appContext: Context? = null) {
 
                     val best = candidates.first()
                     val bestUa = best.userAgent
-                    Result.success(
-                        ExtractedMedia(
-                            sourceUrl = normalizedUrl,
-                            streamUrl = best.url,
-                            proxyUrl = buildProxyUrl(localBaseUrl, best.url, pageRef, bestUa),
-                            title = title,
-                            format = best.format,
-                            contentType = normalizeMimeType(best.url, "", best.isHls),
-                            isHls = best.isHls,
-                            useProxy = true,
-                            refererUrl = pageRef,
-                            userAgent = bestUa,
-                            thumbnailUrl = thumb,
-                            candidates = candidates,
-                        ),
+                    val extracted = ExtractedMedia(
+                        sourceUrl = normalizedUrl,
+                        streamUrl = best.url,
+                        proxyUrl = buildProxyUrl(localBaseUrl, best.url, pageRef, bestUa),
+                        title = title,
+                        format = best.format,
+                        contentType = normalizeMimeType(best.url, "", best.isHls),
+                        isHls = best.isHls,
+                        useProxy = true,
+                        refererUrl = pageRef,
+                        userAgent = bestUa,
+                        thumbnailUrl = thumb,
+                        candidates = candidates,
                     )
+                    storeInCache(cKey, extracted)
+                    Result.success(extracted)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -357,15 +439,28 @@ class VideoExtractor(appContext: Context? = null) {
         targetUrl: String,
         refererUrl: String? = null,
         userAgent: String? = null,
+        httpHeaders: Map<String, String> = emptyMap(),
     ): String {
+        val sanitized = ProxyHeaderStore.sanitizeHeaders(httpHeaders, targetUrl)
+        val effRef = refererUrl?.takeIf { it.isNotBlank() }
+            ?: ProxyHeaderStore.headerIgnoreCase(sanitized, "Referer")
+        val effUa = userAgent?.takeIf { it.isNotBlank() }
+            ?: ProxyHeaderStore.headerIgnoreCase(sanitized, "User-Agent")
+        val hid = if (ProxyHeaderStore.hasExtraHeadersBeyondRefAndUa(sanitized)) {
+            ProxyHeaderStore.register(sanitized)
+        } else null
+
         val encoded = URLEncoder.encode(targetUrl, "UTF-8")
-        val refPart = if (!refererUrl.isNullOrBlank()) {
-            "&ref=${URLEncoder.encode(refererUrl, "UTF-8")}"
+        val refPart = if (!effRef.isNullOrBlank()) {
+            "&ref=${URLEncoder.encode(effRef, "UTF-8")}"
         } else ""
-        val uaPart = if (!userAgent.isNullOrBlank()) {
-            "&ua=${URLEncoder.encode(userAgent, "UTF-8")}"
+        val uaPart = if (!effUa.isNullOrBlank()) {
+            "&ua=${URLEncoder.encode(effUa, "UTF-8")}"
         } else ""
-        return "$localBaseUrl/api/proxy?url=$encoded$refPart$uaPart"
+        val hidPart = if (!hid.isNullOrBlank()) {
+            "&hid=${URLEncoder.encode(hid, "UTF-8")}"
+        } else ""
+        return "$localBaseUrl/api/proxy?url=$encoded$refPart$uaPart$hidPart"
     }
 
     private fun parseHeaderPipeInput(raw: String): ParsedInput {

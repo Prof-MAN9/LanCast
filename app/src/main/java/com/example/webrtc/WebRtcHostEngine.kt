@@ -2,8 +2,6 @@ package com.example.webrtc
 
 import android.content.Context
 import android.util.Log
-import com.example.util.SyncCodeUtils
-import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
@@ -77,7 +75,6 @@ class WebRtcHostEngine(
         @Volatile var connected: Boolean = false,
         @Volatile var remoteDescSet: Boolean = false,
         val pendingIce: MutableList<IceCandidate> = mutableListOf(),
-        val gatheredIce: MutableList<JSONObject> = mutableListOf(),
     )
 
     fun hasConnectedOrPendingPeers(): Boolean = peers.isNotEmpty()
@@ -194,9 +191,6 @@ class WebRtcHostEngine(
                     put("candidate", candidate.sdp)
                     put("sdpMid", candidate.sdpMid ?: "0")
                     put("sdpMLineIndex", candidate.sdpMLineIndex)
-                }
-                synchronized(entry.gatheredIce) {
-                    if (entry.gatheredIce.size < 24) entry.gatheredIce.add(obj)
                 }
                 onSignalIce(clientId, obj)
             }
@@ -324,102 +318,6 @@ class WebRtcHostEngine(
                 entry.pc.addIceCandidate(it)
             } catch (_: Exception) {
             }
-        }
-    }
-
-    /**
-     * Generates a self-contained compressed Offer Code (with gathered ICE candidates baked in)
-     * so a user on the Netlify fallback page can pair manually even if direct HTTP local IP is blocked.
-     */
-    fun createManualRoomOffer(
-        clientId: String = "netlify_manual",
-        onResult: (Result<String>) -> Unit,
-    ) {
-        val entry = createPeerEntry(clientId)
-        if (entry == null) {
-            onResult(Result.failure(IllegalStateException("WebRTC engine unavailable")))
-            return
-        }
-        val constraints = MediaConstraints().apply {
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"))
-        }
-        entry.pc.createOffer(object : SimpleSdpObserver() {
-            override fun onCreateSuccess(offer: SessionDescription?) {
-                if (offer == null) {
-                    onResult(Result.failure(IllegalStateException("Offer creation returned null")))
-                    return
-                }
-                entry.pc.setLocalDescription(object : SimpleSdpObserver() {
-                    override fun onSetSuccess() {
-                        // Brief ICE gathering wait (1.5s) to bundle host/srflx candidates cleanly
-                        Thread {
-                            try {
-                                Thread.sleep(1500L)
-                            } catch (_: InterruptedException) {
-                            }
-                            if (peers[clientId] !== entry) return@Thread
-                            val finalSdp = entry.pc.localDescription?.description ?: offer.description
-                            val iceSnapshot = synchronized(entry.gatheredIce) {
-                                JSONArray().apply { entry.gatheredIce.forEach { put(it) } }
-                            }
-                            val payload = JSONObject().apply {
-                                put("type", "offer")
-                                put("sdp", finalSdp)
-                                put("ice", iceSnapshot)
-                            }.toString()
-                            onResult(Result.success(SyncCodeUtils.compressSignalPayload(payload)))
-                        }.apply { isDaemon = true; start() }
-                    }
-
-                    override fun onSetFailure(error: String?) {
-                        onResult(Result.failure(IllegalStateException(error ?: "setLocalDescription failed")))
-                    }
-                }, offer)
-            }
-
-            override fun onCreateFailure(error: String?) {
-                onResult(Result.failure(IllegalStateException(error ?: "createOffer failed")))
-            }
-        }, constraints)
-    }
-
-    fun acceptManualRoomAnswer(answerToken: String, clientId: String = "netlify_manual"): Result<Unit> {
-        val raw = SyncCodeUtils.decompressSignalPayload(answerToken)
-            ?: return Result.failure(IllegalArgumentException("Invalid Answer Code format."))
-        val entry = peers[clientId]
-            ?: return Result.failure(IllegalStateException("Generate an Offer Code first."))
-        return try {
-            val json = JSONObject(raw)
-            val sdp = json.optString("sdp")
-            if (sdp.isBlank()) return Result.failure(IllegalArgumentException("Answer Code missing SDP."))
-            val desc = SessionDescription(SessionDescription.Type.ANSWER, sdp)
-            entry.pc.setRemoteDescription(object : SimpleSdpObserver() {
-                override fun onSetSuccess() {
-                    entry.remoteDescSet = true
-                    flushPendingIce(entry)
-                    val iceArr = json.optJSONArray("ice")
-                    if (iceArr != null) {
-                        for (i in 0 until iceArr.length()) {
-                            val c = iceArr.optJSONObject(i) ?: continue
-                            handleRemoteIce(
-                                clientId,
-                                c.optString("candidate"),
-                                c.optString("sdpMid", "0"),
-                                c.optInt("sdpMLineIndex", 0),
-                            )
-                        }
-                    }
-                    onLog("OK", "Netlify manual WebRTC answer accepted")
-                }
-
-                override fun onSetFailure(error: String?) {
-                    onLog("WARN", "Manual WebRTC answer failed: $error")
-                }
-            }, desc)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
     }
 

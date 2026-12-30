@@ -451,8 +451,6 @@ private fun ActiveModeContent(
                 onToggleKeepWifiAwake = { viewModel.toggleKeepWifiAwake() },
                 onForceRestartServer = { viewModel.forceRestartServer() },
                 onKickClient = { viewModel.kickConnectedClient(it) },
-                onGenerateManualOffer = { viewModel.generateManualRoomOffer() },
-                onAcceptManualAnswer = { viewModel.acceptManualRoomAnswer(it) },
                 onToggleDiagnostics = { viewModel.toggleDiagnostics() },
                 onClearLogs = { viewModel.clearDiagnosticLogs() },
                 onResetDefaults = { viewModel.resetToRecommendedDefaults() },

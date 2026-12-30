@@ -75,6 +75,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     private var discoveredDlnaDevices: List<ReceiverDevice> = emptyList()
     private var savedManualDevices: List<ReceiverDevice> = emptyList()
     private var dlnaPollJob: Job? = null
+    private var dlnaCastJob: Job? = null
+    private var extractJob: Job? = null
+    private var extractRequestSeq: Long = 0L
     private var watchdogJob: Job? = null
     private var slideshowJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -136,6 +139,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         registerNetworkWatchdog()
         startSelfHealingWatchdog()
         refreshDevicesList()
+        viewModelScope.launch { extractor.warmUpYtDlp() }
     }
 
     fun updateThemePalette(palette: com.example.ui.theme.LanCastThemePalette) {
@@ -235,7 +239,13 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     private fun buildLocalLoopbackUrl(media: ExtractedMedia): String {
         if (!media.useProxy) return media.streamUrl
         val port = _uiState.value.telemetry.serverPort
-        val base = extractor.buildProxyUrl("http://127.0.0.1:$port", media.streamUrl, media.refererUrl, media.userAgent)
+        val base = extractor.buildProxyUrl(
+            localBaseUrl = "http://127.0.0.1:$port",
+            targetUrl = media.streamUrl,
+            refererUrl = media.refererUrl,
+            userAgent = media.userAgent,
+            httpHeaders = media.httpHeaders,
+        )
         return if (_uiState.value.securityConfig.isLockActive) {
             val tok = java.net.URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
             "$base&token=$tok"
@@ -244,19 +254,76 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun buildLocalLoopbackAudioUrl(media: ExtractedMedia): String {
+        val rawAudio = media.audioUrl ?: return ""
+        if (!media.useProxy) return rawAudio
+        val port = _uiState.value.telemetry.serverPort
+        val headers = media.audioHeaders.ifEmpty { media.httpHeaders }
+        val base = extractor.buildProxyUrl(
+            localBaseUrl = "http://127.0.0.1:$port",
+            targetUrl = rawAudio,
+            refererUrl = media.refererUrl,
+            userAgent = media.userAgent,
+            httpHeaders = headers,
+        )
+        return if (_uiState.value.securityConfig.isLockActive) {
+            val tok = java.net.URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
+            "$base&token=$tok"
+        } else {
+            base
+        }
+    }
+
+    private fun toLocalLoopbackAudioUrl(rawUrl: String): String {
+        if (rawUrl.isBlank()) return ""
+        val idx = rawUrl.indexOf("/api/proxy?")
+        if (idx < 0) return rawUrl
+        val port = _uiState.value.telemetry.serverPort
+        val base = "http://127.0.0.1:$port" + rawUrl.substring(idx)
+        return if (_uiState.value.securityConfig.isLockActive && !base.contains("token=")) {
+            val tok = java.net.URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
+            "$base&token=$tok"
+        } else {
+            base
+        }
+    }
+
+    private fun buildAudioProxyUrl(baseUrl: String, media: ExtractedMedia): String? {
+        val rawAudio = media.audioUrl ?: return null
+        val headers = media.audioHeaders.ifEmpty { media.httpHeaders }
+        return extractor.buildProxyUrl(
+            localBaseUrl = baseUrl,
+            targetUrl = rawAudio,
+            refererUrl = media.refererUrl,
+            userAgent = media.userAgent,
+            httpHeaders = headers,
+        )
+    }
+
     private fun rebuildProxyUrlIfNeeded() {
         val media = _uiState.value.extractedMedia ?: return
         val baseUrl = _uiState.value.telemetry.baseUrl
-        val freshProxy = extractor.buildProxyUrl(baseUrl, media.streamUrl, media.refererUrl, media.userAgent)
-        if (freshProxy != media.proxyUrl) {
-            val updated = media.copy(proxyUrl = freshProxy)
+        val freshProxy = extractor.buildProxyUrl(
+            localBaseUrl = baseUrl,
+            targetUrl = media.streamUrl,
+            refererUrl = media.refererUrl,
+            userAgent = media.userAgent,
+            httpHeaders = media.httpHeaders,
+        )
+        val freshAudioProxy = buildAudioProxyUrl(baseUrl, media)
+        if (freshProxy != media.proxyUrl || freshAudioProxy != media.audioProxyUrl) {
+            val updated = media.copy(proxyUrl = freshProxy, audioProxyUrl = freshAudioProxy)
             val loopbackUrl = buildLocalLoopbackUrl(updated)
+            val loopbackAudioUrl = buildLocalLoopbackAudioUrl(updated)
             _uiState.update { s ->
                 val pb = if (s.castPlayback.isActive && s.castPlayback.targetDeviceId == "browser_watch" && media.useProxy) {
                     s.castPlayback.copy(
                         activeStreamUrl = freshProxy,
                         localPlayerUrl = loopbackUrl,
                         directStreamUrl = updated.streamUrl,
+                        activeAudioUrl = updated.effectiveAudioUrl.orEmpty(),
+                        localAudioUrl = loopbackAudioUrl,
+                        directAudioUrl = updated.audioUrl.orEmpty(),
                     )
                 } else s.castPlayback
                 s.copy(extractedMedia = updated, castPlayback = pb)
@@ -269,6 +336,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     status = StreamStatus.CASTING,
                     directUrl = updated.streamUrl,
                     isHls = updated.isHls,
+                    audioUrl = updated.effectiveAudioUrl.orEmpty(),
+                    directAudioUrl = updated.audioUrl.orEmpty(),
                 )
             }
         }
@@ -366,7 +435,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 val elapsed = System.currentTimeMillis() - ytLastUpdateMs
                 if (ytLastUpdateMs == 0L || elapsed >= weekMs) {
                     launch {
-                        delay(3_000L)
+                        delay(10_000L)
                         runYtDlpUpdate(manual = false)
                     }
                 }
@@ -541,7 +610,13 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         val baseUrl = state.telemetry.baseUrl
         val nextRef = nextHealthy.refererUrl
         val nextUa = nextHealthy.userAgent
-        val nextProxy = extractor.buildProxyUrl(baseUrl, nextHealthy.url, nextRef, nextUa)
+        val nextHeaders = nextHealthy.httpHeaders
+        val nextAudioUrl = nextHealthy.audioUrl
+        val nextAudioHeaders = nextHealthy.audioHeaders.ifEmpty { nextHeaders }
+        val nextProxy = extractor.buildProxyUrl(baseUrl, nextHealthy.url, nextRef, nextUa, nextHeaders)
+        val nextAudioProxy = if (!nextAudioUrl.isNullOrBlank()) {
+            extractor.buildProxyUrl(baseUrl, nextAudioUrl, nextRef, nextUa, nextAudioHeaders)
+        } else null
         val switchedMedia = media.copy(
             streamUrl = nextHealthy.url,
             proxyUrl = nextProxy,
@@ -549,10 +624,15 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             isHls = nextHealthy.isHls,
             refererUrl = nextRef,
             userAgent = nextUa,
+            httpHeaders = nextHeaders,
+            audioUrl = nextAudioUrl,
+            audioProxyUrl = nextAudioProxy,
+            audioHeaders = nextAudioHeaders,
             contentType = YouTubeClientHeaders.mimeTypeForFormat(nextHealthy.format, nextHealthy.isHls),
             candidates = updatedCandidates,
         )
         val loopbackUrl = buildLocalLoopbackUrl(switchedMedia)
+        val loopbackAudioUrl = buildLocalLoopbackAudioUrl(switchedMedia)
         _uiState.update { s ->
             s.copy(
                 extractedMedia = switchedMedia,
@@ -561,13 +641,23 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     activeStreamUrl = switchedMedia.effectiveUrl,
                     localPlayerUrl = loopbackUrl,
                     directStreamUrl = switchedMedia.streamUrl,
+                    activeAudioUrl = switchedMedia.effectiveAudioUrl.orEmpty(),
+                    localAudioUrl = loopbackAudioUrl,
+                    directAudioUrl = switchedMedia.audioUrl.orEmpty(),
                     activeFailoverIndex = s.castPlayback.activeFailoverIndex + 1,
                 ),
                 statusMessage = "Switched to backup ${nextHealthy.label}",
             )
         }
         if (state.castPlayback.targetDeviceId == "browser_watch") {
-            server.sendFailoverNotification(reason, switchedMedia.effectiveUrl, switchedMedia.streamUrl, switchedMedia.isHls)
+            server.sendFailoverNotification(
+                reason = reason,
+                newStreamUrl = switchedMedia.effectiveUrl,
+                directUrl = switchedMedia.streamUrl,
+                isHls = switchedMedia.isHls,
+                audioUrl = switchedMedia.effectiveAudioUrl.orEmpty(),
+                directAudioUrl = switchedMedia.audioUrl.orEmpty(),
+            )
             server.updateCastState(
                 active = true,
                 title = switchedMedia.title,
@@ -575,6 +665,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 status = StreamStatus.CASTING,
                 directUrl = switchedMedia.streamUrl,
                 isHls = switchedMedia.isHls,
+                audioUrl = switchedMedia.effectiveAudioUrl.orEmpty(),
+                directAudioUrl = switchedMedia.audioUrl.orEmpty(),
             )
         } else {
             castMediaToSelected(switchedMedia, forceWatch = false)
@@ -752,49 +844,6 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(statusMessage = "Disconnected client $clientId.") }
     }
 
-    fun generateManualRoomOffer() {
-        if (_uiState.value.isGeneratingOffer) return
-        _uiState.update { it.copy(isGeneratingOffer = true, manualOfferCode = "") }
-        server.webRtcEngine.createManualRoomOffer { res ->
-            res.fold(
-                onSuccess = { code ->
-                    _uiState.update {
-                        it.copy(
-                            isGeneratingOffer = false,
-                            manualOfferCode = code,
-                            statusMessage = "Offer Code ready. Paste it into the Netlify receiver page.",
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            isGeneratingOffer = false,
-                            statusMessage = err.message ?: "Unable to create WebRTC Offer Code.",
-                        )
-                    }
-                },
-            )
-        }
-    }
-
-    fun acceptManualRoomAnswer(answerCode: String) {
-        val clean = answerCode.trim()
-        if (clean.isEmpty()) {
-            _uiState.update { it.copy(statusMessage = "Paste the LC1:... Answer Code from Netlify first.") }
-            return
-        }
-        val res = server.webRtcEngine.acceptManualRoomAnswer(clean)
-        res.fold(
-            onSuccess = {
-                _uiState.update { it.copy(statusMessage = "Answer Code accepted! Establishing WebRTC link…") }
-            },
-            onFailure = { err ->
-                _uiState.update { it.copy(statusMessage = err.message ?: "Invalid Answer Code.") }
-            },
-        )
-    }
-
     private fun updateResilienceConfig(transform: ResilienceConfig.() -> ResilienceConfig) {
         val next = _uiState.value.resilienceConfig.transform()
         server.updateResilienceConfig(next)
@@ -903,7 +952,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(extractionError = "Paste a webpage URL or direct .mp4 / .m3u8 link.") }
             return
         }
-        viewModelScope.launch {
+        val reqSeq = ++extractRequestSeq
+        extractJob?.cancel()
+        val forceRefresh = overrideUrl == null &&
+            _uiState.value.extractedMedia?.sourceUrl.equals(target, ignoreCase = false)
+        extractJob = viewModelScope.launch {
             refreshNetworkIp()
             _uiState.update {
                 it.copy(
@@ -914,7 +967,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             val baseUrl = _uiState.value.telemetry.baseUrl
-            val result = extractor.extract(target, baseUrl)
+            val result = extractor.extract(target, baseUrl, forceRefresh = forceRefresh)
+            if (reqSeq != extractRequestSeq) return@launch
             result.fold(
                 onSuccess = { media ->
                     DiagnosticLogger.logApp(
@@ -957,15 +1011,25 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         val baseUrl = _uiState.value.telemetry.baseUrl
         val ref = candidate.refererUrl
         val ua = candidate.userAgent
+        val hdrs = candidate.httpHeaders
+        val audUrl = candidate.audioUrl
+        val audHdrs = candidate.audioHeaders.ifEmpty { hdrs }
+        val audProxy = if (!audUrl.isNullOrBlank()) {
+            extractor.buildProxyUrl(baseUrl, audUrl, ref, ua, audHdrs)
+        } else null
         _uiState.update { s ->
             s.copy(
                 extractedMedia = current.copy(
                     streamUrl = candidate.url,
-                    proxyUrl = extractor.buildProxyUrl(baseUrl, candidate.url, ref, ua),
+                    proxyUrl = extractor.buildProxyUrl(baseUrl, candidate.url, ref, ua, hdrs),
                     format = candidate.format,
                     isHls = candidate.isHls,
                     refererUrl = ref,
                     userAgent = ua,
+                    httpHeaders = hdrs,
+                    audioUrl = audUrl,
+                    audioProxyUrl = audProxy,
+                    audioHeaders = audHdrs,
                     contentType = YouTubeClientHeaders.mimeTypeForFormat(candidate.format, candidate.isHls),
                 ),
             )
@@ -987,7 +1051,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         if (_uiState.value.ytDlpUpdating) return
         _uiState.update { it.copy(ytDlpUpdating = true) }
         if (manual) _uiState.update { it.copy(statusMessage = "Checking for yt-dlp update…") }
-        val res = extractor.updateYtDlpEngine()
+        val res = extractor.updateYtDlpEngine(isBackground = !manual)
         val nowMs = System.currentTimeMillis()
         if (res.success) {
             prefs.saveYtDlpUpdateMeta(nowMs, res.version)
@@ -1012,8 +1076,18 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleProxyMode() {
         val current = _uiState.value.extractedMedia ?: return
-        val freshProxy = extractor.buildProxyUrl(_uiState.value.telemetry.baseUrl, current.streamUrl, current.refererUrl, current.userAgent)
-        _uiState.update { it.copy(extractedMedia = current.copy(proxyUrl = freshProxy, useProxy = !current.useProxy)) }
+        val baseUrl = _uiState.value.telemetry.baseUrl
+        val freshProxy = extractor.buildProxyUrl(baseUrl, current.streamUrl, current.refererUrl, current.userAgent, current.httpHeaders)
+        val freshAudioProxy = buildAudioProxyUrl(baseUrl, current)
+        _uiState.update {
+            it.copy(
+                extractedMedia = current.copy(
+                    proxyUrl = freshProxy,
+                    audioProxyUrl = freshAudioProxy,
+                    useProxy = !current.useProxy,
+                ),
+            )
+        }
     }
 
     fun clearExtractedMedia() {
@@ -1107,17 +1181,50 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         refreshNetworkIp()
         val targetId = if (forceWatch) "browser_watch" else _uiState.value.selectedDeviceId
         val target = _uiState.value.devices.firstOrNull { it.id == targetId } ?: return
-        val freshProxy = extractor.buildProxyUrl(_uiState.value.telemetry.baseUrl, media.streamUrl, media.refererUrl, media.userAgent)
-        val syncedMedia = media.copy(proxyUrl = freshProxy)
+        val baseUrl = _uiState.value.telemetry.baseUrl
+
+        // DLNA TVs only accept one URI via SetAVTransportURI and cannot sync a separate audio element.
+        // Auto-select the highest-ranked single-URL muxed/HLS stream when targeting DLNA TVs.
+        val resolvedMedia = if (target.type != ReceiverType.BROWSER_WATCH && !media.audioUrl.isNullOrBlank()) {
+            val muxedCand = media.candidates.firstOrNull { !it.failed && it.audioUrl.isNullOrBlank() && it.hasAudio }
+            if (muxedCand != null) {
+                DiagnosticLogger.logApp("INFO", "DLNA", "Split A/V unsupported by UPnP TV; auto-selecting single-URL source: ${muxedCand.label}")
+                media.copy(
+                    streamUrl = muxedCand.url,
+                    format = muxedCand.format,
+                    isHls = muxedCand.isHls,
+                    refererUrl = muxedCand.refererUrl,
+                    userAgent = muxedCand.userAgent,
+                    httpHeaders = muxedCand.httpHeaders,
+                    audioUrl = null,
+                    audioProxyUrl = null,
+                    audioHeaders = emptyMap(),
+                    contentType = YouTubeClientHeaders.mimeTypeForFormat(muxedCand.format, muxedCand.isHls),
+                )
+            } else media
+        } else media
+
+        val freshProxy = extractor.buildProxyUrl(
+            localBaseUrl = baseUrl,
+            targetUrl = resolvedMedia.streamUrl,
+            refererUrl = resolvedMedia.refererUrl,
+            userAgent = resolvedMedia.userAgent,
+            httpHeaders = resolvedMedia.httpHeaders,
+        )
+        val freshAudioProxy = buildAudioProxyUrl(baseUrl, resolvedMedia)
+        val syncedMedia = resolvedMedia.copy(proxyUrl = freshProxy, audioProxyUrl = freshAudioProxy)
         val streamUrl = syncedMedia.effectiveUrl
         val loopbackUrl = buildLocalLoopbackUrl(syncedMedia)
+        val audioUrl = syncedMedia.effectiveAudioUrl.orEmpty()
+        val loopbackAudioUrl = buildLocalLoopbackAudioUrl(syncedMedia)
+        val directAudioUrl = syncedMedia.audioUrl.orEmpty()
 
         if (target.type == ReceiverType.BROWSER_WATCH) {
             if (_uiState.value.isMirroring) stopMirrorService()
             DiagnosticLogger.logApp(
                 "INFO",
                 "CAST",
-                "Cast -> /watch mode=${_uiState.value.castStreamMode.name} format=${syncedMedia.format} proxy=${syncedMedia.useProxy} url=${streamUrl.take(120)}",
+                "Cast -> /watch mode=${_uiState.value.castStreamMode.name} format=${syncedMedia.format} pairedAudio=${audioUrl.isNotBlank()} proxy=${syncedMedia.useProxy} url=${streamUrl.take(120)}",
             )
             server.updateCastState(
                 active = true,
@@ -1126,6 +1233,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 status = StreamStatus.CASTING,
                 directUrl = syncedMedia.streamUrl,
                 isHls = syncedMedia.isHls,
+                audioUrl = audioUrl,
+                directAudioUrl = directAudioUrl,
             )
             dlnaPollJob?.cancel()
             _uiState.update { s ->
@@ -1142,6 +1251,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                         activeStreamUrl = streamUrl,
                         localPlayerUrl = loopbackUrl,
                         directStreamUrl = syncedMedia.streamUrl,
+                        activeAudioUrl = audioUrl,
+                        localAudioUrl = loopbackAudioUrl,
+                        directAudioUrl = directAudioUrl,
                     ),
                     statusMessage = "Streaming to /watch (${s.telemetry.watchUrl})",
                 )
@@ -1155,17 +1267,13 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     statusMessage = "${target.name} has no UPnP endpoint. Routing stream to /watch.",
                 )
             }
-            castMediaToSelected(syncedMedia, forceWatch = true)
+            castMediaToSelected(media, forceWatch = true)
             return
         }
 
-        val dlnaStreamUrl = if (syncedMedia.useProxy && _uiState.value.securityConfig.isLockActive) {
-            val tok = java.net.URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
-            "$streamUrl&token=$tok"
-        } else {
-            streamUrl
-        }
-        viewModelScope.launch {
+        val dlnaStreamUrl = appendPinTokenIfNeeded(streamUrl, syncedMedia.useProxy || streamUrl.contains("/api/local/"))
+        dlnaCastJob?.cancel()
+        dlnaCastJob = viewModelScope.launch {
             val res = dlna.castToDlnaDevice(
                 device = target,
                 streamUrl = dlnaStreamUrl,
@@ -1189,6 +1297,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                                 activeStreamUrl = streamUrl,
                                 localPlayerUrl = loopbackUrl,
                                 directStreamUrl = syncedMedia.streamUrl,
+                                activeAudioUrl = audioUrl,
+                                localAudioUrl = loopbackAudioUrl,
+                                directAudioUrl = directAudioUrl,
                             ),
                             statusMessage = "Casting \"${syncedMedia.title}\" to ${target.name}",
                         )
@@ -1659,19 +1770,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun castTextBoard(title: String, body: String) {
-        castBoard(
-            BoardConfig.quick(
-                title = title.trim().ifBlank { "LanCast Notice" },
-                body = body.trim(),
-            ),
-        )
-    }
-
     fun enqueueCurrentExtractedMedia() {
         val media = _uiState.value.extractedMedia ?: return
-        val freshProxy = extractor.buildProxyUrl(_uiState.value.telemetry.baseUrl, media.streamUrl, media.refererUrl, media.userAgent)
-        val synced = media.copy(proxyUrl = freshProxy)
+        val baseUrl = _uiState.value.telemetry.baseUrl
+        val freshProxy = extractor.buildProxyUrl(baseUrl, media.streamUrl, media.refererUrl, media.userAgent, media.httpHeaders)
+        val freshAudioProxy = buildAudioProxyUrl(baseUrl, media)
+        val synced = media.copy(proxyUrl = freshProxy, audioProxyUrl = freshAudioProxy)
         val item = CastQueueItem(
             id = UUID.randomUUID().toString(),
             title = synced.title,
@@ -1682,6 +1786,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             mimeType = synced.contentType,
             sizeBytes = synced.sizeBytes ?: -1L,
             isHls = synced.isHls,
+            audioUrl = synced.effectiveAudioUrl,
+            directAudioUrl = synced.audioUrl,
         )
         _uiState.update { s ->
             s.copy(
@@ -1691,11 +1797,31 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun refreshLocalEndpointUrl(rawUrl: String, newBaseUrl: String): String {
+        if (rawUrl.isBlank()) return rawUrl
+        val apiIdx = rawUrl.indexOf("/api/")
+        return if (apiIdx > 0 && rawUrl.startsWith("http://", ignoreCase = true)) {
+            "$newBaseUrl${rawUrl.substring(apiIdx)}"
+        } else {
+            rawUrl
+        }
+    }
+
+    private fun appendPinTokenIfNeeded(url: String, isLocalOrProxy: Boolean): String {
+        if (!isLocalOrProxy || !_uiState.value.securityConfig.isLockActive || url.contains("token=")) {
+            return url
+        }
+        val tok = URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
+        return "$url${if (url.contains("?")) "&" else "?"}token=$tok"
+    }
+
     fun playQueueItemAt(index: Int) {
         val queue = _uiState.value.castQueue
         if (index !in queue.indices) return
         val item = queue[index]
         refreshNetworkIp()
+        val baseUrl = _uiState.value.telemetry.baseUrl
+        val loopbackBase = "http://127.0.0.1:${_uiState.value.telemetry.serverPort}"
         val selected = _uiState.value.devices.firstOrNull { it.id == _uiState.value.selectedDeviceId }
         val useWatch = selected == null ||
             selected.type == ReceiverType.BROWSER_WATCH ||
@@ -1708,15 +1834,19 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
         slideshowJob?.cancel()
 
+        val refreshedStreamUrl = item.localMediaId?.let {
+            buildLocalServedUrl(it, baseUrl, includeInternalToken = false)
+        } ?: refreshLocalEndpointUrl(item.streamUrl, baseUrl)
+        val refreshedLocalUrl = item.localMediaId?.let {
+            buildLocalServedUrl(it, loopbackBase, includeInternalToken = true)
+        } ?: refreshLocalEndpointUrl(item.localPlayerUrl, loopbackBase)
+        val itemAudioUrl = item.audioUrl?.let { refreshLocalEndpointUrl(it, baseUrl) }.orEmpty()
+        val itemDirectAudioUrl = item.directAudioUrl.orEmpty()
+        val itemLocalAudioUrl = toLocalLoopbackAudioUrl(itemAudioUrl.ifBlank { itemDirectAudioUrl })
+
         if (useWatch) {
             if (_uiState.value.isMirroring) stopMirrorService()
-            val refreshedStreamUrl = item.localMediaId?.let {
-                buildLocalServedUrl(it, _uiState.value.telemetry.baseUrl, includeInternalToken = false)
-            } ?: item.streamUrl
-            val refreshedLocalUrl = item.localMediaId?.let {
-                buildLocalServedUrl(it, "http://127.0.0.1:${_uiState.value.telemetry.serverPort}", includeInternalToken = true)
-            } ?: item.localPlayerUrl
-
+            dlnaCastJob?.cancel()
             DiagnosticLogger.logApp("INFO", "CAST", "Queue play [$index] kind=${item.kind.name} title=${item.title}")
             server.updateCastState(
                 active = true,
@@ -1731,6 +1861,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 boardConfigJson = if (item.kind == CastMediaKind.TEXT) item.boardConfigJson else "",
                 loop = loop,
                 speed = speed,
+                audioUrl = itemAudioUrl,
+                directAudioUrl = itemDirectAudioUrl,
             )
             dlnaPollJob?.cancel()
             _uiState.update { s ->
@@ -1748,6 +1880,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                         activeStreamUrl = refreshedStreamUrl,
                         localPlayerUrl = refreshedLocalUrl,
                         directStreamUrl = item.directStreamUrl,
+                        activeAudioUrl = itemAudioUrl,
+                        localAudioUrl = itemLocalAudioUrl,
+                        directAudioUrl = itemDirectAudioUrl,
                         activeMediaKind = item.kind,
                         boardTitle = if (item.kind == CastMediaKind.TEXT) item.title else "",
                         boardBody = item.boardBody,
@@ -1763,10 +1898,15 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             }
         } else {
             val dlnaTarget = selected
-            viewModelScope.launch {
+            val dlnaStreamUrl = appendPinTokenIfNeeded(
+                refreshedStreamUrl,
+                isLocalOrProxy = item.localMediaId != null || refreshedStreamUrl.contains("/api/proxy") || refreshedStreamUrl.contains("/api/local/"),
+            )
+            dlnaCastJob?.cancel()
+            dlnaCastJob = viewModelScope.launch {
                 val res = dlna.castToDlnaDevice(
                     device = dlnaTarget,
-                    streamUrl = item.streamUrl,
+                    streamUrl = dlnaStreamUrl,
                     title = item.title,
                     contentType = item.mimeType.ifBlank { "video/mp4" },
                 )
@@ -1783,9 +1923,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                                     isPlaying = true,
                                     volume = s.castPlayback.volume,
                                     activeTitle = item.title,
-                                    activeStreamUrl = item.streamUrl,
-                                    localPlayerUrl = item.localPlayerUrl,
+                                    activeStreamUrl = refreshedStreamUrl,
+                                    localPlayerUrl = refreshedLocalUrl,
                                     directStreamUrl = item.directStreamUrl,
+                                    activeAudioUrl = itemAudioUrl,
+                                    localAudioUrl = itemLocalAudioUrl,
+                                    directAudioUrl = itemDirectAudioUrl,
                                     activeMediaKind = item.kind,
                                     playbackSpeed = speed,
                                     loopEnabled = loop,
@@ -1940,10 +2083,13 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        extractJob?.cancel()
+        dlnaCastJob?.cancel()
         dlnaPollJob?.cancel()
         watchdogJob?.cancel()
         slideshowJob?.cancel()
         sleepTimerJob?.cancel()
+        boardSyncJob?.cancel()
         try {
             connectivityManager?.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {

@@ -240,6 +240,12 @@ class LanStreamServer(
     private var castDirectUrl: String = ""
 
     @Volatile
+    private var castAudioUrl: String = ""
+
+    @Volatile
+    private var castDirectAudioUrl: String = ""
+
+    @Volatile
     private var castIsHls: Boolean = false
 
     @Volatile
@@ -281,11 +287,15 @@ class LanStreamServer(
     @Volatile
     private var themePalette: com.example.ui.theme.LanCastThemePalette = com.example.ui.theme.LanCastThemePalette.DEFAULT
 
+    private val winningProxyProfileByHost = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var cachedHlsJsBytes: ByteArray? = null
+
     private val proxyClient = OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_1_1))
         .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
@@ -512,6 +522,7 @@ class LanStreamServer(
     fun shutdownCompletely() {
         stop(keepState = false)
         webRtcEngine.release()
+        runCatching { proxyClient.connectionPool.evictAll() }
     }
 
     fun updateNetworkInfo(ip: String) {
@@ -558,11 +569,15 @@ class LanStreamServer(
         boardConfigJson: String = "",
         loop: Boolean = this.castLoop,
         speed: Float = this.castSpeed,
+        audioUrl: String = "",
+        directAudioUrl: String = "",
     ) {
         this.castActive = active
         this.castTitle = title
         this.castStreamUrl = streamUrl
         this.castDirectUrl = directUrl
+        this.castAudioUrl = audioUrl
+        this.castDirectAudioUrl = directAudioUrl
         this.castIsHls = isHls
         this.castMediaKind = mediaKind
         this.castBoardTitle = boardTitle
@@ -606,6 +621,8 @@ class LanStreamServer(
         newStreamUrl: String,
         directUrl: String = "",
         isHls: Boolean = false,
+        audioUrl: String = "",
+        directAudioUrl: String = "",
     ) {
         val obj = JSONObject().apply {
             put("type", "failover")
@@ -613,11 +630,14 @@ class LanStreamServer(
             put("streamUrl", toWatchSafeUrl(newStreamUrl))
             put("directUrl", directUrl)
             put("isHls", isHls)
+            put("audioUrl", toWatchSafeUrl(audioUrl))
+            put("directAudioUrl", directAudioUrl)
         }
         broadcastText(obj.toString())
     }
 
     private fun toWatchSafeUrl(url: String): String {
+        if (url.isBlank()) return ""
         val proxyIdx = url.indexOf("/api/proxy?")
         if (proxyIdx >= 0) return url.substring(proxyIdx)
         val localIdx = url.indexOf("/api/local/")
@@ -764,7 +784,7 @@ class LanStreamServer(
 
     private fun broadcastState(force: Boolean) {
         if (wsClients.isEmpty()) return
-        val sig = "$currentStatus|$isMirroring|$actualFps|$castActive|$castStreamUrl|$castMediaKind|$castBoardTitle|$castBoardBody|$castBoardConfigJson|$castLoop|$castSpeed|$localIp|" +
+        val sig = "$currentStatus|$isMirroring|$actualFps|$castActive|$castStreamUrl|$castAudioUrl|$castMediaKind|$castBoardTitle|$castBoardBody|$castBoardConfigJson|$castLoop|$castSpeed|$localIp|" +
             "${resilienceConfig.graceWindow.seconds}|${resilienceConfig.transportMode.name}|" +
             "${resilienceConfig.stunFallbackEnabled}|$receiverOffloadEnabled|$diagnosticsEnabled|${audioQuality.name}|${securityConfig.isLockActive}"
         val now = System.currentTimeMillis()
@@ -870,6 +890,8 @@ class LanStreamServer(
         put("castTitle", castTitle)
         put("castStreamUrl", if (castIsRelativeProxy) toWatchSafeUrl(castStreamUrl) else castStreamUrl)
         put("castDirectUrl", castDirectUrl)
+        put("castAudioUrl", toWatchSafeUrl(castAudioUrl))
+        put("castDirectAudioUrl", castDirectAudioUrl)
         put("castIsHls", castIsHls)
         put("castMediaKind", castMediaKind)
         put("castBoardTitle", castBoardTitle)
@@ -1124,10 +1146,22 @@ class LanStreamServer(
                         mapOf("Cache-Control" to "no-cache"),
                     )
                 }
-                "/fonts/space_grotesk.ttf", "/fonts/inter.ttf", "/fonts/jetbrains_mono.ttf" -> {
+                "/fonts/space_grotesk.ttf",
+                "/fonts/inter.ttf",
+                "/fonts/jetbrains_mono.ttf",
+                "/fonts/outfit.ttf",
+                "/fonts/plus_jakarta_sans.ttf",
+                "/fonts/playfair_display.ttf",
+                "/fonts/pacifico.ttf",
+                "/fonts/bebas_neue.ttf", -> {
                     val fontRes = when (path) {
                         "/fonts/space_grotesk.ttf" -> com.example.R.font.space_grotesk
                         "/fonts/inter.ttf" -> com.example.R.font.inter
+                        "/fonts/outfit.ttf" -> com.example.R.font.outfit
+                        "/fonts/plus_jakarta_sans.ttf" -> com.example.R.font.plus_jakarta_sans
+                        "/fonts/playfair_display.ttf" -> com.example.R.font.playfair_display
+                        "/fonts/pacifico.ttf" -> com.example.R.font.pacifico
+                        "/fonts/bebas_neue.ttf" -> com.example.R.font.bebas_neue
                         else -> com.example.R.font.jetbrains_mono
                     }
                     val bytes = runCatching {
@@ -1144,6 +1178,23 @@ class LanStreamServer(
                         )
                     } else {
                         writeResponse(output, 404, "Not Found", "text/plain", "Font unavailable".toByteArray())
+                    }
+                }
+                "/js/hls.min.js" -> {
+                    val bytes = cachedHlsJsBytes ?: runCatching {
+                        context.assets.open("hls.min.js").use { it.readBytes() }
+                    }.getOrNull()?.also { cachedHlsJsBytes = it }
+                    if (bytes != null) {
+                        writeResponse(
+                            output,
+                            200,
+                            "OK",
+                            "application/javascript; charset=utf-8",
+                            bytes,
+                            mapOf("Cache-Control" to "public, max-age=86400"),
+                        )
+                    } else {
+                        writeResponse(output, 404, "Not Found", "text/plain", "hls.min.js unavailable".toByteArray())
                     }
                 }
                 "/api/verify-pin" -> {
@@ -1413,8 +1464,9 @@ class LanStreamServer(
                         val targetUrl = params["url"].orEmpty()
                         val referer = params["ref"]
                         val userAgent = params["ua"]
+                        val headerId = params["hid"]
                         val tok = params["token"]
-                        handleProxyRequest(targetUrl, method == "HEAD", headers["range"], referer, userAgent, tok, output)
+                        handleProxyRequest(targetUrl, method == "HEAD", headers["range"], referer, userAgent, headerId, tok, output)
                     }
                 }
                 else -> {
@@ -1799,6 +1851,33 @@ class LanStreamServer(
 
         if (isHead) return
 
+        val pfd = localMediaStore.openFileDescriptor(entry)
+        var bytesStarted = false
+        if (pfd != null) {
+            try {
+                pfd.use { fd ->
+                    java.io.FileInputStream(fd.fileDescriptor).use { fis ->
+                        val channel = fis.channel
+                        if (startByte > 0L) {
+                            channel.position(startByte)
+                        }
+                        bytesStarted = true
+                        copyChannelRange(
+                            channel = channel,
+                            contentLength = contentLength,
+                            isRunning = { running.get() },
+                            output = output,
+                        )
+                        return
+                    }
+                }
+            } catch (_: IOException) {
+                // Non-seekable pipe/socket FD before writing bytes falls through to InputStream path;
+                // mid-stream socket errors abort cleanly without re-sending from offset 0.
+                if (bytesStarted) return
+            }
+        }
+
         val stream = localMediaStore.openStream(entry) ?: return
         stream.use { input ->
             if (startByte > 0L) {
@@ -1844,6 +1923,7 @@ class LanStreamServer(
         val userAgent: String,
         val referer: String?,
         val origin: String?,
+        val extraHeaders: Map<String, String> = emptyMap(),
     )
 
     private fun handleProxyRequest(
@@ -1852,6 +1932,7 @@ class LanStreamServer(
         rangeHeader: String?,
         refererHeader: String?,
         userAgentParam: String?,
+        headerIdParam: String?,
         token: String?,
         output: OutputStream,
     ) {
@@ -1864,22 +1945,43 @@ class LanStreamServer(
         val chromeDesktopUa = YouTubeClientHeaders.CHROME_DESKTOP_UA
         val androidMobileUa = YouTubeClientHeaders.ANDROID_MOBILE_UA
 
+        val storedHeaders = com.example.castor.ProxyHeaderStore.sanitizeHeaders(
+            com.example.castor.ProxyHeaderStore.get(headerIdParam),
+            targetUrl,
+        )
+        val storedRef = com.example.castor.ProxyHeaderStore.headerIgnoreCase(storedHeaders, "Referer")
+        val storedUa = com.example.castor.ProxyHeaderStore.headerIgnoreCase(storedHeaders, "User-Agent")
+        val storedOrigin = com.example.castor.ProxyHeaderStore.headerIgnoreCase(storedHeaders, "Origin")
+        val extraHeaders = storedHeaders.filterKeys {
+            !it.equals("Referer", true) && !it.equals("User-Agent", true) && !it.equals("Origin", true)
+        }
+
         val targetHost = extractHostLower(targetUrl)
-        val refererHost = refererHeader?.let { extractHostLower(it) }
-        val safeExternalReferer = refererHeader?.takeIf {
+        val effRefererInput = refererHeader?.takeIf { it.isNotBlank() } ?: storedRef
+        val refererHost = effRefererInput?.let { extractHostLower(it) }
+        val safeExternalReferer = effRefererInput?.takeIf {
             it.isNotBlank() && (refererHost == null || targetHost == null || refererHost != targetHost)
         }
         val detectedYtUa = detectYouTubeClientUa(targetUrl)
-        val preferredUa = userAgentParam?.takeIf { it.isNotBlank() } ?: detectedYtUa ?: chromeDesktopUa
+        val preferredUa = userAgentParam?.takeIf { it.isNotBlank() } ?: storedUa ?: detectedYtUa ?: chromeDesktopUa
         val isGoogleVideo = YouTubeClientHeaders.isGoogleVideoUrl(targetUrl)
         val isYtWebRef = safeExternalReferer?.contains("youtube.com", ignoreCase = true) == true
 
-        val profiles = buildList {
+        val baseProfiles = buildList {
+            if (extraHeaders.isNotEmpty() || !storedOrigin.isNullOrBlank()) {
+                val cleanRef = if (isGoogleVideo && isYtWebRef) null else safeExternalReferer
+                val cleanOrg = if (isGoogleVideo && storedOrigin?.contains("youtube.com", true) == true) {
+                    null
+                } else {
+                    storedOrigin ?: cleanRef?.let { deriveOrigin(it) }
+                }
+                add(ProxyHeaderProfile("extracted-headers", preferredUa, cleanRef, cleanOrg, extraHeaders))
+            }
             if (!safeExternalReferer.isNullOrBlank() && !(isGoogleVideo && isYtWebRef)) {
-                add(ProxyHeaderProfile("ext-ref", preferredUa, safeExternalReferer, deriveOrigin(safeExternalReferer)))
+                add(ProxyHeaderProfile("ext-ref", preferredUa, safeExternalReferer, deriveOrigin(safeExternalReferer), extraHeaders))
             }
             // Clean direct profile (NO Referer / NO Origin) — best match for yt-dlp, CloudFront, S3, R2, direct MP4
-            add(ProxyHeaderProfile("clean-ua", preferredUa, null, null))
+            add(ProxyHeaderProfile("clean-ua", preferredUa, null, null, extraHeaders))
             if (isGoogleVideo) {
                 if (!detectedYtUa.isNullOrBlank() && detectedYtUa != preferredUa) {
                     add(ProxyHeaderProfile("yt-client-ua", detectedYtUa, null, null))
@@ -1897,6 +1999,14 @@ class LanStreamServer(
                 add(ProxyHeaderProfile("mobile-clean", androidMobileUa, null, null))
             }
         }
+        val cachedWinner = targetHost?.let { winningProxyProfileByHost[it] }
+        val profiles = if (cachedWinner != null) {
+            val idxWin = baseProfiles.indexOfFirst { it.name == cachedWinner }
+            if (idxWin > 0) listOf(baseProfiles[idxWin]) + baseProfiles.filterIndexed { i, _ -> i != idxWin }
+            else baseProfiles
+        } else {
+            baseProfiles
+        }
 
         var lastError: Exception? = null
         var lastFailedCode = 502
@@ -1913,6 +2023,7 @@ class LanStreamServer(
                     .header("User-Agent", profile.userAgent)
                     .header("Accept-Encoding", "identity")
                     .header("Accept", "*/*")
+                profile.extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
                 if (!profile.referer.isNullOrBlank()) reqBuilder.header("Referer", profile.referer)
                 if (!profile.origin.isNullOrBlank()) reqBuilder.header("Origin", profile.origin)
                 if (!activeRangeHeader.isNullOrBlank()) reqBuilder.header("Range", activeRangeHeader)
@@ -1953,12 +2064,15 @@ class LanStreamServer(
                             "PROXY",
                             "Profile=${profile.name} HTTP ${resp.code} ct=$rawContentType (${ttfbMs}ms) retrying next${if (snippet.isNotEmpty()) " body=$snippet" else ""} · ${targetUrl.take(90)}",
                         )
-                        if (resp.code >= 500 || resp.code == 429) Thread.sleep(200L * (idx + 1))
+                        if (resp.code >= 500 || resp.code == 429) Thread.sleep(150L * (idx + 1))
                         return@use
                     }
 
                     if (!resp.isSuccessful && resp.code != 206 && !isHead) {
                         lastErrorBody = runCatching { resp.peekBody(240).string().replace(Regex("\\s+"), " ").trim().take(160) }.getOrDefault("")
+                    } else if ((resp.isSuccessful || resp.code == 206) && targetHost != null) {
+                        if (winningProxyProfileByHost.size > 128) winningProxyProfileByHost.clear()
+                        winningProxyProfileByHost[targetHost] = profile.name
                     }
 
                     DiagnosticLogger.logApp(
@@ -1969,7 +2083,15 @@ class LanStreamServer(
 
                     if (isHlsPlaylist && resp.isSuccessful) {
                         val playlist = resp.body?.string().orEmpty()
-                        val rewritten = rewriteHlsPlaylist(playlist, targetUrl, safeExternalReferer, userAgentParam, token)
+                        val resolvedBaseUrl = resp.request.url.toString()
+                        val rewritten = rewriteHlsPlaylist(
+                            playlist = playlist,
+                            baseUrl = resolvedBaseUrl,
+                            referer = safeExternalReferer,
+                            userAgent = userAgentParam ?: storedUa,
+                            headerId = headerIdParam,
+                            token = token,
+                        )
                         val bytes = rewritten.toByteArray(StandardCharsets.UTF_8)
                         headersSentToClient = true
                         writeResponse(output, resp.code, resp.message.ifBlank { "OK" }, "application/vnd.apple.mpegurl", bytes)
@@ -2115,6 +2237,7 @@ class LanStreamServer(
         baseUrl: String,
         referer: String?,
         userAgent: String?,
+        headerId: String?,
         token: String?,
     ): String {
         val base = try {
@@ -2124,12 +2247,13 @@ class LanStreamServer(
         }
         val refParam = if (!referer.isNullOrBlank()) "&ref=${URLEncoder.encode(referer, "UTF-8")}" else ""
         val uaParam = if (!userAgent.isNullOrBlank()) "&ua=${URLEncoder.encode(userAgent, "UTF-8")}" else ""
+        val hidParam = if (!headerId.isNullOrBlank()) "&hid=${URLEncoder.encode(headerId, "UTF-8")}" else ""
         val tokParam = if (!token.isNullOrBlank()) "&token=${URLEncoder.encode(token, "UTF-8")}" else ""
         val uriAttrRegex = Regex("""URI="([^"]+)"""")
 
         fun proxyWrap(raw: String): String = try {
             val resolved = base.resolve(raw).toString()
-            "/api/proxy?url=${URLEncoder.encode(resolved, "UTF-8")}$refParam$uaParam$tokParam"
+            "/api/proxy?url=${URLEncoder.encode(resolved, "UTF-8")}$refParam$uaParam$hidParam$tokParam"
         } catch (_: Exception) {
             raw
         }
@@ -2151,7 +2275,7 @@ class LanStreamServer(
             "HTTP/1.1 204 No Content\r\n" +
                 "Access-Control-Allow-Origin: *\r\n" +
                 "Access-Control-Allow-Methods: GET, HEAD, POST, OPTIONS\r\n" +
-                "Access-Control-Allow-Headers: Range, Content-Type, Authorization\r\n" +
+                "Access-Control-Allow-Headers: Range, Content-Type, Authorization, Cache-Control, Origin, Accept\r\n" +
                 "Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n" +
                 "Access-Control-Max-Age: 600\r\n" +
                 "Connection: close\r\n\r\n"
@@ -2431,6 +2555,38 @@ class LanStreamServer(
                     socket.close()
                 } catch (_: Exception) {
                 }
+            }
+        }
+    }
+
+    companion object {
+        internal fun copyChannelRange(
+            channel: java.nio.channels.ReadableByteChannel,
+            contentLength: Long,
+            isRunning: () -> Boolean,
+            output: OutputStream,
+        ) {
+            val buf = ByteArray(64 * 1024)
+            val byteBuf = ByteBuffer.wrap(buf)
+            var remaining = if (contentLength >= 0L) contentLength else Long.MAX_VALUE
+            var copied = 0L
+            while (isRunning() && remaining > 0L) {
+                byteBuf.clear()
+                val maxRead = minOf(buf.size.toLong(), remaining).toInt()
+                byteBuf.limit(maxRead)
+                val read = channel.read(byteBuf)
+                if (read <= 0) {
+                    if (read == -1) break
+                    continue
+                }
+                output.write(buf, 0, read)
+                copied += read
+                if (contentLength >= 0L) remaining -= read
+                if (copied <= 262_144L) output.flush()
+            }
+            try {
+                output.flush()
+            } catch (_: IOException) {
             }
         }
     }

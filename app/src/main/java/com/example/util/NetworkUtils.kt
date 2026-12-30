@@ -39,7 +39,7 @@ object NetworkUtils {
                 }
             }
             val best = candidates.minByOrNull { it.first }?.second
-            best ?: if (isWifiConnected(context)) "127.0.0.1" else "127.0.0.1"
+            best ?: "127.0.0.1"
         } catch (_: Exception) {
             "127.0.0.1"
         }

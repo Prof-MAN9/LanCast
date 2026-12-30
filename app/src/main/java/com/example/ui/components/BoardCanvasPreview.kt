@@ -106,7 +106,9 @@ fun BoardCanvasPreview(
 ) {
     val cs = MaterialTheme.colorScheme
     val accent = parseBoardHex(config.theme.accentHex)
+    val secondaryAccent = parseBoardHex(config.theme.secondaryAccentHex, accent)
     val muted = parseBoardHex(config.theme.mutedHex)
+    val isLightBg = (config.theme == com.example.model.BoardTheme.MINIMAL_LIGHT && !config.invertedColors) || config.invertedColors
     val density = LocalDensity.current
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -256,26 +258,45 @@ fun BoardCanvasPreview(
                 animation = bg.loopAnimation,
                 phase = motionPhase,
                 accent = accent,
+                secondaryAccent = secondaryAccent,
                 muted = muted,
+                isLightTheme = isLightBg,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // 3. Grain & LED Dot-Matrix Overlays
+        // 3. Grain & High-Contrast LED Grid / Dot-Matrix Overlays
         if (bg.ledGridEnabled || bg.loopAnimation == BoardBgAnimation.GRID_DRIFT || bg.grainAmount > 0.02f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (bg.ledGridEnabled || bg.loopAnimation == BoardBgAnimation.GRID_DRIFT) {
-                    val step = 7.dp.toPx()
+                    val step = 12.dp.toPx()
                     val drift = if (bg.loopAnimation == BoardBgAnimation.GRID_DRIFT) (motionPhase * 4f % 1f) * step else 0f
-                    val dotColor = Color.White.copy(alpha = (bg.ledGridOpacity * 0.45f).coerceIn(0.06f, 0.45f))
-                    var y = -step + drift
-                    while (y < size.height + step) {
-                        var x = -step + drift
-                        while (x < size.width + step) {
-                            drawCircle(dotColor, radius = 0.85.dp.toPx(), center = Offset(x, y))
-                            x += step
+                    val lineCol = accent.copy(alpha = if (isLightBg) 0.24f else 0.22f)
+                    val dotCol = accent.copy(alpha = if (isLightBg) 0.62f else 0.56f)
+                    var gx = -step + drift
+                    while (gx < size.width + step) {
+                        drawLine(
+                            color = lineCol,
+                            start = Offset(gx, 0f),
+                            end = Offset(gx, size.height),
+                            strokeWidth = 0.75.dp.toPx(),
+                        )
+                        gx += step
+                    }
+                    var gy = -step + drift
+                    while (gy < size.height + step) {
+                        drawLine(
+                            color = lineCol,
+                            start = Offset(0f, gy),
+                            end = Offset(size.width, gy),
+                            strokeWidth = 0.75.dp.toPx(),
+                        )
+                        var ix = -step + drift
+                        while (ix < size.width + step) {
+                            drawCircle(dotCol, radius = 1.25.dp.toPx(), center = Offset(ix, gy))
+                            ix += step
                         }
-                        y += step
+                        gy += step
                     }
                 }
                 if (bg.grainAmount > 0.02f) {
@@ -564,6 +585,8 @@ internal fun BoardBgAnimationCanvas(
     accent: Color,
     muted: Color,
     modifier: Modifier = Modifier,
+    secondaryAccent: Color = accent,
+    isLightTheme: Boolean = false,
 ) {
     val rad = phase * 2f * PI.toFloat()
     Canvas(modifier = modifier) {
@@ -571,104 +594,160 @@ internal fun BoardBgAnimationCanvas(
         val h = size.height
         when (animation) {
             BoardBgAnimation.MOVING_BLURS -> {
-                val b1 = Offset(w * (0.22f + 0.14f * cos(rad)), h * (0.24f + 0.12f * sin(rad)))
-                val b2 = Offset(w * (0.78f + 0.14f * sin(rad)), h * (0.70f + 0.14f * cos(rad)))
+                val a1 = if (isLightTheme) 0.44f else 0.58f
+                val a2 = if (isLightTheme) 0.38f else 0.52f
+                val a3 = if (isLightTheme) 0.30f else 0.42f
+                val b1 = Offset(w * (0.20f + 0.15f * cos(rad)), h * (0.22f + 0.13f * sin(rad)))
+                val b2 = Offset(w * (0.80f + 0.14f * sin(rad)), h * (0.68f + 0.14f * cos(rad)))
                 val b3 = Offset(w * (0.48f + 0.12f * sin(rad + 2.1f)), h * (0.82f - 0.18f * cos(rad + 1.4f)))
                 drawCircle(
-                    brush = Brush.radialGradient(listOf(accent.copy(alpha = 0.44f), Color.Transparent), center = b1, radius = w * 0.46f),
-                    radius = w * 0.46f,
+                    brush = Brush.radialGradient(listOf(accent.copy(alpha = a1), Color.Transparent), center = b1, radius = w * 0.48f),
+                    radius = w * 0.48f,
                     center = b1,
                 )
                 drawCircle(
-                    brush = Brush.radialGradient(listOf(muted.copy(alpha = 0.36f), Color.Transparent), center = b2, radius = w * 0.42f),
-                    radius = w * 0.42f,
+                    brush = Brush.radialGradient(listOf(secondaryAccent.copy(alpha = a2), Color.Transparent), center = b2, radius = w * 0.44f),
+                    radius = w * 0.44f,
                     center = b2,
                 )
                 drawCircle(
-                    brush = Brush.radialGradient(listOf(accent.copy(alpha = 0.28f), Color.Transparent), center = b3, radius = w * 0.38f),
+                    brush = Brush.radialGradient(listOf(muted.copy(alpha = a3), Color.Transparent), center = b3, radius = w * 0.38f),
                     radius = w * 0.38f,
                     center = b3,
                 )
             }
             BoardBgAnimation.M3_SHAPES -> {
-                val fillA = accent.copy(alpha = 0.22f)
-                val fillB = muted.copy(alpha = 0.18f)
-                val strokeA = accent.copy(alpha = 0.38f)
-                // Pill capsule top-left
+                val fillA = accent.copy(alpha = if (isLightTheme) 0.32f else 0.38f)
+                val fillB = secondaryAccent.copy(alpha = if (isLightTheme) 0.28f else 0.34f)
+                val strokeA = accent.copy(alpha = if (isLightTheme) 0.85f else 0.82f)
+                val strokeB = secondaryAccent.copy(alpha = if (isLightTheme) 0.82f else 0.78f)
+                val strokeW = 1.6.dp.toPx()
+
+                // 1. Pill capsule top-left
                 val p1 = Offset(w * 0.14f + sin(rad) * w * 0.03f, h * 0.20f + cos(rad) * h * 0.04f)
                 rotate(degrees = -18f + sin(rad) * 14f, pivot = p1) {
                     drawRoundRect(
                         color = fillA,
-                        topLeft = Offset(p1.x - w * 0.10f, p1.y - h * 0.07f),
-                        size = Size(w * 0.20f, h * 0.14f),
-                        cornerRadius = CornerRadius(h * 0.07f, h * 0.07f),
+                        topLeft = Offset(p1.x - w * 0.11f, p1.y - h * 0.08f),
+                        size = Size(w * 0.22f, h * 0.16f),
+                        cornerRadius = CornerRadius(h * 0.08f, h * 0.08f),
                     )
                     drawRoundRect(
                         color = strokeA,
-                        topLeft = Offset(p1.x - w * 0.10f, p1.y - h * 0.07f),
-                        size = Size(w * 0.20f, h * 0.14f),
-                        cornerRadius = CornerRadius(h * 0.07f, h * 0.07f),
-                        style = Stroke(width = 1.2.dp.toPx()),
+                        topLeft = Offset(p1.x - w * 0.11f, p1.y - h * 0.08f),
+                        size = Size(w * 0.22f, h * 0.16f),
+                        cornerRadius = CornerRadius(h * 0.08f, h * 0.08f),
+                        style = Stroke(width = strokeW),
                     )
                 }
-                // Soft squircle top-right
-                val p2 = Offset(w * 0.84f - cos(rad) * w * 0.03f, h * 0.26f + sin(rad) * h * 0.04f)
+                // 2. Soft squircle top-right
+                val p2 = Offset(w * 0.84f - cos(rad) * w * 0.03f, h * 0.25f + sin(rad) * h * 0.04f)
                 rotate(degrees = 20f - cos(rad) * 16f, pivot = p2) {
                     drawRoundRect(
                         color = fillB,
-                        topLeft = Offset(p2.x - w * 0.08f, p2.y - w * 0.08f),
-                        size = Size(w * 0.16f, w * 0.16f),
+                        topLeft = Offset(p2.x - w * 0.085f, p2.y - w * 0.085f),
+                        size = Size(w * 0.17f, w * 0.17f),
                         cornerRadius = CornerRadius(w * 0.055f, w * 0.055f),
                     )
+                    drawRoundRect(
+                        color = strokeB,
+                        topLeft = Offset(p2.x - w * 0.085f, p2.y - w * 0.085f),
+                        size = Size(w * 0.17f, w * 0.17f),
+                        cornerRadius = CornerRadius(w * 0.055f, w * 0.055f),
+                        style = Stroke(width = strokeW),
+                    )
                 }
-                // Circle bottom-right
-                drawCircle(
-                    color = fillA,
-                    radius = w * 0.10f * (1f + 0.06f * sin(rad * 2f)),
-                    center = Offset(w * 0.80f + sin(rad * 1.5f) * 8f, h * 0.78f),
-                )
-                // Diamond rounded square bottom-left
-                val p3 = Offset(w * 0.16f, h * 0.74f - sin(rad) * h * 0.04f)
+                // 3. Ringed circle bottom-right
+                val c3 = Offset(w * 0.80f + sin(rad * 1.5f) * 8f, h * 0.78f)
+                val r3 = w * 0.105f * (1f + 0.06f * sin(rad * 2f))
+                drawCircle(color = fillA, radius = r3, center = c3)
+                drawCircle(color = strokeA, radius = r3, center = c3, style = Stroke(width = strokeW))
+                // 4. Diamond rounded square bottom-left
+                val p3 = Offset(w * 0.15f, h * 0.74f - sin(rad) * h * 0.04f)
                 rotate(degrees = 38f + phase * 180f, pivot = p3) {
                     drawRoundRect(
                         color = fillB,
-                        topLeft = Offset(p3.x - w * 0.065f, p3.y - w * 0.065f),
-                        size = Size(w * 0.13f, w * 0.13f),
-                        cornerRadius = CornerRadius(w * 0.03f, w * 0.03f),
+                        topLeft = Offset(p3.x - w * 0.07f, p3.y - w * 0.07f),
+                        size = Size(w * 0.14f, w * 0.14f),
+                        cornerRadius = CornerRadius(w * 0.035f, w * 0.035f),
+                    )
+                    drawRoundRect(
+                        color = strokeB,
+                        topLeft = Offset(p3.x - w * 0.07f, p3.y - w * 0.07f),
+                        size = Size(w * 0.14f, w * 0.14f),
+                        cornerRadius = CornerRadius(w * 0.035f, w * 0.035f),
+                        style = Stroke(width = strokeW),
                     )
                 }
+                // 5. Small top-center pill node
+                val p4 = Offset(w * (0.50f + 0.04f * cos(rad * 2f)), h * 0.10f)
+                drawCircle(color = fillB, radius = w * 0.042f, center = p4)
+                drawCircle(color = strokeB, radius = w * 0.042f, center = p4, style = Stroke(width = strokeW * 0.85f))
             }
             BoardBgAnimation.BOKEH_GLOW -> {
                 val pts = listOf(
-                    Triple(0.14f, 0.22f, 0.09f),
-                    Triple(0.28f, 0.72f, 0.06f),
-                    Triple(0.74f, 0.28f, 0.10f),
-                    Triple(0.84f, 0.68f, 0.07f),
-                    Triple(0.50f, 0.16f, 0.05f),
-                    Triple(0.48f, 0.80f, 0.08f),
+                    Triple(0.14f, 0.22f, 0.095f),
+                    Triple(0.28f, 0.72f, 0.065f),
+                    Triple(0.74f, 0.28f, 0.105f),
+                    Triple(0.84f, 0.68f, 0.075f),
+                    Triple(0.50f, 0.16f, 0.055f),
+                    Triple(0.48f, 0.80f, 0.085f),
                 )
                 pts.forEachIndexed { idx, (px, py, rPct) ->
                     val yOff = sin(rad * 2f + idx * 1.1f) * h * 0.06f
-                    val col = if (idx % 2 == 0) accent else muted
-                    val a = 0.24f + (sin(rad * 2f + idx) * 0.5f + 0.5f) * 0.24f
+                    val col = if (idx % 2 == 0) accent else secondaryAccent
+                    val a = 0.44f + (sin(rad * 2f + idx) * 0.5f + 0.5f) * 0.30f
                     val c = Offset(w * px, h * py + yOff)
                     val r = w * rPct
                     drawCircle(
-                        brush = Brush.radialGradient(listOf(col.copy(alpha = a), Color.Transparent), center = c, radius = r),
+                        brush = Brush.radialGradient(
+                            listOf(col.copy(alpha = a), col.copy(alpha = a * 0.45f), Color.Transparent),
+                            center = c,
+                            radius = r,
+                        ),
                         radius = r,
                         center = c,
+                    )
+                    drawCircle(
+                        color = col.copy(alpha = (a * 0.85f).coerceIn(0.35f, 0.82f)),
+                        radius = r * 0.88f,
+                        center = c,
+                        style = Stroke(width = 1.25.dp.toPx()),
                     )
                 }
             }
             BoardBgAnimation.PULSE_WAVE -> {
                 val center = Offset(w * 0.5f, h * 0.44f)
-                listOf(0f, 0.33f, 0.66f).forEach { off ->
-                    val t = (phase * 2f + off) % 1f
-                    drawCircle(
-                        color = accent.copy(alpha = (1f - t) * 0.34f),
-                        radius = w * (0.14f + t * 0.65f),
+                val corePulse = 0.26f + 0.12f * (sin(rad * 2f) * 0.5f + 0.5f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(
+                            accent.copy(alpha = corePulse),
+                            secondaryAccent.copy(alpha = corePulse * 0.45f),
+                            Color.Transparent,
+                        ),
                         center = center,
-                        style = Stroke(width = 1.6.dp.toPx()),
+                        radius = w * 0.42f,
+                    ),
+                    radius = w * 0.42f,
+                    center = center,
+                )
+                listOf(0f, 0.25f, 0.50f, 0.75f).forEachIndexed { idx, off ->
+                    val t = (phase * 2f + off) % 1f
+                    val r = w * (0.12f + t * 0.68f)
+                    val alpha = ((1f - t) * 0.82f).coerceIn(0.06f, 0.82f)
+                    val col = if (idx % 2 == 0) accent else secondaryAccent
+                    drawCircle(
+                        color = col.copy(alpha = alpha * 0.28f),
+                        radius = r,
+                        center = center,
+                        style = Stroke(width = 5.5.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = col.copy(alpha = alpha),
+                        radius = r,
+                        center = center,
+                        style = Stroke(width = 2.0.dp.toPx()),
                     )
                 }
             }
@@ -918,8 +997,8 @@ private fun CanvasElementContent(
                     maxLines = if (isMarquee) 1 else if (el.autoFit) 6 else 4,
                     overflow = if (isMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
                     onTextLayout = { result ->
-                        if (!isMarquee && el.autoFit && (result.hasVisualOverflow || result.lineCount > 3) && autoFitFactor > 0.45f) {
-                            autoFitFactor = (autoFitFactor * 0.86f).coerceAtLeast(0.45f)
+                        if (!isMarquee && el.autoFit && (result.hasVisualOverflow || result.lineCount > 5) && autoFitFactor > 0.50f) {
+                            autoFitFactor = (autoFitFactor * 0.88f).coerceAtLeast(0.50f)
                         }
                     },
                 )

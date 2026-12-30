@@ -24,21 +24,48 @@ object WatchWebAssets {
     @font-face {
       font-family: 'Space Grotesk';
       src: url('/fonts/space_grotesk.ttf') format('truetype');
-      font-weight: 400 900;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
       font-family: 'Inter';
       src: url('/fonts/inter.ttf') format('truetype');
-      font-weight: 400 900;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
       font-family: 'JetBrains Mono';
       src: url('/fonts/jetbrains_mono.ttf') format('truetype');
-      font-weight: 400 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Outfit';
+      src: url('/fonts/outfit.ttf') format('truetype');
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Plus Jakarta Sans';
+      src: url('/fonts/plus_jakarta_sans.ttf') format('truetype');
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Playfair Display';
+      src: url('/fonts/playfair_display.ttf') format('truetype');
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Pacifico';
+      src: url('/fonts/pacifico.ttf') format('truetype');
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Bebas Neue';
+      src: url('/fonts/bebas_neue.ttf') format('truetype');
       font-style: normal;
       font-display: swap;
     }
@@ -562,6 +589,7 @@ ${BoardReceiverAssets.BOARD_CSS}
     <img id="screenFeed" alt="Screen stream" />
     <canvas id="offloadCanvas"></canvas>
     <video id="castVideo" playsinline autoplay muted controls></video>
+    <audio id="castVideoAudio" preload="auto" style="display:none;"></audio>
     <img id="castImage" alt="Cast photo" />
     <div id="castAudioPanel">
       <div class="audio-disc">
@@ -656,6 +684,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     const offloadCanvas = document.getElementById('offloadCanvas');
     const offloadCtx = offloadCanvas.getContext('2d', { alpha: false });
     const castVideo = document.getElementById('castVideo');
+    const castVideoAudio = document.getElementById('castVideoAudio');
     const castImage = document.getElementById('castImage');
     const castAudioPanel = document.getElementById('castAudioPanel');
     const castAudioTitle = document.getElementById('castAudioTitle');
@@ -696,8 +725,16 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     let currentCastProxyUrl = '';
     let currentCastDirectUrl = '';
     let currentCastIsHls = false;
+    let currentCastAudioUrl = '';
+    let currentCastDirectAudioUrl = '';
+    let currentCastAudioFallbackTried = false;
     let castFallbackTried = false;
     let castFrameWatchTimer = null;
+    let castSyncTimer = null;
+    let hlsInstance = null;
+    let hlsLoadPromise = null;
+    let castHlsRes = '';
+    let castHlsBitrateKbps = 0;
     let rtcConnectTimer = null;
     let rtcPc = null;
     let lastLiveFrameAt = 0;
@@ -787,11 +824,30 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       castSpeed = Math.max(0.5, Math.min(2.5, Number(speed) || 1.0));
       castVideo.loop = castLoop;
       castAudio.loop = castLoop;
+      castVideoAudio.loop = castLoop;
       try { castVideo.playbackRate = castSpeed; } catch (e) {}
       try { castAudio.playbackRate = castSpeed; } catch (e) {}
+      try { castVideoAudio.playbackRate = castSpeed; } catch (e) {}
+    }
+
+    function hasPairedAudio() {
+      return !!(currentCastAudioUrl && currentMode === 'CASTING' && currentCastKind === 'VIDEO');
+    }
+
+    function stopCastVideoAudio() {
+      if (castSyncTimer) { clearInterval(castSyncTimer); castSyncTimer = null; }
+      castVideoAudio.pause();
+      castVideoAudio.removeAttribute('src');
+      currentCastAudioUrl = '';
+      currentCastDirectAudioUrl = '';
+      currentCastAudioFallbackTried = false;
     }
 
     function hideAllCastMedia(keepImage) {
+      destroyHls();
+      stopCastVideoAudio();
+      castHlsRes = '';
+      castHlsBitrateKbps = 0;
       if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
       castVideo.pause();
       castVideo.removeAttribute('src');
@@ -921,9 +977,16 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     function unlockAudio() {
       audioEnabled = true;
       ensureAudioGraph(audioSampleRate, false);
-      castVideo.muted = false;
+      castVideo.muted = hasPairedAudio();
+      castVideoAudio.muted = false;
       castAudio.muted = false;
-      if (currentMode === 'CASTING' && currentCastKind === 'VIDEO' && castVideo.style.display === 'block') castVideo.play().catch(() => {});
+      if (currentMode === 'CASTING' && currentCastKind === 'VIDEO' && castVideo.style.display === 'block') {
+        castVideo.play().catch(() => {});
+        if (hasPairedAudio()) {
+          syncPairedAudioPosition(true);
+          castVideoAudio.play().catch(() => {});
+        }
+      }
       if (currentMode === 'CASTING' && currentCastKind === 'AUDIO' && castAudioPanel.style.display === 'flex') castAudio.play().catch(() => {});
       audioToggleBtn.textContent = 'Audio On';
       unmuteOverlay.style.display = 'none';
@@ -938,6 +1001,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         audioEnabled = false;
         stopAudioHttpFallback();
         castVideo.muted = true;
+        castVideoAudio.muted = true;
         castAudio.muted = true;
         audioToggleBtn.textContent = 'Audio Off';
       }
@@ -1285,6 +1349,68 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       }
     };
 
+    function destroyHls() {
+      if (hlsInstance) {
+        try { hlsInstance.destroy(); } catch (e) {}
+        hlsInstance = null;
+      }
+    }
+
+    function ensureHlsJs() {
+      if (window.Hls) return Promise.resolve(window.Hls);
+      if (hlsLoadPromise) return hlsLoadPromise;
+      hlsLoadPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = '/js/hls.min.js';
+        s.async = true;
+        s.onload = () => (window.Hls ? resolve(window.Hls) : reject(new Error('Hls global missing')));
+        s.onerror = () => { hlsLoadPromise = null; reject(new Error('Failed to load bundled hls.min.js')); };
+        document.head.appendChild(s);
+      });
+      return hlsLoadPromise;
+    }
+
+    function syncPairedAudioPosition(forceSnap) {
+      if (!hasPairedAudio() || castVideoAudio.readyState < 1) return;
+      const vt = castVideo.currentTime || 0;
+      const at = castVideoAudio.currentTime || 0;
+      const diff = vt - at;
+      const absDiff = Math.abs(diff);
+      if (forceSnap || absDiff > 0.30) {
+        try { castVideoAudio.currentTime = vt; } catch (e) {}
+        try { castVideoAudio.playbackRate = castSpeed; } catch (e) {}
+      } else if (absDiff > 0.08) {
+        try {
+          const nudge = diff > 0 ? 1.05 : 0.95;
+          castVideoAudio.playbackRate = Math.max(0.5, Math.min(2.5, castSpeed * nudge));
+        } catch (e) {}
+      } else if (Math.abs((castVideoAudio.playbackRate || castSpeed) - castSpeed) > 0.01) {
+        try { castVideoAudio.playbackRate = castSpeed; } catch (e) {}
+      }
+    }
+
+    function startCastSyncLoop() {
+      if (castSyncTimer) { clearInterval(castSyncTimer); castSyncTimer = null; }
+      if (!hasPairedAudio()) return;
+      castSyncTimer = setInterval(() => {
+        if (!hasPairedAudio()) {
+          clearInterval(castSyncTimer);
+          castSyncTimer = null;
+          return;
+        }
+        if (castVideo.paused) {
+          if (!castVideoAudio.paused) castVideoAudio.pause();
+          return;
+        }
+        if (castVideo.readyState >= 2 && castVideoAudio.paused && !castVideo.seeking) {
+          syncPairedAudioPosition(true);
+          castVideoAudio.play().catch(() => {});
+        } else {
+          syncPairedAudioPosition(false);
+        }
+      }, 400);
+    }
+
     async function probeFailedVideoUrl(url) {
       if (!url) return '';
       try {
@@ -1303,14 +1429,14 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         castFallbackTried = true;
         rxLog('WARN', 'CAST', 'Proxy failed (' + reason + '), trying direct URL fallback');
         showBanner('Retrying stream directly…');
-        loadCastSource(currentCastDirectUrl, currentCastDirectUrl, currentCastIsHls);
+        loadCastSource(currentCastDirectUrl, currentCastDirectUrl, currentCastIsHls, currentCastAudioUrl || currentCastDirectAudioUrl, currentCastDirectAudioUrl);
         return;
       }
       if (currentMode === 'CASTING' && !castFallbackTried && currentCastProxyUrl && currentCastProxyUrl !== currentCastUrl) {
         castFallbackTried = true;
         rxLog('WARN', 'CAST', 'Direct failed (' + reason + '), trying local proxy fallback');
         showBanner('Retrying via phone proxy…');
-        loadCastSource(currentCastProxyUrl, currentCastDirectUrl, currentCastIsHls);
+        loadCastSource(currentCastProxyUrl, currentCastDirectUrl, currentCastIsHls, currentCastAudioUrl || currentCastDirectAudioUrl, currentCastDirectAudioUrl);
         return;
       }
       reportCastFailure(reason);
@@ -1326,11 +1452,65 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     }
 
     castVideo.addEventListener('loadstart', () => rxLog('INFO', 'VIDEO', 'loadstart src=' + (currentCastUrl || '').slice(0, 110)));
-    castVideo.addEventListener('loadedmetadata', () => rxLog('INFO', 'VIDEO', 'loadedmetadata ' + castVideo.videoWidth + 'x' + castVideo.videoHeight + ' dur=' + Math.round(castVideo.duration || 0) + 's'));
+    castVideo.addEventListener('loadedmetadata', () => {
+      rxLog('INFO', 'VIDEO', 'loadedmetadata ' + castVideo.videoWidth + 'x' + castVideo.videoHeight + ' dur=' + Math.round(castVideo.duration || 0) + 's');
+      updateHudMeta();
+    });
     castVideo.addEventListener('canplay', () => rxLog('INFO', 'VIDEO', 'canplay rs=' + castVideo.readyState));
-    castVideo.addEventListener('waiting', () => rxLog('WARN', 'VIDEO', 'waiting/buffering t=' + Math.round(castVideo.currentTime || 0) + 's'));
-    castVideo.addEventListener('stalled', () => rxLog('WARN', 'VIDEO', 'stalled ns=' + castVideo.networkState));
+    castVideo.addEventListener('waiting', () => {
+      rxLog('WARN', 'VIDEO', 'waiting/buffering t=' + Math.round(castVideo.currentTime || 0) + 's');
+      if (hasPairedAudio() && !castVideoAudio.paused) castVideoAudio.pause();
+    });
+    castVideo.addEventListener('stalled', () => {
+      rxLog('WARN', 'VIDEO', 'stalled ns=' + castVideo.networkState);
+      if (hasPairedAudio() && !castVideoAudio.paused) castVideoAudio.pause();
+    });
+    castVideo.addEventListener('play', () => {
+      if (hasPairedAudio()) {
+        syncPairedAudioPosition(true);
+        castVideoAudio.play().catch(() => { unmuteOverlay.style.display = 'flex'; });
+      }
+    });
+    castVideo.addEventListener('pause', () => {
+      if (hasPairedAudio() && !castVideoAudio.paused) castVideoAudio.pause();
+    });
+    castVideo.addEventListener('seeking', () => {
+      if (hasPairedAudio()) syncPairedAudioPosition(true);
+    });
+    castVideo.addEventListener('seeked', () => {
+      if (hasPairedAudio()) {
+        syncPairedAudioPosition(true);
+        if (!castVideo.paused) castVideoAudio.play().catch(() => {});
+      }
+    });
+    castVideo.addEventListener('ratechange', () => {
+      if (hasPairedAudio()) {
+        try { castVideoAudio.playbackRate = castVideo.playbackRate || castSpeed; } catch (e) {}
+      }
+    });
+    castVideo.addEventListener('volumechange', () => {
+      if (hasPairedAudio()) {
+        castVideoAudio.volume = castVideo.volume;
+        if (!castVideo.muted && !audioEnabled) {
+          unlockAudio();
+        }
+      }
+    });
+    castVideoAudio.addEventListener('error', () => {
+      if (!hasPairedAudio()) return;
+      rxLog('WARN', 'AUDIO', 'Paired audio error src=' + (currentCastAudioUrl || '').slice(0, 90));
+      if (!currentCastAudioFallbackTried && currentCastDirectAudioUrl && currentCastDirectAudioUrl !== currentCastAudioUrl) {
+        currentCastAudioFallbackTried = true;
+        currentCastAudioUrl = currentCastDirectAudioUrl;
+        castVideoAudio.src = currentCastDirectAudioUrl;
+        castVideoAudio.muted = !audioEnabled;
+        try { castVideoAudio.load(); } catch (e) {}
+        syncPairedAudioPosition(true);
+        if (!castVideo.paused) castVideoAudio.play().catch(() => {});
+      }
+    });
     castVideo.addEventListener('error', () => {
+      if (hlsInstance) return; // hls.js manages MSE errors cleanly via Events.ERROR
       const me = castVideo.error;
       const code = me ? me.code : -1;
       const emsg = me && me.message ? me.message : '';
@@ -1346,10 +1526,18 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     castVideo.addEventListener('playing', () => {
       showBanner('');
       applyLoopAndSpeed(castLoop, castSpeed);
-      rxLog('INFO', 'VIDEO', 'playing ' + castVideo.videoWidth + 'x' + castVideo.videoHeight);
+      updateHudMeta();
+      rxLog('INFO', 'VIDEO', 'playing ' + castVideo.videoWidth + 'x' + castVideo.videoHeight + (hasPairedAudio() ? ' (paired MP4+AAC)' : ''));
       if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
+      if (hasPairedAudio()) {
+        castVideo.muted = true;
+        castVideoAudio.muted = !audioEnabled;
+        syncPairedAudioPosition(true);
+        castVideoAudio.play().catch(() => { unmuteOverlay.style.display = 'flex'; });
+      }
     });
     castVideo.addEventListener('ended', () => {
+      if (hasPairedAudio()) castVideoAudio.pause();
       if (currentMode === 'CASTING' && currentCastKind === 'VIDEO' && !castVideo.loop) {
         sendWsJson({ type: 'ended' });
       }
@@ -1392,31 +1580,101 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
           : (castVideo.videoWidth > 0 ? 1 : 0);
         if (castVideo.videoWidth === 0 || decoded === 0 || castVideo.readyState < 2) {
           if (!extended && castVideo.networkState === 2) {
-            rxLog('INFO', 'VIDEO', 'Still loading slow stream, extending watchdog 5s');
+            rxLog('INFO', 'VIDEO', 'Still loading slow stream, extending watchdog 4s');
             scheduleCastWatchdog(activeUrl, true);
             return;
           }
           tryCastFallbackOrReport('No video frames received — trying backup stream');
         }
-      }, extended ? 5000 : 9000);
+      }, extended ? 4000 : 6500);
     }
 
-    function loadCastSource(srcUrl, directUrl, looksHlsFlag) {
+    function loadCastSource(srcUrl, directUrl, looksHlsFlag, audioUrl, directAudioUrl) {
       if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
+      destroyHls();
+      if (castSyncTimer) { clearInterval(castSyncTimer); castSyncTimer = null; }
+      castHlsRes = '';
+      castHlsBitrateKbps = 0;
+
       const lower = (srcUrl || '').toLowerCase();
       const looksHls = !!looksHlsFlag || lower.includes('.m3u8');
       const nativeHls = castVideo.canPlayType('application/vnd.apple.mpegurl') !== '';
       const fullUrl = appendAuthToken(srcUrl);
+      const fullAudioUrl = appendAuthToken(audioUrl || '');
 
       currentCastUrl = fullUrl;
+      currentCastAudioUrl = fullAudioUrl;
+      currentCastDirectAudioUrl = directAudioUrl || '';
+      currentCastAudioFallbackTried = false;
       failReportedUrl = '';
+
+      if (fullAudioUrl) {
+        castVideo.muted = true;
+        castVideoAudio.src = fullAudioUrl;
+        castVideoAudio.volume = castVideo.volume;
+        castVideoAudio.muted = !audioEnabled;
+        try { castVideoAudio.load(); } catch (e) {}
+        startCastSyncLoop();
+      } else {
+        castVideoAudio.pause();
+        castVideoAudio.removeAttribute('src');
+        castVideo.muted = !audioEnabled;
+      }
+
       if (looksHls && !nativeHls) {
-        reportCastFailure('Browser lacks native HLS (.m3u8) — switching to MP4 backup');
+        rxLog('INFO', 'VIDEO', 'Loading offline hls.js for non-native HLS stream');
+        let netRetries = 0;
+        let mediaRetries = 0;
+        ensureHlsJs().then((HlsLib) => {
+          if (currentMode !== 'CASTING' || currentCastUrl !== fullUrl) return;
+          if (!HlsLib || !HlsLib.isSupported()) {
+            tryCastFallbackOrReport('Browser lacks HLS support — switching to MP4 backup');
+            return;
+          }
+          hlsInstance = new HlsLib({ enableWorker: true, lowLatencyMode: false, maxBufferLength: 30, maxMaxBufferLength: 60 });
+          hlsInstance.on(HlsLib.Events.LEVEL_SWITCHED, (_, data) => {
+            if (!hlsInstance || !hlsInstance.levels) return;
+            const lvl = hlsInstance.levels[data.level];
+            if (lvl) {
+              castHlsRes = lvl.height ? (lvl.height + 'p') : '';
+              castHlsBitrateKbps = lvl.bitrate ? Math.round(lvl.bitrate / 1000) : 0;
+              rxLog('INFO', 'HLS', 'Level ' + (lvl.height || '?') + 'p @ ' + castHlsBitrateKbps + 'kbps');
+              updateHudMeta();
+            }
+          });
+          hlsInstance.on(HlsLib.Events.ERROR, (_, data) => {
+            if (!data || !data.fatal) return;
+            if (data.type === HlsLib.ErrorTypes.NETWORK_ERROR && netRetries < 1) {
+              netRetries++;
+              rxLog('WARN', 'HLS', 'Network error (' + data.details + '), retrying startLoad()');
+              hlsInstance.startLoad();
+              return;
+            }
+            if (data.type === HlsLib.ErrorTypes.MEDIA_ERROR && mediaRetries < 1) {
+              mediaRetries++;
+              rxLog('WARN', 'HLS', 'Media error (' + data.details + '), calling recoverMediaError()');
+              hlsInstance.recoverMediaError();
+              return;
+            }
+            rxLog('ERROR', 'HLS', 'Fatal hls.js error type=' + data.type + ' details=' + data.details);
+            destroyHls();
+            tryCastFallbackOrReport('HLS playback failed (' + (data.details || data.type) + ')');
+          });
+          hlsInstance.loadSource(fullUrl);
+          hlsInstance.attachMedia(castVideo);
+          castVideo.play().then(() => {
+            if (!audioEnabled) unmuteOverlay.style.display = 'flex';
+          }).catch(() => {
+            unmuteOverlay.style.display = 'flex';
+          });
+        }).catch(() => {
+          tryCastFallbackOrReport('Could not load HLS decoder — switching to MP4 backup');
+        });
+        scheduleCastWatchdog(fullUrl, false);
         return;
       }
 
       castVideo.src = fullUrl;
-      castVideo.muted = !audioEnabled;
       applyLoopAndSpeed(castLoop, castSpeed);
       try { castVideo.load(); } catch (e) {}
 
@@ -1429,19 +1687,21 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       scheduleCastWatchdog(fullUrl, false);
     }
 
-    function startCastVideo(url, directUrl, isHls) {
+    function startCastVideo(url, directUrl, isHls, audioUrl, directAudioUrl) {
       const normalizedProxy = appendAuthToken(url || '');
+      const normalizedAudioProxy = appendAuthToken(audioUrl || '');
       currentCastProxyUrl = normalizedProxy;
       currentCastDirectUrl = directUrl || '';
       currentCastIsHls = !!isHls;
-      currentCastKey = 'VIDEO|' + normalizedProxy + '|' + currentCastDirectUrl;
+      currentCastAudioFallbackTried = false;
+      currentCastKey = 'VIDEO|' + normalizedProxy + '|' + currentCastDirectUrl + '|' + normalizedAudioProxy + '|' + (directAudioUrl || '');
       castFallbackTried = false;
-      loadCastSource(normalizedProxy || currentCastDirectUrl, currentCastDirectUrl, currentCastIsHls);
+      loadCastSource(normalizedProxy || currentCastDirectUrl, currentCastDirectUrl, currentCastIsHls, normalizedAudioProxy || (directAudioUrl || ''), directAudioUrl || '');
     }
 
 ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
 
-    function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig) {
+    function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl) {
       const safeKind = (kind || 'VIDEO').toUpperCase();
       currentCastKind = safeKind;
       showBanner('');
@@ -1488,7 +1748,7 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
       }
       hideAllCastMedia(false);
       castVideo.style.display = 'block';
-      startCastVideo(url, directUrl, isHls);
+      startCastVideo(url, directUrl, isHls, audioUrl, directAudioUrl);
     }
 
     function updateHudMeta(fps, bitrate) {
@@ -1498,6 +1758,13 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         if (shouldUseOffload()) bits.push('UPSCALE');
         if (typeof fps === 'number') bits.push(fps + ' FPS');
         if (typeof bitrate === 'number') bits.push(bitrate.toFixed(1) + ' Mbps');
+      } else if (currentMode === 'CASTING' && currentCastKind === 'VIDEO') {
+        const resLabel = castVideo.videoHeight ? (castVideo.videoHeight + 'p') : castHlsRes;
+        if (resLabel) bits.push(resLabel);
+        if (currentCastIsHls) bits.push('HLS');
+        else if (currentCastAudioUrl) bits.push('MP4+AAC');
+        else if (currentCastUrl) bits.push('MP4');
+        if (castHlsBitrateKbps > 0) bits.push(castHlsBitrateKbps + ' kbps');
       }
       if (rttMs !== null) bits.push(rttMs + 'ms');
       metaText.textContent = bits.length ? ' · ' + bits.join(' · ') : '';
@@ -1635,14 +1902,17 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         standby.style.display = 'none';
         const target = d.castStreamUrl || '';
         const directTarget = d.castDirectUrl || '';
+        const audioTarget = d.castAudioUrl || '';
+        const directAudioTarget = d.castDirectAudioUrl || '';
         const normalizedTarget = appendAuthToken(target);
+        const normalizedAudio = appendAuthToken(audioTarget);
         const bCfg = d.castBoardConfig || null;
         const nextKey = castKind === 'TEXT'
           ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || '') + '|' + (bCfg ? JSON.stringify(bCfg) : ''))
-          : (castKind + '|' + normalizedTarget + '|' + directTarget);
+          : (castKind + '|' + normalizedTarget + '|' + directTarget + '|' + normalizedAudio + '|' + directAudioTarget);
         if (currentCastKey !== nextKey) {
           currentCastKey = nextKey;
-          startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg);
+          startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg, audioTarget, directAudioTarget);
         }
         if (d.castTitle && castKind !== 'TEXT') {
           titleToast.textContent = d.castTitle;
@@ -1681,16 +1951,27 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
     async function handleMessage(msg) {
       if (msg.type === 'command') {
         const el = getActiveMediaEl();
-        if (msg.action === 'play') el.play().catch(() => {});
-        else if (msg.action === 'pause') el.pause();
-        else if (msg.action === 'stop') { el.pause(); el.currentTime = 0; }
-        else if (msg.action === 'seek' && typeof msg.position === 'number') el.currentTime = Math.max(0, msg.position);
-        else if (msg.action === 'volume' && typeof msg.volume === 'number') {
+        if (msg.action === 'play') {
+          el.play().catch(() => {});
+          if (hasPairedAudio()) { syncPairedAudioPosition(true); castVideoAudio.play().catch(() => {}); }
+        } else if (msg.action === 'pause') {
+          el.pause();
+          if (hasPairedAudio()) castVideoAudio.pause();
+        } else if (msg.action === 'stop') {
+          el.pause(); el.currentTime = 0;
+          if (hasPairedAudio()) { castVideoAudio.pause(); castVideoAudio.currentTime = 0; }
+        } else if (msg.action === 'seek' && typeof msg.position === 'number') {
+          const p = Math.max(0, msg.position);
+          el.currentTime = p;
+          if (hasPairedAudio()) { try { castVideoAudio.currentTime = p; } catch (e) {} }
+        } else if (msg.action === 'volume' && typeof msg.volume === 'number') {
           const v = Math.max(0, Math.min(1, msg.volume));
           castVideo.volume = v;
+          castVideoAudio.volume = v;
           castAudio.volume = v;
         } else if (msg.action === 'mute') {
-          castVideo.muted = !!msg.muted;
+          castVideo.muted = hasPairedAudio() ? true : !!msg.muted;
+          castVideoAudio.muted = !!msg.muted;
           castAudio.muted = !!msg.muted;
         } else if (msg.action === 'speed' && typeof msg.speed === 'number') {
           applyLoopAndSpeed(castLoop, msg.speed);
@@ -1715,7 +1996,7 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
       } else if (msg.type === 'failover' && msg.streamUrl) {
         titleToast.textContent = 'Switched to backup stream';
         titleToast.style.display = 'block';
-        startCastVideo(msg.streamUrl, msg.directUrl || '', !!msg.isHls);
+        startCastVideo(msg.streamUrl, msg.directUrl || '', !!msg.isHls, msg.audioUrl || '', msg.directAudioUrl || '');
       }
     }
 

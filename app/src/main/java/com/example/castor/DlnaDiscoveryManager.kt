@@ -6,6 +6,11 @@ import android.util.Log
 import com.example.model.ReceiverDevice
 import com.example.model.ReceiverType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -103,11 +108,19 @@ class DlnaDiscoveryManager(private val context: Context) {
             }
         }
 
+        val locations = discoveredLocations.take(24)
+        val sem = Semaphore(8)
+        val fetched = coroutineScope {
+            locations.map { location ->
+                async(Dispatchers.IO) {
+                    sem.withPermit { fetchDeviceDescription(location) }
+                }
+            }.awaitAll()
+        }
         val devices = mutableListOf<ReceiverDevice>()
         val seenIds = mutableSetOf<String>()
-        for (location in discoveredLocations.take(24)) {
-            val device = fetchDeviceDescription(location) ?: continue
-            if (seenIds.add(device.id)) {
+        for (device in fetched) {
+            if (device != null && seenIds.add(device.id)) {
                 devices.add(device)
             }
         }

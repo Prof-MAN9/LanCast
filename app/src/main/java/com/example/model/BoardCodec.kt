@@ -23,6 +23,7 @@ internal object BoardCodec {
         put("bgStart", cfg.background.startHex)
         put("bgEnd", cfg.background.endHex)
         put("accent", cfg.theme.accentHex)
+        put("secondaryAccent", cfg.theme.secondaryAccentHex)
         put("textColor", cfg.theme.textHex)
         put("mutedColor", cfg.theme.mutedHex)
         put("animation", cfg.animation.name)

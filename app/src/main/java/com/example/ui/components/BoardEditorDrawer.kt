@@ -197,10 +197,10 @@ private fun BoardTextTab(
                         BoardElement(
                             id = "title",
                             name = "Headline",
-                            fontFamily = BoardFontFamily.DISPLAY,
+                            fontFamily = BoardFontFamily.CLASSIC,
                             fontWeight = BoardFontWeight.BLACK,
-                            fontSizeSp = 56f,
-                            yPct = 0.43f,
+                            fontSizeSp = 60f,
+                            yPct = 0.41f,
                             textColorHex = config.theme.textHex,
                         )
                     },
@@ -302,7 +302,13 @@ private fun BoardTextTab(
                 FilterChip(
                     selected = selected.fontFamily == fam,
                     onClick = { onUpdateConfig(config.updateElement(selected.id) { it.copy(fontFamily = fam) }) },
-                    label = { Text(fam.label, maxLines = 1) },
+                    label = {
+                        Text(
+                            text = fam.label,
+                            fontFamily = resolveBoardFontFamily(fam),
+                            maxLines = 1,
+                        )
+                    },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }

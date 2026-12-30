@@ -14,15 +14,16 @@ enum class BoardTheme(
     val bgMidHex: String,
     val bgEndHex: String,
     val accentHex: String,
+    val secondaryAccentHex: String,
     val textHex: String,
     val mutedHex: String,
 ) {
-    EMERALD("Emerald", "#084D3F", "#052B23", "#02100D", "#01E1A4", "#ECFFF9", "#8BE0C8"),
-    MIDNIGHT("Midnight", "#11326D", "#091B3D", "#030916", "#38BDF8", "#F0F9FF", "#93C5FD"),
-    SUNSET("Sunset", "#6B2014", "#3B1012", "#120407", "#FF8A4C", "#FFF7ED", "#FDBA74"),
-    NEON_ROSE("Rose", "#5E123E", "#2F0921", "#10030B", "#FF2D55", "#FFF1F5", "#FDA4AF"),
-    AMBER_GOLD("Amber", "#4B3707", "#261B04", "#0D0901", "#FACC15", "#FEFCE8", "#FDE047"),
-    MINIMAL_LIGHT("Paper", "#F8FAFC", "#EFF4F8", "#DCE6F0", "#019D75", "#043730", "#475569"),
+    EMERALD("Emerald", "#084D3F", "#052B23", "#02100D", "#01E1A4", "#38BDF8", "#ECFFF9", "#8BE0C8"),
+    MIDNIGHT("Midnight", "#11326D", "#091B3D", "#030916", "#38BDF8", "#A78BFA", "#F0F9FF", "#93C5FD"),
+    SUNSET("Sunset", "#6B2014", "#3B1012", "#120407", "#FF8A4C", "#F43F5E", "#FFF7ED", "#FDBA74"),
+    NEON_ROSE("Rose", "#5E123E", "#2F0921", "#10030B", "#FF2D55", "#FACC15", "#FFF1F5", "#FDA4AF"),
+    AMBER_GOLD("Amber", "#4B3707", "#261B04", "#0D0901", "#FACC15", "#FB7185", "#FEFCE8", "#FDE047"),
+    MINIMAL_LIGHT("Paper", "#F8FAFC", "#EFF4F8", "#DCE6F0", "#008764", "#0284C7", "#043730", "#475569"),
     ;
 
     companion object {
@@ -100,14 +101,19 @@ enum class BoardBgAnimation(val label: String) {
 }
 
 enum class BoardFontFamily(val label: String, val cssFamily: String) {
-    SANS("Sans", "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
-    DISPLAY("Display", "'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"),
+    CLASSIC("Classic", "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif"),
+    SANS("Jakarta", "'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"),
+    ROUNDED("Outfit", "'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"),
+    DISPLAY("Grotesk", "'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"),
+    SERIF("Playfair", "'Playfair Display', Georgia, 'Times New Roman', serif"),
+    SCRIPT("Pacifico", "'Pacifico', 'Brush Script MT', cursive"),
+    POSTER("Bebas", "'Bebas Neue', Impact, 'Arial Narrow', sans-serif"),
     MONO("Mono", "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"),
     ;
 
     companion object {
         fun fromName(raw: String?): BoardFontFamily =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SANS
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CLASSIC
     }
 }
 
@@ -328,7 +334,7 @@ data class BoardElement(
     val heightPct: Float = 0.16f,
     val scale: Float = 1.0f,
     val text: String = "",
-    val fontFamily: BoardFontFamily = BoardFontFamily.DISPLAY,
+    val fontFamily: BoardFontFamily = BoardFontFamily.CLASSIC,
     val fontWeight: BoardFontWeight = BoardFontWeight.BOLD,
     val fontSizeSp: Float = 44f,
     val letterSpacingEm: Float = 0f,
@@ -684,6 +690,9 @@ data class BoardConfig(
             glassEnabled: Boolean = false,
             alignment: BoardAlignment = BoardAlignment.CENTER,
             fontSize: BoardFontSize = BoardFontSize.STANDARD,
+            badgeFontFamily: BoardFontFamily = BoardFontFamily.MONO,
+            titleFontFamily: BoardFontFamily = BoardFontFamily.CLASSIC,
+            bodyFontFamily: BoardFontFamily = BoardFontFamily.SANS,
             timerMode: BoardTimerMode = BoardTimerMode.NONE,
             countdownDurationSec: Int = 300,
             targetTimeHour: Int = 18,
@@ -694,6 +703,7 @@ data class BoardConfig(
             timerFinishedText: String = "Time's Up!",
             showClockCorner: Boolean = false,
             qrPayload: String = "",
+            qrCaption: String = "Scan to Join",
             ledGrid: Boolean = false,
             burnInGuard: Boolean = false,
             glassCard: Boolean = false,
@@ -707,6 +717,7 @@ data class BoardConfig(
             }
             val resolvedBodyLoop = bodyLoopAnimation ?: animation.toLoopTextAnimation()
 
+            val hasQr = qrPayload.isNotBlank()
             val baseEls = defaultElements(
                 badge = badge,
                 title = title,
@@ -719,8 +730,12 @@ data class BoardConfig(
                 bodyLoopAnimation = resolvedBodyLoop,
                 alignment = alignment,
                 fontSize = fontSize,
+                badgeFontFamily = badgeFontFamily,
+                titleFontFamily = titleFontFamily,
+                bodyFontFamily = bodyFontFamily,
                 timerMode = timerMode,
                 glassEnabled = glassEnabled || glassCard,
+                hasSideQr = hasQr && alignment != BoardAlignment.RIGHT,
             ).toMutableList()
 
             if (glassCard) {
@@ -734,29 +749,29 @@ data class BoardConfig(
                         visible = true,
                         xPct = 0.5f,
                         yPct = 0.50f,
-                        widthPct = 0.78f,
-                        heightPct = 0.66f,
+                        widthPct = 0.80f,
+                        heightPct = 0.68f,
                         fillColorHex = if (theme == BoardTheme.MINIMAL_LIGHT) "#FFFFFF" else "#FFFFFF",
-                        fillOpacity = if (theme == BoardTheme.MINIMAL_LIGHT) 0.48f else 0.10f,
-                        borderColorHex = if (theme == BoardTheme.MINIMAL_LIGHT) "#043730" else theme.accentHex,
-                        borderWidthPx = 1.5f,
+                        fillOpacity = if (theme == BoardTheme.MINIMAL_LIGHT) 0.54f else 0.12f,
+                        borderColorHex = if (theme == BoardTheme.MINIMAL_LIGHT) theme.accentHex else theme.accentHex,
+                        borderWidthPx = 2.0f,
                         openAnimation = BoardOpenAnimation.ZOOM_IN,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                     ),
                 )
             }
 
-            if (qrPayload.isNotBlank()) {
+            if (hasQr) {
                 baseEls.add(
                     BoardElement(
                         id = "qr_join",
                         kind = BoardElementKind.WIDGET,
                         widgetKind = BoardWidgetKind.QR_CODE,
                         name = "Join QR",
-                        xPct = 0.80f,
-                        yPct = 0.55f,
+                        xPct = if (alignment == BoardAlignment.RIGHT) 0.22f else 0.78f,
+                        yPct = 0.52f,
                         widthPct = 0.24f,
-                        text = "Scan to Join",
+                        text = qrCaption,
                         textColorHex = theme.textHex,
                         pillColorHex = "#FFFFFF",
                         animation = BoardAnimation.FADE_IN,
@@ -806,28 +821,43 @@ data class BoardConfig(
             openAnimation: BoardOpenAnimation = animation.toOpenAnimation(),
             titleLoopAnimation: BoardLoopTextAnimation = if (animation == BoardAnimation.MARQUEE) BoardLoopTextAnimation.NONE else animation.toLoopTextAnimation(),
             bodyLoopAnimation: BoardLoopTextAnimation = animation.toLoopTextAnimation(),
+            badgeFontFamily: BoardFontFamily = BoardFontFamily.MONO,
+            titleFontFamily: BoardFontFamily = BoardFontFamily.CLASSIC,
+            bodyFontFamily: BoardFontFamily = BoardFontFamily.SANS,
             glassEnabled: Boolean = false,
+            hasSideQr: Boolean = false,
         ): List<BoardElement> {
             val titleSp = when (fontSize) {
-                BoardFontSize.COMPACT -> 40f
-                BoardFontSize.STANDARD -> 56f
-                BoardFontSize.LARGE -> 68f
-                BoardFontSize.JUMBO -> 84f
+                BoardFontSize.COMPACT -> 44f
+                BoardFontSize.STANDARD -> 60f
+                BoardFontSize.LARGE -> 74f
+                BoardFontSize.JUMBO -> 90f
             }
             val bodySp = when (fontSize) {
                 BoardFontSize.COMPACT -> 22f
-                BoardFontSize.STANDARD -> 28f
+                BoardFontSize.STANDARD -> 29f
                 BoardFontSize.LARGE -> 34f
                 BoardFontSize.JUMBO -> 40f
             }
             val hasTimer = timerMode != BoardTimerMode.NONE
-            val xPos = when (alignment) {
-                BoardAlignment.LEFT -> 0.38f
-                BoardAlignment.CENTER -> 0.5f
-                BoardAlignment.RIGHT -> 0.62f
+            val xPos = when {
+                hasSideQr -> 0.34f
+                alignment == BoardAlignment.LEFT -> 0.36f
+                alignment == BoardAlignment.RIGHT -> 0.64f
+                else -> 0.5f
             }
-            val textWidth = if (alignment == BoardAlignment.CENTER) 0.84f else 0.58f
+            val textWidth = when {
+                hasSideQr -> 0.50f
+                alignment == BoardAlignment.CENTER -> 0.84f
+                else -> 0.56f
+            }
             val isLightTheme = theme == BoardTheme.MINIMAL_LIGHT
+            val letterSpacing = when (titleFontFamily) {
+                BoardFontFamily.POSTER -> 0.04f
+                BoardFontFamily.SCRIPT -> 0.01f
+                BoardFontFamily.SERIF -> -0.01f
+                else -> -0.025f
+            }
             return buildList {
                 add(
                     BoardElement(
@@ -836,10 +866,10 @@ data class BoardConfig(
                         name = "Badge",
                         visible = badge.isNotBlank(),
                         xPct = xPos,
-                        yPct = if (hasTimer) 0.14f else 0.23f,
-                        widthPct = if (alignment == BoardAlignment.CENTER) 0.52f else 0.44f,
+                        yPct = if (hasTimer) 0.14f else 0.21f,
+                        widthPct = if (hasSideQr) 0.44f else if (alignment == BoardAlignment.CENTER) 0.54f else 0.46f,
                         text = badge,
-                        fontFamily = BoardFontFamily.MONO,
+                        fontFamily = badgeFontFamily,
                         fontWeight = BoardFontWeight.BLACK,
                         fontSizeSp = 17f,
                         letterSpacingEm = 0.16f,
@@ -848,7 +878,7 @@ data class BoardConfig(
                         shadowEnabled = !isLightTheme,
                         pillEnabled = true,
                         pillColorHex = theme.accentHex,
-                        pillOpacity = if (glassEnabled) 0.24f else 0.18f,
+                        pillOpacity = if (glassEnabled) 0.26f else 0.18f,
                         pillRadiusDp = 99f,
                         animation = if (animation == BoardAnimation.MARQUEE) BoardAnimation.FADE_IN else animation,
                         openAnimation = openAnimation,
@@ -868,7 +898,7 @@ data class BoardConfig(
                             widthPct = 0.82f,
                             fontFamily = BoardFontFamily.MONO,
                             fontWeight = BoardFontWeight.BLACK,
-                            fontSizeSp = if (timerMode == BoardTimerMode.CLOCK) 104f else 88f,
+                            fontSizeSp = if (timerMode == BoardTimerMode.CLOCK) 106f else 90f,
                             alignment = alignment,
                             textColorHex = theme.accentHex,
                             shadowEnabled = !isLightTheme,
@@ -885,13 +915,13 @@ data class BoardConfig(
                         name = "Headline",
                         visible = true,
                         xPct = xPos,
-                        yPct = if (hasTimer) 0.58f else 0.43f,
+                        yPct = if (hasTimer) 0.57f else 0.41f,
                         widthPct = textWidth,
                         text = title,
-                        fontFamily = BoardFontFamily.DISPLAY,
+                        fontFamily = titleFontFamily,
                         fontWeight = BoardFontWeight.BLACK,
                         fontSizeSp = titleSp,
-                        letterSpacingEm = -0.025f,
+                        letterSpacingEm = letterSpacing,
                         lineHeightMult = 1.06f,
                         alignment = alignment,
                         textColorHex = theme.textHex,
@@ -909,10 +939,10 @@ data class BoardConfig(
                         name = "Message",
                         visible = body.isNotBlank(),
                         xPct = xPos,
-                        yPct = if (hasTimer) 0.74f else 0.61f,
-                        widthPct = textWidth,
+                        yPct = if (hasTimer) 0.75f else 0.61f,
+                        widthPct = if (bodyLoopAnimation == BoardLoopTextAnimation.MARQUEE) 0.90f else textWidth,
                         text = body,
-                        fontFamily = BoardFontFamily.SANS,
+                        fontFamily = bodyFontFamily,
                         fontWeight = BoardFontWeight.SEMIBOLD,
                         fontSizeSp = bodySp,
                         lineHeightMult = 1.32f,
@@ -933,7 +963,7 @@ data class BoardConfig(
                         visible = footer.isNotBlank(),
                         xPct = xPos,
                         yPct = 0.87f,
-                        widthPct = if (alignment == BoardAlignment.CENTER) 0.80f else 0.58f,
+                        widthPct = if (hasSideQr) 0.50f else if (alignment == BoardAlignment.CENTER) 0.80f else 0.58f,
                         text = footer,
                         fontFamily = BoardFontFamily.MONO,
                         fontWeight = BoardFontWeight.MEDIUM,
@@ -981,6 +1011,8 @@ data class BoardPreset(
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.PULSE_WAVE,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.CLASSIC,
+                        bodyFontFamily = BoardFontFamily.SANS,
                         showClockCorner = true,
                     ),
                 ),
@@ -991,16 +1023,18 @@ data class BoardPreset(
                     config = BoardConfig.quick(
                         badge = "FROSTED GLASS",
                         title = "Chill & Relax",
-                        body = "Soft drifting blurs with frosted glass card styling.",
+                        body = "Luminous aurora blurs behind frosted glass.",
                         footer = "60fps receiver rendering",
                         theme = BoardTheme.MIDNIGHT,
                         openAnimation = BoardOpenAnimation.ZOOM_IN,
                         loopTextAnimation = BoardLoopTextAnimation.FLOAT,
                         bodyLoopAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                        motionSpeed = 0.85f,
+                        motionSpeed = 0.9f,
                         glassCard = true,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.ROUNDED,
+                        bodyFontFamily = BoardFontFamily.SANS,
                         showClockCorner = true,
                     ),
                 ),
@@ -1011,8 +1045,8 @@ data class BoardPreset(
                     config = BoardConfig.quick(
                         badge = "MATERIAL YOU",
                         title = "Good Vibes Only",
-                        body = "Floating Material 3 shapes drifting in the background.",
-                        footer = "Tap to customize every layer",
+                        body = "Expressive Material 3 shapes floating in sync.",
+                        footer = "Tap any layer to customize",
                         theme = BoardTheme.EMERALD,
                         openAnimation = BoardOpenAnimation.POP_BOUNCE,
                         loopTextAnimation = BoardLoopTextAnimation.SHIMMER,
@@ -1021,6 +1055,8 @@ data class BoardPreset(
                         motionSpeed = 1.0f,
                         glassEnabled = true,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.ROUNDED,
+                        bodyFontFamily = BoardFontFamily.SANS,
                     ),
                 ),
                 BoardPreset(
@@ -1030,7 +1066,7 @@ data class BoardPreset(
                     config = BoardConfig.quick(
                         badge = "PLAYFUL MODE",
                         title = "Snacks Are Ready!",
-                        body = "Drop everything & run to the kitchen right now.",
+                        body = "Drop everything & head to the kitchen right now.",
                         footer = "No boring signs allowed",
                         theme = BoardTheme.NEON_ROSE,
                         openAnimation = BoardOpenAnimation.POP_BOUNCE,
@@ -1039,6 +1075,8 @@ data class BoardPreset(
                         bgAnimation = BoardBgAnimation.BOKEH_GLOW,
                         motionSpeed = 1.25f,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.SCRIPT,
+                        bodyFontFamily = BoardFontFamily.ROUNDED,
                     ),
                 ),
                 BoardPreset(
@@ -1054,10 +1092,13 @@ data class BoardPreset(
                         openAnimation = BoardOpenAnimation.SLIDE_UP,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                        motionSpeed = 0.7f,
+                        motionSpeed = 0.75f,
                         alignment = BoardAlignment.LEFT,
                         fontSize = BoardFontSize.STANDARD,
+                        titleFontFamily = BoardFontFamily.CLASSIC,
+                        bodyFontFamily = BoardFontFamily.MONO,
                         qrPayload = "http://$localIp:$serverPort/watch",
+                        qrCaption = "Scan to Join",
                     ),
                 ),
                 BoardPreset(
@@ -1065,7 +1106,7 @@ data class BoardPreset(
                     name = "5-Min Break",
                     isBuiltIn = true,
                     config = BoardConfig.quick(
-                        badge = "BRB",
+                        badge = "INTERMISSION",
                         title = "Short Break",
                         body = "Grab a coffee — we'll be right back.",
                         theme = BoardTheme.SUNSET,
@@ -1074,6 +1115,8 @@ data class BoardPreset(
                         bgAnimation = BoardBgAnimation.MOVING_BLURS,
                         motionSpeed = 0.8f,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.SERIF,
+                        bodyFontFamily = BoardFontFamily.SANS,
                         timerMode = BoardTimerMode.COUNTDOWN,
                         countdownDurationSec = 300,
                         showProgressBar = true,
@@ -1088,13 +1131,15 @@ data class BoardPreset(
                     config = BoardConfig.quick(
                         badge = "ON STAGE",
                         title = "Keynote Speaker",
-                        body = "Watch the bar for remaining time.",
+                        body = "Watch the progress bar for remaining time.",
                         theme = BoardTheme.EMERALD,
                         openAnimation = BoardOpenAnimation.FADE_IN,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.GRID_DRIFT,
-                        motionSpeed = 0.8f,
+                        motionSpeed = 0.85f,
                         fontSize = BoardFontSize.JUMBO,
+                        titleFontFamily = BoardFontFamily.POSTER,
+                        bodyFontFamily = BoardFontFamily.SANS,
                         timerMode = BoardTimerMode.COUNTDOWN,
                         countdownDurationSec = 600,
                         showProgressBar = true,
@@ -1117,8 +1162,10 @@ data class BoardPreset(
                         openAnimation = BoardOpenAnimation.SLIDE_UP,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.M3_SHAPES,
-                        motionSpeed = 0.7f,
+                        motionSpeed = 0.75f,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.DISPLAY,
+                        bodyFontFamily = BoardFontFamily.SANS,
                         timerMode = BoardTimerMode.COUNTDOWN_TO_TIME,
                         targetTimeHour = nextHour,
                         targetTimeMinute = 0,
@@ -1141,6 +1188,8 @@ data class BoardPreset(
                         bodyLoopAnimation = BoardLoopTextAnimation.MARQUEE,
                         bgAnimation = BoardBgAnimation.PULSE_WAVE,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.POSTER,
+                        bodyFontFamily = BoardFontFamily.SANS,
                         timerMode = BoardTimerMode.STOPWATCH,
                     ),
                 ),
@@ -1157,7 +1206,7 @@ data class BoardPreset(
                         openAnimation = BoardOpenAnimation.FADE_IN,
                         loopTextAnimation = BoardLoopTextAnimation.PULSE_GLOW,
                         bgAnimation = BoardBgAnimation.BOKEH_GLOW,
-                        motionSpeed = 0.6f,
+                        motionSpeed = 0.65f,
                         fontSize = BoardFontSize.JUMBO,
                         timerMode = BoardTimerMode.CLOCK,
                         burnInGuard = true,
@@ -1166,21 +1215,44 @@ data class BoardPreset(
                 ),
                 BoardPreset(
                     id = "builtin_paper",
-                    name = "Paper Minimal",
+                    name = "Paper Studio",
                     isBuiltIn = true,
                     config = BoardConfig.quick(
-                        badge = "STUDIO",
+                        badge = "EDITORIAL",
                         title = "Clean & Crisp",
-                        body = "Light gallery aesthetic with subtle glass depth.",
-                        footer = "Tap Invert to toggle dark / light",
+                        body = "Daylight editorial serif with crisp M3 depth.",
+                        footer = "Tap Invert to switch contrast",
                         theme = BoardTheme.MINIMAL_LIGHT,
                         openAnimation = BoardOpenAnimation.WIPE_REVEAL,
                         loopTextAnimation = BoardLoopTextAnimation.FLOAT,
                         bodyLoopAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.M3_SHAPES,
-                        motionSpeed = 0.7f,
+                        motionSpeed = 0.75f,
                         glassEnabled = true,
                         fontSize = BoardFontSize.LARGE,
+                        titleFontFamily = BoardFontFamily.SERIF,
+                        bodyFontFamily = BoardFontFamily.SANS,
+                    ),
+                ),
+                BoardPreset(
+                    id = "builtin_arcade",
+                    name = "Neon Grid",
+                    isBuiltIn = true,
+                    config = BoardConfig.quick(
+                        badge = "MAIN STAGE",
+                        title = "Game Night Starts",
+                        body = "Grab a controller — round one locks in soon.",
+                        footer = "80Hz grid drift active",
+                        theme = BoardTheme.AMBER_GOLD,
+                        openAnimation = BoardOpenAnimation.FLIP_IN,
+                        loopTextAnimation = BoardLoopTextAnimation.SHIMMER,
+                        bgAnimation = BoardBgAnimation.GRID_DRIFT,
+                        motionSpeed = 1.0f,
+                        fontSize = BoardFontSize.JUMBO,
+                        titleFontFamily = BoardFontFamily.POSTER,
+                        bodyFontFamily = BoardFontFamily.ROUNDED,
+                        ledGrid = true,
+                        showClockCorner = true,
                     ),
                 ),
             )

@@ -2,6 +2,7 @@ package com.example.server
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.example.model.CastMediaKind
@@ -83,6 +84,9 @@ class LocalMediaStore(private val context: Context) {
 
     fun openStream(entry: LocalMediaEntry): InputStream? =
         runCatching { context.contentResolver.openInputStream(entry.uri) }.getOrNull()
+
+    fun openFileDescriptor(entry: LocalMediaEntry): ParcelFileDescriptor? =
+        runCatching { context.contentResolver.openFileDescriptor(entry.uri, "r") }.getOrNull()
 
     fun queryExactSize(entry: LocalMediaEntry): Long {
         if (entry.sizeBytes > 0L) return entry.sizeBytes

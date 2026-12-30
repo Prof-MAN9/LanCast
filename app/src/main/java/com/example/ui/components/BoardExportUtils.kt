@@ -33,8 +33,13 @@ import com.example.model.BoardShapeType
 import com.example.model.BoardTimerMode
 import com.example.model.BoardWidgetKind
 import com.example.server.BoardReceiverAssets
+import com.example.ui.theme.BebasNeueFont
 import com.example.ui.theme.InterFont
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.OutfitFont
+import com.example.ui.theme.PacificoFont
+import com.example.ui.theme.PlayfairDisplayFont
+import com.example.ui.theme.PlusJakartaSansFont
 import com.example.ui.theme.SpaceGrotesk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,9 +61,14 @@ fun parseBoardHexInt(hex: String, fallback: Int = 0xFF01E1A4.toInt()): Int = run
 }.getOrDefault(fallback)
 
 fun resolveBoardFontFamily(family: BoardFontFamily): FontFamily = when (family) {
+    BoardFontFamily.CLASSIC -> FontFamily.SansSerif
+    BoardFontFamily.ROUNDED -> OutfitFont
     BoardFontFamily.DISPLAY -> SpaceGrotesk
+    BoardFontFamily.SERIF -> PlayfairDisplayFont
+    BoardFontFamily.SCRIPT -> PacificoFont
+    BoardFontFamily.POSTER -> BebasNeueFont
     BoardFontFamily.MONO -> JetBrainsMono
-    BoardFontFamily.SANS -> InterFont
+    BoardFontFamily.SANS -> PlusJakartaSansFont
 }
 
 fun resolveBoardFontWeight(weight: BoardFontWeight): FontWeight = when (weight) {
@@ -102,12 +112,18 @@ object BoardExporter {
     }
 
     private fun resolveTypeface(context: Context, family: BoardFontFamily, weight: BoardFontWeight): Typeface {
-        val resId = when (family) {
-            BoardFontFamily.DISPLAY -> R.font.space_grotesk
-            BoardFontFamily.MONO -> R.font.jetbrains_mono
-            BoardFontFamily.SANS -> R.font.inter
+        val base = when (family) {
+            BoardFontFamily.CLASSIC -> Typeface.SANS_SERIF
+            BoardFontFamily.ROUNDED -> runCatching { ResourcesCompat.getFont(context, R.font.outfit) }.getOrNull() ?: Typeface.SANS_SERIF
+            BoardFontFamily.DISPLAY -> runCatching { ResourcesCompat.getFont(context, R.font.space_grotesk) }.getOrNull() ?: Typeface.SANS_SERIF
+            BoardFontFamily.SERIF -> runCatching { ResourcesCompat.getFont(context, R.font.playfair_display) }.getOrNull() ?: Typeface.SERIF
+            BoardFontFamily.SCRIPT -> runCatching { ResourcesCompat.getFont(context, R.font.pacifico) }.getOrNull() ?: Typeface.SERIF
+            BoardFontFamily.POSTER -> runCatching { ResourcesCompat.getFont(context, R.font.bebas_neue) }.getOrNull() ?: Typeface.SANS_SERIF
+            BoardFontFamily.MONO -> runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
+            BoardFontFamily.SANS -> runCatching { ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) }.getOrNull()
+                ?: runCatching { ResourcesCompat.getFont(context, R.font.inter) }.getOrNull()
+                ?: Typeface.SANS_SERIF
         }
-        val base = runCatching { ResourcesCompat.getFont(context, resId) }.getOrNull() ?: Typeface.SANS_SERIF
         val style = if (weight.cssWeight >= 700) Typeface.BOLD else Typeface.NORMAL
         return Typeface.create(base, style)
     }
@@ -157,6 +173,7 @@ object BoardExporter {
                         val dh = imgBmp.height * imgScale
                         val dst = RectF((w - dw) * 0.5f, (h - dh) * 0.5f, (w + dw) * 0.5f, (h + dh) * 0.5f)
                         canvas.drawBitmap(imgBmp, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                        imgBmp.recycle()
                         val scrim = Paint().apply {
                             color = android.graphics.Color.argb((bg.imageScrimOpacity * 255).roundToInt(), 0, 0, 0)
                         }
@@ -178,25 +195,38 @@ object BoardExporter {
             }
 
             val accent = parseBoardHexInt(config.theme.accentHex)
+            val secondaryAccent = parseBoardHexInt(config.theme.secondaryAccentHex, accent)
             val muted = parseBoardHexInt(config.theme.mutedHex)
+            val isLight = config.theme == com.example.model.BoardTheme.MINIMAL_LIGHT && !config.invertedColors || config.invertedColors
 
             // 1B. Static snapshot of looping background animation art
-            drawBgAnimationArtOnCanvas(canvas, w.toFloat(), h.toFloat(), bg.loopAnimation, accent, muted, scale)
+            drawBgAnimationArtOnCanvas(canvas, w.toFloat(), h.toFloat(), bg.loopAnimation, accent, secondaryAccent, isLight, scale)
 
-            // 2. LED Dot-Matrix overlay
+            // 2. Crisp Grid & LED Dot-Matrix overlay
             if (bg.ledGridEnabled || bg.loopAnimation == BoardBgAnimation.GRID_DRIFT) {
-                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = android.graphics.Color.argb((bg.ledGridOpacity * 200).roundToInt().coerceIn(8, 120), 255, 255, 255)
+                val gridBase = if (isLight) accent else accent
+                val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = withAlpha(gridBase, if (isLight) 0.24f else 0.22f)
+                    strokeWidth = 1.4f * scale
                 }
-                val step = 12f
-                var y = 6f
-                while (y < h) {
-                    var x = 6f
-                    while (x < w) {
-                        canvas.drawCircle(x, y, 1.5f, dotPaint)
-                        x += step
+                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = withAlpha(gridBase, if (isLight) 0.56f else 0.52f)
+                }
+                val step = 34f * scale
+                var gx = step * 0.5f
+                while (gx < w) {
+                    canvas.drawLine(gx, 0f, gx, h.toFloat(), linePaint)
+                    gx += step
+                }
+                var gy = step * 0.5f
+                while (gy < h) {
+                    canvas.drawLine(0f, gy, w.toFloat(), gy, linePaint)
+                    var ix = step * 0.5f
+                    while (ix < w) {
+                        canvas.drawCircle(ix, gy, 2.1f * scale, dotPaint)
+                        ix += step
                     }
-                    y += step
+                    gy += step
                 }
             }
 
@@ -379,15 +409,16 @@ object BoardExporter {
         h: Float,
         animation: BoardBgAnimation,
         accent: Int,
-        muted: Int,
+        secondaryAccent: Int,
+        isLight: Boolean,
         scale: Float,
     ) {
         when (animation) {
             BoardBgAnimation.MOVING_BLURS -> {
                 val blobs = listOf(
-                    Triple(0.24f * w, 0.24f * h, 0.44f * w to withAlpha(accent, 0.42f)),
-                    Triple(0.76f * w, 0.68f * h, 0.40f * w to withAlpha(muted, 0.34f)),
-                    Triple(0.48f * w, 0.80f * h, 0.36f * w to withAlpha(accent, 0.26f)),
+                    Triple(0.22f * w, 0.22f * h, 0.46f * w to withAlpha(accent, if (isLight) 0.42f else 0.56f)),
+                    Triple(0.78f * w, 0.66f * h, 0.44f * w to withAlpha(secondaryAccent, if (isLight) 0.36f else 0.52f)),
+                    Triple(0.46f * w, 0.80f * h, 0.38f * w to withAlpha(accent, if (isLight) 0.28f else 0.38f)),
                 )
                 blobs.forEach { (cx, cy, spec) ->
                     val (rad, col) = spec
@@ -398,27 +429,34 @@ object BoardExporter {
                 }
             }
             BoardBgAnimation.M3_SHAPES -> {
-                val fillA = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(accent, 0.22f) }
-                val fillB = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(muted, 0.18f) }
+                val fillA = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(accent, if (isLight) 0.30f else 0.38f) }
+                val fillB = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(secondaryAccent, if (isLight) 0.26f else 0.34f) }
                 val strokeA = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = 2.5f * scale
-                    color = withAlpha(accent, 0.42f)
+                    strokeWidth = 3.0f * scale
+                    color = withAlpha(accent, 0.82f)
+                }
+                val strokeB = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3.0f * scale
+                    color = withAlpha(secondaryAccent, 0.78f)
                 }
                 canvas.save()
                 canvas.rotate(-18f, 0.14f * w, 0.20f * h)
-                val pill = RectF(0.04f * w, 0.13f * h, 0.24f * w, 0.27f * h)
-                canvas.drawRoundRect(pill, 0.07f * h, 0.07f * h, fillA)
-                canvas.drawRoundRect(pill, 0.07f * h, 0.07f * h, strokeA)
+                val pill = RectF(0.03f * w, 0.12f * h, 0.25f * w, 0.28f * h)
+                canvas.drawRoundRect(pill, 0.08f * h, 0.08f * h, fillA)
+                canvas.drawRoundRect(pill, 0.08f * h, 0.08f * h, strokeA)
                 canvas.restore()
 
                 canvas.save()
                 canvas.rotate(20f, 0.84f * w, 0.26f * h)
                 val sq = RectF(0.76f * w, 0.26f * h - 0.08f * w, 0.92f * w, 0.26f * h + 0.08f * w)
                 canvas.drawRoundRect(sq, 0.055f * w, 0.055f * w, fillB)
+                canvas.drawRoundRect(sq, 0.055f * w, 0.055f * w, strokeB)
                 canvas.restore()
 
-                canvas.drawCircle(0.80f * w, 0.78f * h, 0.10f * w, fillA)
+                canvas.drawCircle(0.80f * w, 0.78f * h, 0.105f * w, fillA)
+                canvas.drawCircle(0.80f * w, 0.78f * h, 0.105f * w, strokeA)
             }
             BoardBgAnimation.BOKEH_GLOW -> {
                 val pts = listOf(
@@ -430,25 +468,47 @@ object BoardExporter {
                     Triple(0.48f, 0.80f, 0.08f),
                 )
                 pts.forEachIndexed { idx, (px, py, rPct) ->
-                    val col = if (idx % 2 == 0) accent else muted
+                    val col = if (idx % 2 == 0) accent else secondaryAccent
                     val cx = px * w
                     val cy = py * h
                     val r = rPct * w
                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = RadialGradient(cx, cy, r, intArrayOf(withAlpha(col, 0.42f), android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+                        shader = RadialGradient(cx, cy, r, intArrayOf(withAlpha(col, 0.62f), android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
                     }
                     canvas.drawCircle(cx, cy, r, p)
+                    val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.0f * scale
+                        color = withAlpha(col, 0.56f)
+                    }
+                    canvas.drawCircle(cx, cy, r * 0.86f, rim)
                 }
             }
             BoardBgAnimation.PULSE_WAVE -> {
                 val cx = w * 0.5f
                 val cy = h * 0.44f
-                listOf(0.24f, 0.42f, 0.62f).forEachIndexed { idx, rPct ->
+                val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        cx, cy, w * 0.36f,
+                        intArrayOf(withAlpha(accent, 0.32f), withAlpha(secondaryAccent, 0.14f), android.graphics.Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.45f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawCircle(cx, cy, w * 0.36f, core)
+                listOf(0.20f, 0.34f, 0.48f, 0.64f).forEachIndexed { idx, rPct ->
+                    val col = if (idx % 2 == 0) accent else secondaryAccent
+                    val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 8f * scale
+                        color = withAlpha(col, (0.24f - idx * 0.04f).coerceAtLeast(0.08f))
+                    }
                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
-                        strokeWidth = 3f * scale
-                        color = withAlpha(accent, (0.34f - idx * 0.09f).coerceAtLeast(0.08f))
+                        strokeWidth = 3.2f * scale
+                        color = withAlpha(col, (0.72f - idx * 0.12f).coerceAtLeast(0.25f))
                     }
+                    canvas.drawCircle(cx, cy, rPct * w, halo)
                     canvas.drawCircle(cx, cy, rPct * w, p)
                 }
             }

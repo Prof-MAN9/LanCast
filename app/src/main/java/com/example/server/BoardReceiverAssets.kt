@@ -70,14 +70,12 @@ object BoardReceiverAssets {
     .b-aurora-blob {
       position: absolute;
       border-radius: 50%;
-      filter: blur(calc(68px * var(--b-scale)));
-      opacity: 0.46;
+      filter: blur(calc(54px * var(--b-scale)));
+      opacity: 0.62;
       will-change: transform;
-      mix-blend-mode: screen;
     }
     #boardStage.light-theme .b-aurora-blob {
-      mix-blend-mode: multiply;
-      opacity: 0.22;
+      opacity: 0.44;
     }
     @keyframes bBlobDrift1 {
       0%, 100% { transform: translate(-12%, -10%) scale(1.0); }
@@ -97,18 +95,15 @@ object BoardReceiverAssets {
     .b-m3-shape {
       position: absolute;
       will-change: transform;
-      opacity: 0.20;
-    }
-    #boardStage.light-theme .b-m3-shape {
-      opacity: 0.14;
+      opacity: 1;
     }
     @keyframes bShapeFloatA {
       0%, 100% { transform: translate(0, 0) rotate(0deg); }
-      50% { transform: translate(calc(34px * var(--b-scale)), calc(-42px * var(--b-scale))) rotate(24deg); }
+      50% { transform: translate(calc(36px * var(--b-scale)), calc(-42px * var(--b-scale))) rotate(24deg); }
     }
     @keyframes bShapeFloatB {
       0%, 100% { transform: translate(0, 0) rotate(12deg); }
-      50% { transform: translate(calc(-40px * var(--b-scale)), calc(32px * var(--b-scale))) rotate(-22deg); }
+      50% { transform: translate(calc(-40px * var(--b-scale)), calc(34px * var(--b-scale))) rotate(-22deg); }
     }
     @keyframes bShapeSpinSlow {
       0% { transform: rotate(0deg) scale(1); }
@@ -120,44 +115,58 @@ object BoardReceiverAssets {
       position: absolute;
       border-radius: 50%;
       will-change: transform, opacity;
-      filter: blur(calc(6px * var(--b-scale)));
+      filter: blur(calc(2.2px * var(--b-scale)));
     }
     @keyframes bBokehRise {
-      0% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.85); opacity: 0.10; }
-      50% { transform: translate(calc(20px * var(--b-scale)), calc(-32px * var(--b-scale))) scale(1.12); opacity: 0.42; }
-      100% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.85); opacity: 0.10; }
+      0% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.88); opacity: 0.28; }
+      50% { transform: translate(calc(20px * var(--b-scale)), calc(-32px * var(--b-scale))) scale(1.14); opacity: 0.78; }
+      100% { transform: translate(0, calc(28px * var(--b-scale))) scale(0.88); opacity: 0.28; }
     }
-    /* Pulse radial wave */
+    /* Pulse radial wave + radiant core aura */
+    .b-pulse-core {
+      position: absolute;
+      left: 50%;
+      top: 44%;
+      width: 64%;
+      aspect-ratio: 1 / 1;
+      border-radius: 50%;
+      transform: translate(-50%, -50%) scale(0.92);
+      will-change: transform, opacity;
+      animation: bCoreBreathe 3.2s ease-in-out infinite;
+    }
+    @keyframes bCoreBreathe {
+      0%, 100% { transform: translate(-50%, -50%) scale(0.88); opacity: 0.52; }
+      50% { transform: translate(-50%, -50%) scale(1.12); opacity: 0.85; }
+    }
     .b-pulse-ring {
       position: absolute;
       left: 50%;
-      top: 42%;
+      top: 44%;
       width: 58%;
       aspect-ratio: 1 / 1;
       border-radius: 50%;
-      transform: translate(-50%, -50%) scale(0.4);
-      border: calc(3px * var(--b-scale)) solid var(--b-accent);
+      transform: translate(-50%, -50%) scale(0.32);
+      border: calc(3.2px * var(--b-scale)) solid var(--b-accent);
       opacity: 0;
       will-change: transform, opacity;
     }
     @keyframes bWaveExpand {
-      0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.36; }
-      100% { transform: translate(-50%, -50%) scale(2.0); opacity: 0; }
+      0% { transform: translate(-50%, -50%) scale(0.28); opacity: 0.88; }
+      65% { opacity: 0.42; }
+      100% { transform: translate(-50%, -50%) scale(2.05); opacity: 0; }
     }
-    /* Drifting dot-matrix / LED grid */
+    /* Crisp accent-tinted grid lines + glowing intersection dots */
     #boardLedOverlay {
       position: absolute;
-      inset: -24px;
+      inset: -32px;
       display: none;
       pointer-events: none;
       z-index: 2;
-      background-image: radial-gradient(rgba(255, 255, 255, 0.22) 1.2px, transparent 1.2px);
-      background-size: 16px 16px;
-      mix-blend-mode: overlay;
+      background-size: 24px 24px;
     }
     @keyframes bGridDrift {
       0% { transform: translate(0px, 0px); }
-      100% { transform: translate(16px, 16px); }
+      100% { transform: translate(24px, 24px); }
     }
     #boardGrainOverlay {
       position: absolute;
@@ -506,32 +515,43 @@ object BoardReceiverAssets {
       return Object.assign({}, c, { schemaVersion: 2, background: { type: 'RADIAL_GRADIENT', startHex: c.bgStart || '#084D3F', endHex: c.bgEnd || '#02100D', loopAnimation: 'NONE', motionSpeed: 1 }, elements: els });
     }
 
-    function renderBgAnimationLayer(layer, bgAnim, accent, sHex, mutedCol, speed, isLight) {
+    function resolveContrastPartner(accent, isLight) {
+      const a = String(accent || '#01E1A4').toUpperCase();
+      if (a.indexOf('01E1A4') !== -1) return '#38BDF8';
+      if (a.indexOf('38BDF8') !== -1) return '#A78BFA';
+      if (a.indexOf('FF8A4C') !== -1) return '#F43F5E';
+      if (a.indexOf('FF2D55') !== -1) return '#FACC15';
+      if (a.indexOf('FACC15') !== -1) return '#FB7185';
+      return isLight ? '#0284C7' : '#38BDF8';
+    }
+
+    function renderBgAnimationLayer(layer, bgAnim, accent, sHex, mutedCol, speed, isLight, secondaryAccent) {
       if (!layer) return;
       layer.innerHTML = '';
       const sp = Math.max(0.4, Math.min(2.2, Number(speed || 1)));
+      const secCol = secondaryAccent || resolveContrastPartner(accent, isLight);
       if (bgAnim === 'MOVING_BLURS') {
         const specs = [
-          { w: '58%', h: '58%', l: '-8%', t: '-10%', col: accent, anim: 'bBlobDrift1', dur: 15 },
-          { w: '52%', h: '52%', l: '56%', t: '38%', col: mutedCol, anim: 'bBlobDrift2', dur: 18 },
-          { w: '46%', h: '46%', l: '24%', t: '52%', col: accent, anim: 'bBlobDrift3', dur: 21 },
+          { w: '58%', h: '58%', l: '-8%', t: '-10%', col: accent, anim: 'bBlobDrift1', dur: 14 },
+          { w: '54%', h: '54%', l: '54%', t: '34%', col: secCol, anim: 'bBlobDrift2', dur: 17 },
+          { w: '46%', h: '46%', l: '24%', t: '52%', col: mutedCol, anim: 'bBlobDrift3', dur: 20 },
         ];
         specs.forEach((b) => {
           const el = document.createElement('div');
           el.className = 'b-aurora-blob';
           el.style.width = b.w; el.style.height = b.h;
           el.style.left = b.l; el.style.top = b.t;
-          el.style.background = 'radial-gradient(circle, ' + b.col + ' 0%, transparent 70%)';
+          el.style.background = 'radial-gradient(circle, ' + hexToRgba(b.col, isLight ? 0.65 : 0.85) + ' 0%, transparent 70%)';
           el.style.animation = b.anim + ' ' + (b.dur / sp).toFixed(1) + 's ease-in-out infinite';
           layer.appendChild(el);
         });
       } else if (bgAnim === 'M3_SHAPES') {
         const shapes = [
-          { w: '24%', h: '20%', l: '6%', t: '8%', r: '9999px', rot: '-18deg', anim: 'bShapeFloatA', dur: 12, col: accent },
-          { w: '18%', h: '32%', l: '78%', t: '12%', r: '34%', rot: '22deg', anim: 'bShapeFloatB', dur: 14, col: mutedCol },
-          { w: '22%', h: '38%', l: '74%', t: '62%', r: '50%', rot: '0deg', anim: 'bShapeSpinSlow', dur: 28, col: accent },
-          { w: '16%', h: '28%', l: '10%', t: '64%', r: '28%', rot: '38deg', anim: 'bShapeFloatB', dur: 16, col: mutedCol },
-          { w: '10%', h: '18%', l: '44%', t: '8%', r: '50%', rot: '0deg', anim: 'bShapeFloatA', dur: 10, col: accent },
+          { w: '24%', h: '20%', l: '5%', t: '8%', r: '9999px', anim: 'bShapeFloatA', dur: 12, col: accent },
+          { w: '18%', h: '32%', l: '77%', t: '12%', r: '34%', anim: 'bShapeFloatB', dur: 14, col: secCol },
+          { w: '22%', h: '38%', l: '74%', t: '62%', r: '50%', anim: 'bShapeSpinSlow', dur: 26, col: accent },
+          { w: '16%', h: '28%', l: '9%', t: '64%', r: '26%', anim: 'bShapeFloatB', dur: 16, col: secCol },
+          { w: '11%', h: '19%', l: '44%', t: '6%', r: '50%', anim: 'bShapeFloatA', dur: 10, col: secCol },
         ];
         shapes.forEach((s) => {
           const el = document.createElement('div');
@@ -539,35 +559,45 @@ object BoardReceiverAssets {
           el.style.width = s.w; el.style.height = s.h;
           el.style.left = s.l; el.style.top = s.t;
           el.style.borderRadius = s.r;
-          el.style.background = isLight ? hexToRgba(s.col, 0.25) : hexToRgba(s.col, 0.28);
-          el.style.border = 'calc(2px * var(--b-scale)) solid ' + hexToRgba(s.col, 0.45);
+          el.style.background = 'linear-gradient(135deg, ' + hexToRgba(s.col, isLight ? 0.34 : 0.42) + ', ' + hexToRgba(s.col, isLight ? 0.14 : 0.18) + ')';
+          el.style.border = 'calc(2.2px * var(--b-scale)) solid ' + hexToRgba(s.col, 0.85);
+          el.style.boxShadow = '0 10px 28px ' + hexToRgba(s.col, isLight ? 0.18 : 0.28);
           el.style.animation = s.anim + ' ' + (s.dur / sp).toFixed(1) + 's ease-in-out infinite';
           layer.appendChild(el);
         });
       } else if (bgAnim === 'BOKEH_GLOW') {
         const orbs = [
           { sz: '14%', l: '12%', t: '18%', dur: 9, d: 0 },
-          { sz: '9%', l: '28%', t: '68%', dur: 11, d: 1.4 },
+          { sz: '9.5%', l: '28%', t: '68%', dur: 11, d: 1.4 },
           { sz: '16%', l: '72%', t: '24%', dur: 13, d: 0.7 },
           { sz: '11%', l: '84%', t: '64%', dur: 10, d: 2.1 },
-          { sz: '7%', l: '52%', t: '14%', dur: 8.5, d: 0.9 },
-          { sz: '12%', l: '48%', t: '76%', dur: 12.5, d: 1.9 },
-          { sz: '8%', l: '18%', t: '44%', dur: 9.5, d: 2.8 },
+          { sz: '7.5%', l: '52%', t: '14%', dur: 8.5, d: 0.9 },
+          { sz: '12.5%', l: '48%', t: '76%', dur: 12.5, d: 1.9 },
+          { sz: '8.5%', l: '18%', t: '44%', dur: 9.5, d: 2.8 },
         ];
         orbs.forEach((o, i) => {
           const el = document.createElement('div');
           el.className = 'b-bokeh-orb';
           el.style.width = o.sz; el.style.aspectRatio = '1 / 1';
           el.style.left = o.l; el.style.top = o.t;
-          const col = i % 2 === 0 ? accent : mutedCol;
-          el.style.background = 'radial-gradient(circle, ' + hexToRgba(col, 0.75) + ' 0%, ' + hexToRgba(col, 0.0) + ' 72%)';
+          const col = i % 2 === 0 ? accent : secCol;
+          el.style.background = 'radial-gradient(circle, ' + hexToRgba(col, 0.82) + ' 0%, ' + hexToRgba(col, 0.34) + ' 55%, ' + hexToRgba(col, 0.0) + ' 74%)';
+          el.style.border = 'calc(1.6px * var(--b-scale)) solid ' + hexToRgba(col, 0.72);
+          el.style.boxShadow = '0 0 calc(20px * var(--b-scale)) ' + hexToRgba(col, 0.38);
           el.style.animation = 'bBokehRise ' + (o.dur / sp).toFixed(1) + 's ease-in-out ' + o.d + 's infinite';
           layer.appendChild(el);
         });
       } else if (bgAnim === 'PULSE_WAVE') {
-        [0, 1.8, 3.6].forEach((delay) => {
+        const core = document.createElement('div');
+        core.className = 'b-pulse-core';
+        core.style.background = 'radial-gradient(circle, ' + hexToRgba(accent, isLight ? 0.28 : 0.38) + ' 0%, ' + hexToRgba(secCol, isLight ? 0.14 : 0.18) + ' 45%, transparent 72%)';
+        layer.appendChild(core);
+        [0, 1.35, 2.7, 4.05].forEach((delay, idx) => {
           const ring = document.createElement('div');
+          const rCol = idx % 2 === 0 ? accent : secCol;
           ring.className = 'b-pulse-ring';
+          ring.style.borderColor = rCol;
+          ring.style.boxShadow = '0 0 calc(22px * var(--b-scale)) ' + hexToRgba(rCol, 0.55) + ', inset 0 0 calc(14px * var(--b-scale)) ' + hexToRgba(rCol, 0.25);
           ring.style.animation = 'bWaveExpand ' + (5.4 / sp).toFixed(1) + 's ease-out ' + (delay / sp).toFixed(2) + 's infinite';
           layer.appendChild(ring);
         });
@@ -629,6 +659,7 @@ object BoardReceiverAssets {
       const mHex = bg.midHex || sHex;
       const eHex = bg.endHex || c.bgEnd || '#02100D';
       const isLight = isLightHex(sHex);
+      const secondaryAccent = c.secondaryAccent || resolveContrastPartner(accent, isLight);
       stage.classList.toggle('light-theme', isLight);
 
       bgImg.style.display = 'none';
@@ -651,16 +682,22 @@ object BoardReceiverAssets {
       // Type 2A: Looping Background Animation
       const bgAnim = (bg.loopAnimation || 'NONE').toUpperCase();
       const motionSpeed = Math.max(0.4, Math.min(2.2, Number(bg.motionSpeed || 1.0)));
-      renderBgAnimationLayer(bgAnimLayer, bgAnim, accent, sHex, mutedCol, motionSpeed, isLight);
+      renderBgAnimationLayer(bgAnimLayer, bgAnim, accent, sHex, mutedCol, motionSpeed, isLight, secondaryAccent);
 
-      // LED Grid (with optional GRID_DRIFT motion) & Film Grain overlays
+      // High-contrast Grid + Glowing Dots (with optional GRID_DRIFT motion) & Film Grain overlays
       const showLed = !!(bg.ledGridEnabled || bgAnim === 'GRID_DRIFT');
       ledEl.style.display = showLed ? 'block' : 'none';
       if (showLed) {
         const op = typeof bg.ledGridOpacity === 'number' ? bg.ledGridOpacity : 0.24;
-        ledEl.style.backgroundImage = 'radial-gradient(' + (isLight ? 'rgba(4,55,48,' : 'rgba(255,255,255,') + op.toFixed(2) + ') 1.25px, transparent 1.25px)';
+        const lineAlpha = Math.max(0.20, Math.min(0.36, op));
+        const dotAlpha = Math.max(0.50, Math.min(0.75, op * 2.2));
+        ledEl.style.backgroundImage =
+          'radial-gradient(circle, ' + hexToRgba(accent, dotAlpha) + ' 1.6px, transparent 1.6px), ' +
+          'linear-gradient(to right, ' + hexToRgba(accent, lineAlpha) + ' 1px, transparent 1px), ' +
+          'linear-gradient(to bottom, ' + hexToRgba(accent, lineAlpha) + ' 1px, transparent 1px)';
+        ledEl.style.backgroundSize = '24px 24px';
         ledEl.style.animation = bgAnim === 'GRID_DRIFT'
-          ? ('bGridDrift ' + (3.2 / motionSpeed).toFixed(2) + 's linear infinite')
+          ? ('bGridDrift ' + (2.6 / motionSpeed).toFixed(2) + 's linear infinite')
           : 'none';
       } else {
         ledEl.style.animation = 'none';

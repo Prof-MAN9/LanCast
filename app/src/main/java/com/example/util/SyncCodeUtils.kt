@@ -1,11 +1,6 @@
 package com.example.util
 
-import android.util.Base64
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.util.Locale
-import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 
 /**
  * Zero-cloud 6-digit numeric pairing code encoder/decoder shared bit-for-bit with
@@ -83,17 +78,4 @@ object SyncCodeUtils {
         }
         return DecodedEndpoint("$prefix.$d", port)
     }
-
-    /** Compresses a WebRTC SDP JSON payload into a copyable token (kept for API compatibility). */
-    fun compressSignalPayload(json: String): String {
-        val baos = ByteArrayOutputStream()
-        GZIPOutputStream(baos).use { it.write(json.toByteArray(Charsets.UTF_8)) }
-        return "LC1:" + Base64.encodeToString(baos.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-    }
-
-    fun decompressSignalPayload(token: String): String? = runCatching {
-        val clean = token.trim().removePrefix("LC1:").removePrefix("lc1:").trim()
-        val raw = Base64.decode(clean, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
-        GZIPInputStream(ByteArrayInputStream(raw)).bufferedReader(Charsets.UTF_8).use { it.readText() }
-    }.getOrNull()
 }
