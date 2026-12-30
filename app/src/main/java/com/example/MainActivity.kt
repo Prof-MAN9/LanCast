@@ -62,6 +62,7 @@ import com.example.model.AppMode
 import com.example.model.BroadcastUiState
 import com.example.ui.components.ManualTvDialog
 import com.example.ui.components.QrPairingModal
+import com.example.ui.components.QuickHelpModal
 import com.example.ui.components.TopBrandHeader
 import com.example.ui.screens.CastorScreen
 import com.example.ui.screens.ScreenStreamScreen
@@ -106,6 +107,7 @@ private fun LanCastApp(
     val cs = MaterialTheme.colorScheme
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showHelpModal by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage ?: return@LaunchedEffect
@@ -241,6 +243,7 @@ private fun LanCastApp(
                                 isDarkTheme = isDarkTheme,
                                 onToggleTheme = onToggleTheme,
                                 onOpenQr = { viewModel.setShowQrModal(true) },
+                                onOpenHelp = { showHelpModal = true },
                             )
                             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
                             ActiveModeContent(
@@ -268,6 +271,7 @@ private fun LanCastApp(
                         isDarkTheme = isDarkTheme,
                         onToggleTheme = onToggleTheme,
                         onOpenQr = { viewModel.setShowQrModal(true) },
+                        onOpenHelp = { showHelpModal = true },
                     )
                     HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
                     ActiveModeContent(
@@ -299,6 +303,15 @@ private fun LanCastApp(
         ManualTvDialog(
             onDismiss = { viewModel.setShowManualTvDialog(false) },
             onAdd = { name, ip, port -> viewModel.addManualTv(name, ip, port) },
+        )
+    }
+
+    if (showHelpModal) {
+        QuickHelpModal(
+            syncCode = state.telemetry.syncCode,
+            watchUrl = state.telemetry.watchUrl,
+            onDismiss = { showHelpModal = false },
+            onOpenQr = { viewModel.setShowQrModal(true) },
         )
     }
 }
@@ -390,10 +403,19 @@ private fun ActiveModeContent(
                 onSelectSlideshowInterval = { viewModel.setSlideshowInterval(it) },
                 onCastLocalUris = { uris, kind -> viewModel.castLocalUris(uris, kind) },
                 onUpdateBoardDraft = { viewModel.updateBoardDraft(it) },
-                onCastBoard = { viewModel.castBoard(it) },
+                onCastBoard = { viewModel.pushBoardLive(it) },
+                onToggleBoardInstantSync = { viewModel.toggleBoardInstantSync() },
+                onPickBoardBackgroundImage = { viewModel.setBoardBackgroundImage(it) },
                 onSaveBoardPreset = { name, cfg -> viewModel.saveBoardPreset(name, cfg) },
+                onDuplicateBoardPreset = { viewModel.duplicateBoardPreset(it) },
                 onDeleteBoardPreset = { viewModel.deleteBoardPreset(it) },
                 onAdjustBoardTimer = { viewModel.adjustActiveBoardTimer(it) },
+                onAddBoardSlide = { name, cfg -> viewModel.addBoardToSlideQueue(name, cfg) },
+                onRemoveBoardSlide = { viewModel.removeBoardSlide(it) },
+                onMoveBoardSlide = { idx, delta -> viewModel.moveBoardSlide(idx, delta) },
+                onPlayBoardSlideAt = { viewModel.playBoardSlideAt(it) },
+                resolveLocalBoardBgUrl = { viewModel.resolveLocalBoardImageUrl(it) },
+                onMessage = { viewModel.showMessage(it) },
                 onEnqueueExtracted = { viewModel.enqueueCurrentExtractedMedia() },
                 onPlayQueueIndex = { viewModel.playQueueItemAt(it) },
                 onSkipQueueBy = { viewModel.skipQueueBy(it) },

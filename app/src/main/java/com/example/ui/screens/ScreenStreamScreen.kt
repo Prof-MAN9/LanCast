@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,9 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -36,6 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,12 +82,59 @@ fun ScreenStreamScreen(
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val cfg = state.mirrorConfig
+    var quickGuideDismissed by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // 0. Friendly 3-Step Quick Guide (auto-hides once viewers join or dismissed)
+        item {
+            AnimatedVisibility(
+                visible = !quickGuideDismissed && !state.isMirroring && state.telemetry.viewerCount == 0,
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = cs.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Quick Start",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onPrimaryContainer,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "1. Same Wi-Fi  ·  2. Open link, QR, or 6-digit code on TV/PC  ·  3. Tap Start Mirroring",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onPrimaryContainer.copy(alpha = 0.88f),
+                            )
+                        }
+                        IconButton(
+                            onClick = { quickGuideDismissed = true },
+                            modifier = Modifier.testTag("dismiss_quick_guide_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Dismiss quick start tip",
+                                tint = cs.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         // 1. Minimal Casting Status Graphic (replaces live screen mirror preview)
         item {
             ElevatedCard(
@@ -149,33 +203,35 @@ fun ScreenStreamScreen(
                     }
 
                     FilledTonalButton(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(state.telemetry.watchUrl))
-                            runCatching { context.startActivity(intent) }
-                        },
+                        onClick = onOpenQr,
                         enabled = state.telemetry.serverRunning,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("open_watch_browser_button"),
+                            .testTag("hero_pair_screen_button"),
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_open_in_new),
+                            painter = painterResource(R.drawable.ic_qr_code),
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Open /watch", maxLines = 1)
+                        Text("Pair Screen", maxLines = 1)
                     }
                 }
             }
         }
 
-        // 2. Session Telemetry & Share URL Card
+        // 2. Connect a Screen & Live Session Stats Card
         item {
             StudioCard {
-                TelemetryStrip(telemetry = state.telemetry)
-
-                Spacer(Modifier.height(14.dp))
+                AnimatedVisibility(
+                    visible = state.isMirroring || state.telemetry.viewerCount > 0 || state.castPlayback.isActive,
+                ) {
+                    Column {
+                        TelemetryStrip(telemetry = state.telemetry)
+                        Spacer(Modifier.height(14.dp))
+                    }
+                }
 
                 Row(
                     modifier = Modifier
@@ -285,13 +341,14 @@ fun ScreenStreamScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilledTonalButton(
                         onClick = {
                             copyToClipboard(context, state.telemetry.watchUrl)
                             onCopyUrl("Copied ${state.telemetry.watchUrl}")
                         },
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -300,25 +357,66 @@ fun ScreenStreamScreen(
                         Icon(
                             painter = painterResource(R.drawable.ic_copy),
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Copy URL", maxLines = 1)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Link", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val msg = if (state.telemetry.syncCode.isNotBlank()) {
+                                "Watch my LanCast stream on the same Wi-Fi:\n${state.telemetry.watchUrl}\nPairing code: ${state.telemetry.syncCode}"
+                            } else {
+                                "Watch my LanCast stream: ${state.telemetry.watchUrl}"
+                            }
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, msg)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Send Watch Link"))
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("share_watch_url_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Share link",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(state.telemetry.watchUrl))
+                            runCatching { context.startActivity(intent) }
+                        },
+                        enabled = state.telemetry.serverRunning,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_watch_browser_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_open_in_new),
+                            contentDescription = "Preview in browser",
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                     OutlinedButton(
                         onClick = onOpenQr,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("open_qr_modal_button"),
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_qr_code),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = "Open QR code",
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("QR Code", maxLines = 1)
                     }
                 }
             }
@@ -357,9 +455,9 @@ fun ScreenStreamScreen(
                         )
                         Text(
                             text = if (state.isMirroring) {
-                                "${state.telemetry.audioSourceLabel} · ${state.telemetry.audioPacketsSent} pkts"
+                                "${state.telemetry.audioSourceLabel} · Live"
                             } else {
-                                "Dual-ring PCM + HTTP backup"
+                                "Synced live with your screen"
                             },
                             fontFamily = JetBrainsMono,
                             fontSize = 10.sp,
@@ -371,9 +469,10 @@ fun ScreenStreamScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // System / Device Audio
+                // App & Media Sound
                 AudioChannelRow(
-                    title = "Device Audio",
+                    title = "App & Media Sound",
+                    subtitle = "Games, videos & music from your phone",
                     iconRes = if (cfg.systemMuted || !cfg.systemAudioEnabled) R.drawable.ic_volume_off else R.drawable.ic_volume_up,
                     enabled = cfg.systemAudioEnabled,
                     muted = cfg.systemMuted,
@@ -394,7 +493,8 @@ fun ScreenStreamScreen(
 
                 // Microphone Audio
                 AudioChannelRow(
-                    title = "Microphone",
+                    title = "Microphone Voice",
+                    subtitle = "Talk or narrate over your broadcast",
                     iconRes = if (cfg.micMuted || !cfg.micEnabled) R.drawable.ic_mic_off else R.drawable.ic_mic,
                     enabled = cfg.micEnabled,
                     muted = cfg.micMuted,
@@ -486,6 +586,7 @@ fun ScreenStreamScreen(
 @Composable
 private fun AudioChannelRow(
     title: String,
+    subtitle: String,
     iconRes: Int,
     enabled: Boolean,
     muted: Boolean,
@@ -509,6 +610,7 @@ private fun AudioChannelRow(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f),
             ) {
                 IconButton(
                     onClick = onToggleMute,
@@ -522,11 +624,20 @@ private fun AudioChannelRow(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
-                )
+                Column {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -546,15 +657,17 @@ private fun AudioChannelRow(
             }
         }
 
-        if (enabled) {
-            Spacer(Modifier.height(4.dp))
-            AudioVuBar(level = if (muted) 0f else peak, activeColor = accentColor)
-            Slider(
-                value = gain,
-                onValueChange = onGainChange,
-                valueRange = 0f..1.5f,
-                modifier = Modifier.testTag(sliderTag),
-            )
+        AnimatedVisibility(visible = enabled) {
+            Column {
+                Spacer(Modifier.height(4.dp))
+                AudioVuBar(level = if (muted) 0f else peak, activeColor = accentColor)
+                Slider(
+                    value = gain,
+                    onValueChange = onGainChange,
+                    valueRange = 0f..1.5f,
+                    modifier = Modifier.testTag(sliderTag),
+                )
+            }
         }
     }
 }

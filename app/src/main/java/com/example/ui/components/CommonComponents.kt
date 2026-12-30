@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -155,13 +156,14 @@ fun TopBrandHeader(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onOpenQr: () -> Unit,
+    onOpenHelp: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+            .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -196,26 +198,40 @@ fun TopBrandHeader(
                     Spacer(Modifier.width(8.dp))
                     StatusBadge(status = status)
                 }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = if (telemetry.serverRunning) {
-                    val lockLabel = if (telemetry.pinRequired) " · PIN On" else ""
-                    "${telemetry.localIp}:${telemetry.serverPort}$lockLabel"
-                } else {
-                    "Local server offline"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (telemetry.serverRunning) {
+                        val codePart = if (telemetry.syncCode.isNotBlank()) "Code ${telemetry.syncCode} · " else ""
+                        val lockLabel = if (telemetry.pinRequired) " · PIN" else ""
+                        "$codePart${telemetry.localIp}:${telemetry.serverPort}$lockLabel"
+                    } else {
+                        "Connect to Wi-Fi to broadcast"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
+            if (onOpenHelp != null) {
+                IconButton(
+                    onClick = onOpenHelp,
+                    modifier = Modifier.testTag("header_help_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "How LanCast works",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             IconButton(
                 onClick = onToggleTheme,
                 modifier = Modifier.testTag("header_theme_toggle"),
@@ -379,14 +395,18 @@ fun QrPairingModal(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            text = "Open on TV or Phone",
+                            text = "Connect Any Screen",
                             style = MaterialTheme.typography.headlineMedium,
                             color = cs.onSurface,
                         )
                         Text(
-                            text = if (telemetry.pinRequired) "Same Wi-Fi · PIN required" else "Same Wi-Fi · Open on LAN",
+                            text = if (telemetry.pinRequired) {
+                                "Scan QR or enter the 6-digit code · PIN active"
+                            } else {
+                                "Scan QR or enter the 6-digit code on your TV or browser"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -651,6 +671,168 @@ fun ManualTvDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun QuickHelpModal(
+    syncCode: String,
+    watchUrl: String,
+    onDismiss: () -> Unit,
+    onOpenQr: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        ElevatedCard(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .padding(vertical = 24.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = cs.surfaceContainerHigh,
+            ),
+            elevation = CardDefaults.elevatedCardElevation(defaultElevation = 4.dp),
+        ) {
+            Column(modifier = Modifier.padding(22.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Welcome to LanCast",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = "Everything stays on your local Wi-Fi — no accounts or cables needed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("help_modal_close"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close quick guide",
+                            tint = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                HelpFeatureRow(
+                    step = "1",
+                    title = "Pair Your Screen",
+                    description = if (syncCode.isNotBlank()) {
+                        "On a TV, laptop, or tablet on the same Wi-Fi, open $watchUrl or type code $syncCode."
+                    } else {
+                        "Connect to Wi-Fi and open the /watch link or scan the QR code on any browser."
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                HelpFeatureRow(
+                    step = "2",
+                    title = "Mirror or Cast Anything",
+                    description = "Use Mirror for live screen + audio, or switch to Cast to send video links, photos, music, and PDFs.",
+                )
+                Spacer(Modifier.height(10.dp))
+                HelpFeatureRow(
+                    step = "3",
+                    title = "Design Live Boards",
+                    description = "In Cast → Board, create welcome signs, countdown timers, and Wi-Fi QR displays that update in real time.",
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("help_modal_done_button"),
+                    ) {
+                        Text("Got It", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onOpenQr()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("help_modal_qr_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_qr_code),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Show QR", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HelpFeatureRow(
+    step: String,
+    title: String,
+    description: String,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(cs.surfaceContainerHighest)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(cs.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = step,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = cs.onPrimary,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurface,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+            )
         }
     }
 }

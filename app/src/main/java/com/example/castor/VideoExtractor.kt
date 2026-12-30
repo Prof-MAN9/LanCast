@@ -89,6 +89,11 @@ class VideoExtractor(appContext: Context? = null) {
                             ytDlpError ?: IllegalStateException("Could not extract playable stream from YouTube URL."),
                         )
                     }
+                    com.example.util.DiagnosticLogger.logApp(
+                        "INFO",
+                        "EXTRACT",
+                        "yt-dlp missed $normalizedUrl (${ytDlpError?.message ?: "no formats"}); trying HTML scraper fallback",
+                    )
                 } else if (isYouTubeWebPage(normalizedUrl)) {
                     return@withContext Result.failure(
                         IllegalArgumentException("yt-dlp is not initialized in this context."),

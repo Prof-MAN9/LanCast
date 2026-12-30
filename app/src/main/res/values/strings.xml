@@ -1,23 +1,5 @@
 <resources>
     <string name="app_name">LanCast</string>
-    <string name="mode_mirror">Mirror</string>
-    <string name="mode_castor">Cast</string>
-    <string name="mode_settings">Settings</string>
-    <string name="status_idle">IDLE</string>
-    <string name="status_live">LIVE</string>
-    <string name="status_extracting">EXTRACTING</string>
-    <string name="status_casting">CASTING</string>
-    <string name="status_ready">READY</string>
-    <string name="action_start_mirror">Start Mirroring</string>
-    <string name="action_stop_mirror">Stop Broadcast</string>
-    <string name="action_copy_url">Copy URL</string>
-    <string name="action_qr_code">QR Code</string>
-    <string name="action_open_receiver">Open /watch</string>
-    <string name="action_extract">Extract Stream</string>
-    <string name="action_scan_devices">Scan LAN</string>
-    <string name="action_add_manual_tv">Add TV IP</string>
-    <string name="action_cast_to_tv">Cast to TV</string>
-    <string name="action_send_to_watch">Route to /watch</string>
     <string name="notification_channel_name">Screen Broadcast Service</string>
     <string name="notification_channel_desc">Active while LanCast is mirroring your screen over your local Wi-Fi network.</string>
     <string name="notification_mirror_title">LanCast is live</string>

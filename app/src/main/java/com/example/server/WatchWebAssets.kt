@@ -288,99 +288,7 @@ object WatchWebAssets {
       width: 100%;
       outline: none;
     }
-    #castTextBoard {
-      position: absolute;
-      inset: 0;
-      z-index: 11;
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 72px 8vw 64px;
-      background: radial-gradient(circle at top, #074237 0%, #031410 75%);
-      overflow: hidden;
-      user-select: text;
-      --b-accent: #01E1A4;
-      --b-text: #ECFFF9;
-      --b-muted: #84D5BF;
-    }
-    #castTextBoard.align-left { align-items: flex-start; text-align: left; }
-    #boardCornerClock {
-      position: absolute; top: 22px; right: 28px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: clamp(16px, 2vw, 26px); font-weight: 700;
-      color: var(--b-muted); display: none; opacity: 0.9;
-    }
-    #boardBadge {
-      display: none; padding: 6px 16px; border-radius: 999px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: clamp(11px, 1.3vw, 15px); font-weight: 800; letter-spacing: 0.14em;
-      text-transform: uppercase; color: var(--b-accent);
-      background: rgba(255,255,255,0.08); border: 1.5px solid var(--b-accent);
-      margin-bottom: 18px;
-    }
-    #boardTimer {
-      display: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-weight: 900; letter-spacing: 0.04em; color: var(--b-accent);
-      font-size: clamp(46px, 9.5vw, 128px); line-height: 1.05;
-      margin-bottom: 6px; font-variant-numeric: tabular-nums;
-      text-shadow: 0 8px 32px rgba(0,0,0,0.35);
-      transition: color 0.3s ease;
-    }
-    #boardTimerSub {
-      display: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: clamp(12px, 1.5vw, 18px); font-weight: 700; letter-spacing: 0.12em;
-      text-transform: uppercase; color: var(--b-muted); margin-bottom: 14px; opacity: 0.9;
-    }
-    #boardProgressWrap {
-      display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 8px;
-      background: rgba(255,255,255,0.12); z-index: 12;
-    }
-    #boardProgressBar {
-      height: 100%; width: 100%; background: var(--b-accent);
-      transition: width 0.45s linear, background-color 0.3s ease;
-    }
-    #boardTimer.warn { color: #FACC15 !important; }
-    #boardTimer.urgent { color: #FF3B30 !important; animation: bPulse 1s ease-in-out infinite; }
-    #castBoardTitle {
-      color: var(--b-text);
-      font-size: clamp(28px, 5vw, 68px);
-      font-weight: 900;
-      letter-spacing: -0.025em;
-      line-height: 1.1;
-      margin-bottom: 16px;
-      max-width: 1120px;
-    }
-    #castBoardBody {
-      color: var(--b-muted);
-      font-size: clamp(18px, 2.8vw, 38px);
-      font-weight: 600;
-      line-height: 1.38;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      max-width: 1020px;
-    }
-    #boardFooter {
-      display: none; margin-top: 24px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: clamp(12px, 1.4vw, 18px); color: var(--b-muted); opacity: 0.85;
-    }
-    #castTextBoard.sz-compact #castBoardTitle { font-size: clamp(22px, 3.2vw, 44px); }
-    #castTextBoard.sz-compact #castBoardBody { font-size: clamp(15px, 1.9vw, 24px); }
-    #castTextBoard.sz-large #castBoardTitle { font-size: clamp(34px, 6.2vw, 84px); }
-    #castTextBoard.sz-large #castBoardBody { font-size: clamp(22px, 3.4vw, 46px); }
-    #castTextBoard.sz-jumbo #castBoardTitle { font-size: clamp(42px, 8vw, 108px); }
-    #castTextBoard.sz-jumbo #castBoardBody { font-size: clamp(24px, 3.9vw, 52px); }
-    @keyframes bFadeIn { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes bSlideUp { from { opacity: 0; transform: translateY(34px); } to { opacity: 1; transform: translateY(0); } }
-    @keyframes bPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.03); opacity: 0.9; } }
-    @keyframes bMarquee { from { transform: translateX(100vw); } to { transform: translateX(-100%); } }
-    #castTextBoard.anim-fade #boardInner { animation: bFadeIn 0.7s ease-out both; }
-    #castTextBoard.anim-slide #boardInner { animation: bSlideUp 0.65s cubic-bezier(0.2, 0.85, 0.25, 1) both; }
-    #castTextBoard.anim-pulse #boardTimer, #castTextBoard.anim-pulse #boardBadge { animation: bPulse 2.4s ease-in-out infinite; }
-    #castTextBoard.anim-marquee #castBoardBody { white-space: nowrap; max-width: none; display: inline-block; animation: bMarquee 16s linear infinite; }
-    #boardInner { width: 100%; max-width: 1180px; display: flex; flex-direction: column; align-items: inherit; }
+${BoardReceiverAssets.BOARD_CSS}
     #castPdfFrame {
       position: absolute;
       inset: 0;
@@ -579,18 +487,7 @@ object WatchWebAssets {
       <div id="castAudioTitle">Audio Track</div>
       <audio id="castAudio" controls autoplay preload="auto"></audio>
     </div>
-    <div id="castTextBoard">
-      <div id="boardCornerClock"></div>
-      <div id="boardInner">
-        <div id="boardBadge"></div>
-        <div id="boardTimer"></div>
-        <div id="boardTimerSub"></div>
-        <div id="castBoardTitle"></div>
-        <div id="castBoardBody"></div>
-        <div id="boardFooter"></div>
-      </div>
-      <div id="boardProgressWrap"><div id="boardProgressBar"></div></div>
-    </div>
+${BoardReceiverAssets.BOARD_HTML_MARKUP}
     <iframe id="castPdfFrame" title="Cast document"></iframe>
     <a id="castPdfOpen" target="_blank" rel="noopener noreferrer">Open PDF in Tab</a>
 
@@ -617,6 +514,7 @@ object WatchWebAssets {
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
         <button class="hud-btn" id="audioToggleBtn" type="button">Tap for Audio</button>
+        <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">Guard Off</button>
         <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Cover / Stretch (Z)">Fit</button>
         <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">PiP</button>
         <button class="hud-btn" id="snapBtn" type="button" title="Save snapshot frame">Snap</button>
@@ -677,8 +575,6 @@ object WatchWebAssets {
     const castAudioTitle = document.getElementById('castAudioTitle');
     const castAudio = document.getElementById('castAudio');
     const castTextBoard = document.getElementById('castTextBoard');
-    const castBoardTitle = document.getElementById('castBoardTitle');
-    const castBoardBody = document.getElementById('castBoardBody');
     const castPdfFrame = document.getElementById('castPdfFrame');
     const castPdfOpen = document.getElementById('castPdfOpen');
     const statusBadge = document.getElementById('statusBadge');
@@ -821,8 +717,7 @@ object WatchWebAssets {
         castImage.style.display = 'none';
         castImage.removeAttribute('src');
       }
-      if (boardTickTimer) { clearInterval(boardTickTimer); boardTickTimer = null; }
-      if (boardTypeTimer) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
+      if (typeof stopBoardStudio === 'function') stopBoardStudio();
       castTextBoard.style.display = 'none';
       castPdfFrame.style.display = 'none';
       castPdfFrame.removeAttribute('src');
@@ -963,6 +858,10 @@ object WatchWebAssets {
     fsBtn.addEventListener('click', () => {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
       else document.exitFullscreen?.().catch(() => {});
+    });
+    const burnInBtnEl = document.getElementById('burnInBtn');
+    if (burnInBtnEl) burnInBtnEl.addEventListener('click', () => {
+      if (typeof toggleBoardBurnInGuard === 'function') toggleBoardBurnInGuard();
     });
 
     // --- Fit / Cover / Fill toggle, PiP, Snapshot, Wake Lock & Double-click Fullscreen ---
@@ -1432,135 +1331,7 @@ object WatchWebAssets {
       loadCastSource(normalizedProxy || currentCastDirectUrl, currentCastDirectUrl, isHls);
     }
 
-    let boardTickTimer = null;
-    let boardTypeTimer = null;
-    function fmtBoardClock(totalSec) {
-      const s = Math.max(0, Math.floor(totalSec));
-      const h = Math.floor(s / 3600);
-      const m = Math.floor((s % 3600) / 60);
-      const sec = s % 60;
-      const p2 = (n) => String(n).padStart(2, '0');
-      return h > 0 ? (h + ':' + p2(m) + ':' + p2(sec)) : (p2(m) + ':' + p2(sec));
-    }
-    function renderBoardStudio(cfg, fallbackTitle, fallbackBody) {
-      if (boardTickTimer) { clearInterval(boardTickTimer); boardTickTimer = null; }
-      if (boardTypeTimer) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
-      const c = cfg || {};
-      const bgStart = c.bgStart || '#074237';
-      const bgEnd = c.bgEnd || '#031410';
-      const accent = c.accent || '#01E1A4';
-      const textCol = c.textColor || '#ECFFF9';
-      const mutedCol = c.mutedColor || '#84D5BF';
-      castTextBoard.style.background = 'radial-gradient(circle at top, ' + bgStart + ' 0%, ' + bgEnd + ' 76%)';
-      castTextBoard.style.setProperty('--b-accent', accent);
-      castTextBoard.style.setProperty('--b-text', textCol);
-      castTextBoard.style.setProperty('--b-muted', mutedCol);
-      castTextBoard.className = '';
-      if ((c.alignment || 'CENTER') === 'LEFT') castTextBoard.classList.add('align-left');
-      const sz = (c.fontSize || 'STANDARD').toLowerCase();
-      if (sz !== 'standard') castTextBoard.classList.add('sz-' + sz);
-      const anim = (c.animation || 'FADE_IN').toUpperCase();
-      void castTextBoard.offsetWidth;
-      if (anim === 'FADE_IN') castTextBoard.classList.add('anim-fade');
-      else if (anim === 'SLIDE_UP') castTextBoard.classList.add('anim-slide');
-      else if (anim === 'PULSE_GLOW') castTextBoard.classList.add('anim-pulse');
-      else if (anim === 'MARQUEE') castTextBoard.classList.add('anim-marquee');
-      const badgeEl = document.getElementById('boardBadge');
-      const timerEl = document.getElementById('boardTimer');
-      const timerSubEl = document.getElementById('boardTimerSub');
-      const progressWrapEl = document.getElementById('boardProgressWrap');
-      const progressBarEl = document.getElementById('boardProgressBar');
-      const footerEl = document.getElementById('boardFooter');
-      const cornerEl = document.getElementById('boardCornerClock');
-      const badgeTxt = (c.badge || '').trim();
-      badgeEl.textContent = badgeTxt;
-      badgeEl.style.display = badgeTxt ? 'inline-block' : 'none';
-      const titleTxt = (typeof c.title === 'string' ? c.title : (fallbackTitle || '')).trim();
-      castBoardTitle.textContent = titleTxt;
-      castBoardTitle.style.display = titleTxt ? 'block' : 'none';
-      const bodyTxt = typeof c.body === 'string' ? c.body : (fallbackBody || '');
-      if (anim === 'TYPEWRITER' && bodyTxt.length > 0) {
-        castBoardBody.textContent = '';
-        let ti = 0;
-        boardTypeTimer = setInterval(() => {
-          ti++;
-          castBoardBody.textContent = bodyTxt.slice(0, ti);
-          if (ti >= bodyTxt.length) { clearInterval(boardTypeTimer); boardTypeTimer = null; }
-        }, 28);
-      } else {
-        castBoardBody.textContent = bodyTxt;
-      }
-      castBoardBody.style.display = bodyTxt ? 'block' : 'none';
-      const footerTxt = (c.footer || '').trim();
-      footerEl.textContent = footerTxt;
-      footerEl.style.display = footerTxt ? 'block' : 'none';
-      const tm = (c.timerMode || 'NONE').toUpperCase();
-      const isCountdown = tm === 'COUNTDOWN' || tm === 'COUNTDOWN_TO_TIME';
-      const showCorner = !!c.showClockCorner && tm !== 'CLOCK';
-      const showBar = isCountdown && c.showProgressBar !== false;
-      const useWarn = c.timerWarnings !== false;
-      const allowOt = !!c.allowOvertime;
-      const finishedTxt = (c.timerFinishedText || "Time's Up!").trim();
-      const totalDurSec = Math.max(1, Number(c.countdownDurationSec || 300));
-      cornerEl.style.display = showCorner ? 'block' : 'none';
-      timerEl.style.display = tm !== 'NONE' ? 'block' : 'none';
-      timerEl.className = '';
-      timerSubEl.style.display = (tm === 'COUNTDOWN_TO_TIME' && c.targetTimeLabel) ? 'block' : 'none';
-      timerSubEl.textContent = c.targetTimeLabel ? ('UNTIL ' + c.targetTimeLabel) : '';
-      progressWrapEl.style.display = showBar ? 'block' : 'none';
-      const updateTimers = () => {
-        const now = Date.now();
-        if (showCorner) {
-          cornerEl.textContent = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        }
-        if (tm === 'CLOCK') {
-          timerEl.className = '';
-          timerEl.textContent = new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        } else if (isCountdown) {
-          let rem = 0;
-          if (c.timerRunning && c.timerEndEpochMs > 0) {
-            rem = (c.timerEndEpochMs - now) / 1000;
-          } else {
-            rem = Number(c.timerPausedRemainingSec || c.countdownDurationSec || 0);
-          }
-          if (rem <= 0) {
-            if (allowOt) {
-              timerEl.textContent = '-' + fmtBoardClock(Math.floor(Math.abs(rem)));
-            } else {
-              timerEl.textContent = finishedTxt || '00:00';
-            }
-            timerEl.className = useWarn ? 'urgent' : '';
-            if (showBar) { progressBarEl.style.width = '0%'; progressBarEl.style.backgroundColor = useWarn ? '#FF3B30' : accent; }
-          } else {
-            timerEl.textContent = fmtBoardClock(Math.ceil(rem));
-            if (useWarn && rem <= 15) {
-              timerEl.className = 'urgent';
-              if (showBar) progressBarEl.style.backgroundColor = '#FF3B30';
-            } else if (useWarn && rem <= 60) {
-              timerEl.className = 'warn';
-              if (showBar) progressBarEl.style.backgroundColor = '#FACC15';
-            } else {
-              timerEl.className = '';
-              if (showBar) progressBarEl.style.backgroundColor = accent;
-            }
-            if (showBar) {
-              const pct = Math.max(0, Math.min(100, (rem / totalDurSec) * 100));
-              progressBarEl.style.width = pct.toFixed(2) + '%';
-            }
-          }
-        } else if (tm === 'STOPWATCH') {
-          timerEl.className = '';
-          if (c.timerRunning && c.timerStartEpochMs > 0) {
-            timerEl.textContent = fmtBoardClock((now - c.timerStartEpochMs) / 1000);
-          } else {
-            timerEl.textContent = fmtBoardClock(c.timerPausedRemainingSec || 0);
-          }
-        }
-      };
-      updateTimers();
-      if (showCorner || tm !== 'NONE') boardTickTimer = setInterval(updateTimers, 500);
-      castTextBoard.style.display = 'flex';
-    }
+${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
 
     function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig) {
       const safeKind = (kind || 'VIDEO').toUpperCase();

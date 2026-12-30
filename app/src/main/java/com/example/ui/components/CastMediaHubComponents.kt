@@ -29,15 +29,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -232,108 +228,6 @@ private fun MediaTileButton(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-@Composable
-fun TextBoardCard(
-    localIp: String,
-    serverPort: Int,
-    onCastBoard: (String, String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MaterialTheme.colorScheme
-    var title by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
-
-    StudioCard(modifier = modifier) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_tv),
-                contentDescription = null,
-                tint = cs.secondary,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = "TV Message Board",
-                style = MaterialTheme.typography.titleLarge,
-                color = cs.onSurface,
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Display announcements, Wi-Fi details, presentation titles, or notes full-screen on the receiver.",
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val templates = listOf(
-                "Welcome" to Pair("Welcome!", "Make yourself at home."),
-                "Wi-Fi" to Pair("Join This Screen", "Open http://$localIp:$serverPort/watch on any TV or laptop browser."),
-                "Break" to Pair("Short Break", "We will be right back in 10 minutes."),
-                "Presentation" to Pair("Presentation", "Please take a seat — starting shortly."),
-            )
-            templates.forEach { (label, pair) ->
-                FilterChip(
-                    selected = false,
-                    onClick = {
-                        title = pair.first
-                        body = pair.second
-                    },
-                    label = { Text(label, maxLines = 1) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = title,
-            onValueChange = { title = it },
-            label = { Text("Headline") },
-            placeholder = { Text("Welcome!") },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cast_board_title_input"),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = body,
-            onValueChange = { body = it },
-            label = { Text("Message") },
-            placeholder = { Text("Type what you want displayed on the TV…") },
-            minLines = 3,
-            maxLines = 5,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cast_board_body_input"),
-        )
-        Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = { onCastBoard(title, body) },
-            enabled = body.isNotBlank(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("cast_board_send_button"),
-        ) {
-            Icon(painterResource(R.drawable.ic_cast), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Display on Screen", maxLines = 1)
         }
     }
 }

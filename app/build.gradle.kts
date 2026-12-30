@@ -3,7 +3,7 @@ import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesS
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.devtools.ksp)
+  // alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
@@ -16,10 +16,15 @@ android {
     applicationId = "com.aistudio.lancast.xktqvb"
     minSdk = 24
     targetSdk = 37
-    versionCode = 9
-    versionName = "9.0"
+    versionCode = 10
+    versionName = "10.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    if (providers.gradleProperty("enableAbiSplits").orNull != "true") {
+      ndk {
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -51,6 +56,12 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      if (providers.gradleProperty("minifyDebug").orNull == "true") {
+        isDebuggable = false
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -69,10 +80,26 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  androidResources {
+    localeFilters += "en"
+  }
   packaging {
     jniLibs {
       // Required so embedded yt-dlp Python archives extract cleanly to nativeLibraryDir.
       useLegacyPackaging = true
+      excludes += setOf("lib/x86/**")
+    }
+    resources {
+      excludes += setOf(
+        "DebugProbesKt.bin",
+        "kotlin-tooling-metadata.json",
+        "META-INF/*.version",
+        "META-INF/versions/**",
+        "META-INF/proguard/**",
+        "META-INF/CHANGES",
+        "META-INF/README.md",
+        "META-INF/DEPENDENCIES",
+      )
     }
   }
   // Opt-in ABI splits for on-demand releases (does not affect normal builds or Play bundles).
@@ -114,7 +141,7 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
+  // implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -146,20 +173,27 @@ dependencies {
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)
   implementation(libs.stream.webrtc)
-  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1") {
+    exclude(group = "androidx.appcompat")
+    exclude(group = "androidx.fragment")
+    exclude(group = "androidx.viewpager")
+    exclude(group = "androidx.drawerlayout")
+    exclude(group = "androidx.vectordrawable")
+    exclude(group = "androidx.cursoradapter")
+  }
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
-  androidTestImplementation(platform(libs.androidx.compose.bom))
-  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-  androidTestImplementation(libs.androidx.espresso.core)
-  androidTestImplementation(libs.androidx.junit)
-  androidTestImplementation(libs.androidx.runner)
-  debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
+  // androidTestImplementation(platform(libs.androidx.compose.bom))
+  // androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+  // androidTestImplementation(libs.androidx.espresso.core)
+  // androidTestImplementation(libs.androidx.junit)
+  // androidTestImplementation(libs.androidx.runner)
+  // debugImplementation(libs.androidx.compose.ui.test.manifest)
+  // debugImplementation(libs.androidx.compose.ui.tooling)
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }

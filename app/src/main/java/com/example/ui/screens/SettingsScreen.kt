@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +36,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,6 +121,7 @@ fun SettingsScreen(
 
     var pinDraft by remember { mutableStateOf(sec.accessPin) }
     var pinError by remember { mutableStateOf<String?>(null) }
+    var showAdvancedSection by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(sec.accessPin, sec.pinEnabled) {
         if (pinDraft.isEmpty() && sec.accessPin.isNotEmpty()) {
@@ -128,6 +134,62 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // 1. Everyday Display & Theme Preferences
+        item {
+            StudioCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isDarkTheme) R.drawable.ic_dark_mode else R.drawable.ic_light_mode,
+                            ),
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "Dark Theme",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface,
+                            )
+                            Text(
+                                text = if (isDarkTheme) "Dark palette active" else "Light palette active",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = isDarkTheme,
+                        onCheckedChange = { onToggleTheme() },
+                        modifier = Modifier.testTag("settings_theme_switch"),
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
+                Spacer(Modifier.height(12.dp))
+
+                SwitchSettingRow(
+                    title = "Keep Phone Screen Awake",
+                    subtitle = "Prevents screen sleep while mirroring or casting",
+                    checked = state.keepScreenAwake,
+                    onToggle = onToggleKeepScreenAwake,
+                    testTag = "settings_keep_awake_switch",
+                )
+            }
+        }
         // 1. Optional Custom Access PIN
         item {
             StudioCard {
@@ -275,127 +337,69 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Audio Quality Presets & Soft Limiter
-        item {
-            StudioCard {
-                SectionHeader(
-                    iconRes = R.drawable.ic_graphic_eq,
-                    title = "Audio Quality",
-                    tint = cs.tertiary,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Higher sample rate and stereo capture eliminate boxed sound. Lower preset helps on congested Wi-Fi.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    AudioQualityPreset.entries.forEachIndexed { index, preset ->
-                        val shortLabel = when (preset) {
-                            AudioQualityPreset.HIFI_48K_STEREO -> "48k Stereo"
-                            AudioQualityPreset.BALANCED_44K_STEREO -> "44.1k"
-                            AudioQualityPreset.VOICE_24K_MONO -> "24k Mono"
-                        }
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = AudioQualityPreset.entries.size,
-                            ),
-                            selected = cfg.audioQuality == preset,
-                            onClick = { onSelectAudioQuality(preset) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_audio_${preset.name.lowercase(Locale.US)}"),
-                        ) {
-                            Text(shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = cfg.audioQuality.detail,
-                    fontFamily = JetBrainsMono,
-                    fontSize = 11.sp,
-                    color = cs.primary,
-                )
-
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
-                Spacer(Modifier.height(12.dp))
-
-                SwitchSettingRow(
-                    title = "Soft Limiter",
-                    subtitle = "Prevents harsh clipping on loud peaks",
-                    checked = cfg.softLimiterEnabled,
-                    onToggle = onToggleSoftLimiter,
-                    testTag = "settings_soft_limiter_switch",
-                )
-            }
-        }
-
-        // 3. Battery & PC-Only Graphics Offload
-        item {
-            StudioCard {
-                SectionHeader(
-                    iconRes = R.drawable.ic_battery_saver,
-                    title = "PC-Only Graphics Offload",
-                    tint = cs.secondary,
-                )
-                Spacer(Modifier.height(12.dp))
-
-                SwitchSettingRow(
-                    title = "PC-Only Upscaling & Smoothing",
-                    subtitle = "Off by default. When enabled, runs receiver-side canvas upscaling ONLY on desktop/PC browsers; Smart TVs and phones always use lightweight native playback.",
-                    checked = cfg.receiverOffloadEnabled,
-                    onToggle = onToggleReceiverOffload,
-                    testTag = "settings_receiver_offload_switch",
-                )
-
-                Spacer(Modifier.height(10.dp))
-                val hasTv = state.resilienceTelemetry.tvViewers > 0
-                val effectiveRes = cfg.effectiveCaptureResolution(hasTvViewer = hasTv)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(cs.surfaceContainerHigh)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = if (hasTv) "TV detected (native safe)" else "Active capture",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = cs.onSurfaceVariant,
-                    )
-                    Text(
-                        text = when {
-                            cfg.receiverOffloadEnabled && hasTv -> "${effectiveRes.label} · TV safe"
-                            cfg.receiverOffloadEnabled -> "${effectiveRes.label} → PC upscale"
-                            else -> effectiveRes.label
-                        },
-                        fontFamily = JetBrainsMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = if (cfg.receiverOffloadEnabled && !hasTv) cs.secondary else cs.onSurface,
-                    )
-                }
-            }
-        }
-
-        // 4. Video Defaults
+        // 2. Video Quality & 1-Tap Profiles
         item {
             StudioCard {
                 SectionHeader(
                     iconRes = R.drawable.ic_tune,
-                    title = "Video Defaults",
+                    title = "Video Quality",
                     tint = cs.primary,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Pick a quick profile or fine-tune resolution, smoothness, and bandwidth.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
 
+                // Friendly 1-Tap Quality Profiles
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val isBatterySaver = cfg.resolution == ResolutionPreset.SD_480 && cfg.frameRate == FrameRatePreset.FPS_15
+                    val isBalanced = cfg.resolution == ResolutionPreset.HD_720 && cfg.frameRate == FrameRatePreset.FPS_30
+                    val isCrisp = cfg.resolution == ResolutionPreset.FHD_1080 && cfg.frameRate == FrameRatePreset.FPS_60
+
+                    FilterChip(
+                        selected = isBatterySaver,
+                        enabled = !cfg.receiverOffloadEnabled,
+                        onClick = {
+                            onSelectResolution(ResolutionPreset.SD_480)
+                            onSelectFrameRate(FrameRatePreset.FPS_15)
+                            onChangeBitrate(2.0f)
+                        },
+                        label = { Text("Battery Saver", maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                    FilterChip(
+                        selected = isBalanced,
+                        enabled = !cfg.receiverOffloadEnabled,
+                        onClick = {
+                            onSelectResolution(ResolutionPreset.HD_720)
+                            onSelectFrameRate(FrameRatePreset.FPS_30)
+                            onChangeBitrate(4.0f)
+                        },
+                        label = { Text("Balanced (720p)", maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                    FilterChip(
+                        selected = isCrisp,
+                        enabled = !cfg.receiverOffloadEnabled,
+                        onClick = {
+                            onSelectResolution(ResolutionPreset.FHD_1080)
+                            onSelectFrameRate(FrameRatePreset.FPS_60)
+                            onChangeBitrate(8.0f)
+                        },
+                        label = { Text("Crisp HD (1080p)", maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
                 Text("RESOLUTION", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -471,96 +475,54 @@ fun SettingsScreen(
                     valueRange = 1f..12f,
                     modifier = Modifier.testTag("settings_bitrate_slider"),
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onResetDefaults,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_reset_defaults_button"),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_restart),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Reset to Recommended Defaults", maxLines = 1)
-                }
             }
         }
 
-        // 5. Connected Devices (multi-device control)
-        item {
-            ConnectedDevicesCard(
-                clients = state.connectedClients,
-                onKickClient = onKickClient,
-            )
-        }
-
-        // 6. Netlify Fallback & Serverless WebRTC Room Sync
-        item {
-            NetlifyFallbackCard(
-                syncCode = state.telemetry.syncCode,
-                manualOfferCode = state.manualOfferCode,
-                isGeneratingOffer = state.isGeneratingOffer,
-                onGenerateOffer = onGenerateManualOffer,
-                onAcceptAnswer = onAcceptManualAnswer,
-                onMessage = onMessage,
-            )
-        }
-
-        // 7. Transport, Multi-Device Optimizer & Resilience
-        item {
-            ResilienceCard(
-                config = state.resilienceConfig,
-                telemetry = state.resilienceTelemetry,
-                onToggleRedundantStreaming = onToggleRedundantStreaming,
-                onSelectTransportMode = onSelectTransportMode,
-                onToggleMultiDeviceOptimizer = onToggleMultiDeviceOptimizer,
-                onToggleStunFallback = onToggleStunFallback,
-                onToggleAutoReconnect = onToggleAutoReconnect,
-                onSelectGraceWindow = onSelectGraceWindow,
-                onToggleKeepWifiAwake = onToggleKeepWifiAwake,
-                onForceRestartServer = onForceRestartServer,
-            )
-        }
-
-        // 8. Backend Diagnostics (sparkline + heap + event log)
-        item {
-            BackendDiagnosticsCard(
-                telemetry = state.resilienceTelemetry,
-                bitrateHistory = state.bitrateHistory,
-                events = state.serverEvents,
-            )
-        }
-
-        // 9. Opt-in Diagnostic Logs (App + Receiver)
-        item {
-            DiagnosticLogsCard(
-                state = state,
-                onToggleDiagnostics = onToggleDiagnostics,
-                onClearLogs = onClearLogs,
-                onMessage = onMessage,
-            )
-        }
-
-        // 10. Playback & Session Extras
+        // 3. Audio Quality Presets & Soft Limiter
         item {
             StudioCard {
                 SectionHeader(
-                    iconRes = R.drawable.ic_tune,
-                    title = "Playback & Session Extras",
-                    tint = cs.secondary,
+                    iconRes = R.drawable.ic_graphic_eq,
+                    title = "Sound Quality",
+                    tint = cs.tertiary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Choose stereo hi-fi for music & movies, or lower bandwidth on busy Wi-Fi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
 
-                SwitchSettingRow(
-                    title = "Keep Phone Screen Awake",
-                    subtitle = "Prevents display sleep while mirroring or casting",
-                    checked = state.keepScreenAwake,
-                    onToggle = onToggleKeepScreenAwake,
-                    testTag = "settings_keep_awake_switch",
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    AudioQualityPreset.entries.forEachIndexed { index, preset ->
+                        val shortLabel = when (preset) {
+                            AudioQualityPreset.HIFI_48K_STEREO -> "48k Stereo"
+                            AudioQualityPreset.BALANCED_44K_STEREO -> "44.1k"
+                            AudioQualityPreset.VOICE_24K_MONO -> "24k Mono"
+                        }
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = AudioQualityPreset.entries.size,
+                            ),
+                            selected = cfg.audioQuality == preset,
+                            onClick = { onSelectAudioQuality(preset) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_audio_${preset.name.lowercase(Locale.US)}"),
+                        ) {
+                            Text(shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = cfg.audioQuality.detail,
+                    fontFamily = JetBrainsMono,
+                    fontSize = 11.sp,
+                    color = cs.primary,
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -568,8 +530,28 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
 
                 SwitchSettingRow(
-                    title = "Default Loop / Repeat",
-                    subtitle = "Automatically repeat videos, audio tracks, and photo slideshows",
+                    title = "Soft Volume Limiter",
+                    subtitle = "Prevents sudden loud sounds from distorting",
+                    checked = cfg.softLimiterEnabled,
+                    onToggle = onToggleSoftLimiter,
+                    testTag = "settings_soft_limiter_switch",
+                )
+            }
+        }
+
+        // 4. Playback Defaults (Sleep Timer, Loop, Speed, Slideshow)
+        item {
+            StudioCard {
+                SectionHeader(
+                    iconRes = R.drawable.ic_tune,
+                    title = "Playback & Sleep Timer",
+                    tint = cs.secondary,
+                )
+                Spacer(Modifier.height(12.dp))
+
+                SwitchSettingRow(
+                    title = "Repeat by Default",
+                    subtitle = "Automatically loop videos, audio tracks, and photo slideshows",
                     checked = state.defaultLoopEnabled,
                     onToggle = onToggleDefaultLoop,
                     testTag = "settings_default_loop_switch",
@@ -651,47 +633,185 @@ fun SettingsScreen(
             }
         }
 
-        // 11. Appearance
+        // 5. Connected Devices (multi-device control)
         item {
-            StudioCard {
+            ConnectedDevicesCard(
+                clients = state.connectedClients,
+                onKickClient = onKickClient,
+            )
+        }
+
+        // 6. Web Receiver & Pairing
+        item {
+            NetlifyFallbackCard(
+                syncCode = state.telemetry.syncCode,
+                manualOfferCode = state.manualOfferCode,
+                isGeneratingOffer = state.isGeneratingOffer,
+                onGenerateOffer = onGenerateManualOffer,
+                onAcceptAnswer = onAcceptManualAnswer,
+                onMessage = onMessage,
+            )
+        }
+
+        // 7. Collapsible Advanced & Diagnostics Drawer (keeps Settings calm for everyday use)
+        item {
+            val transportShort = when (state.resilienceConfig.transportMode) {
+                TransportMode.MJPEG_LEGACY -> "MJPEG"
+                TransportMode.WEBRTC_AUTO -> "WebRTC+"
+                TransportMode.WEBRTC_ONLY -> "WebRTC"
+            }
+            val logsLabel = if (state.diagnosticsEnabled) "${state.diagnosticLogs.size} logs" else "Logs Off"
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = cs.surfaceContainerLow,
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable { showAdvancedSection = !showAdvancedSection }
+                    .testTag("settings_advanced_toggle"),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(
-                            painter = painterResource(
-                                if (isDarkTheme) R.drawable.ic_dark_mode else R.drawable.ic_light_mode,
-                            ),
+                            painter = painterResource(R.drawable.ic_shield),
                             contentDescription = null,
                             tint = cs.primary,
                             modifier = Modifier.size(20.dp),
                         )
                         Column {
                             Text(
-                                text = "Dark Theme",
+                                text = "Advanced & Diagnostics",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = cs.onSurface,
                             )
                             Text(
-                                text = if (isDarkTheme) "Using dark Material 3 palette" else "Using light Material 3 palette",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "$transportShort · ${state.resilienceTelemetry.healthState.label} · $logsLabel",
+                                fontFamily = JetBrainsMono,
+                                fontSize = 11.sp,
                                 color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    Switch(
-                        checked = isDarkTheme,
-                        onCheckedChange = { onToggleTheme() },
-                        modifier = Modifier.testTag("settings_theme_switch"),
+                    Icon(
+                        imageVector = if (showAdvancedSection) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (showAdvancedSection) "Hide advanced settings" else "Show advanced settings",
+                        tint = cs.onSurfaceVariant,
                     )
+                }
+            }
+        }
+
+        if (showAdvancedSection) {
+            item {
+                StudioCard {
+                    SectionHeader(
+                        iconRes = R.drawable.ic_battery_saver,
+                        title = "PC-Only Graphics Offload",
+                        tint = cs.secondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+
+                    SwitchSettingRow(
+                        title = "PC-Only Upscaling & Smoothing",
+                        subtitle = "Off by default. Runs canvas upscaling only on desktop browsers; Smart TVs and phones always use lightweight native playback.",
+                        checked = cfg.receiverOffloadEnabled,
+                        onToggle = onToggleReceiverOffload,
+                        testTag = "settings_receiver_offload_switch",
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    val hasTv = state.resilienceTelemetry.tvViewers > 0
+                    val effectiveRes = cfg.effectiveCaptureResolution(hasTvViewer = hasTv)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(cs.surfaceContainerHigh)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (hasTv) "TV detected (native safe)" else "Active capture",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Text(
+                            text = when {
+                                cfg.receiverOffloadEnabled && hasTv -> "${effectiveRes.label} · TV safe"
+                                cfg.receiverOffloadEnabled -> "${effectiveRes.label} → PC upscale"
+                                else -> effectiveRes.label
+                            },
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = if (cfg.receiverOffloadEnabled && !hasTv) cs.secondary else cs.onSurface,
+                        )
+                    }
+                }
+            }
+
+            item {
+                ResilienceCard(
+                    config = state.resilienceConfig,
+                    telemetry = state.resilienceTelemetry,
+                    onToggleRedundantStreaming = onToggleRedundantStreaming,
+                    onSelectTransportMode = onSelectTransportMode,
+                    onToggleMultiDeviceOptimizer = onToggleMultiDeviceOptimizer,
+                    onToggleStunFallback = onToggleStunFallback,
+                    onToggleAutoReconnect = onToggleAutoReconnect,
+                    onSelectGraceWindow = onSelectGraceWindow,
+                    onToggleKeepWifiAwake = onToggleKeepWifiAwake,
+                    onForceRestartServer = onForceRestartServer,
+                )
+            }
+
+            item {
+                BackendDiagnosticsCard(
+                    telemetry = state.resilienceTelemetry,
+                    bitrateHistory = state.bitrateHistory,
+                    events = state.serverEvents,
+                )
+            }
+
+            item {
+                DiagnosticLogsCard(
+                    state = state,
+                    onToggleDiagnostics = onToggleDiagnostics,
+                    onClearLogs = onClearLogs,
+                    onMessage = onMessage,
+                )
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = onResetDefaults,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_reset_defaults_button"),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_restart),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reset All Settings to Defaults", maxLines = 1)
                 }
             }
         }

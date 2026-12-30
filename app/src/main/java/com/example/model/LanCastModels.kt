@@ -417,4 +417,7 @@ data class BroadcastUiState(
     val appVersionCode: Long = 0L,
     val boardDraft: BoardConfig = BoardConfig(),
     val customBoardPresets: List<BoardPreset> = emptyList(),
+    val boardInstantSync: Boolean = false,
+    val boardSlideQueue: List<BoardPreset> = emptyList(),
+    val activeBoardSlideIndex: Int = -1,
 )

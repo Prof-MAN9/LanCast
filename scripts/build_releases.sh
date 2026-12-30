@@ -41,7 +41,7 @@ rm -rf "$OUT_DIR"
 (
   cd "$ROOT_DIR"
   chmod +x ./gradlew
-  ./gradlew :app:assembleDebug -PenableAbiSplits=true --console=plain
+  ./gradlew :app:assembleDebug -PenableAbiSplits=true -PminifyDebug=true --console=plain
 )
 
 ABIS=("arm64-v8a" "armeabi-v7a" "x86_64" "universal")

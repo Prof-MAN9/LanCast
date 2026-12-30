@@ -18,6 +18,7 @@ import com.example.castor.VideoExtractor
 import com.example.data.LanCastPreferences
 import com.example.model.AppMode
 import com.example.model.AudioQualityPreset
+import com.example.model.BoardBackgroundType
 import com.example.model.BoardConfig
 import com.example.model.BoardPreset
 import com.example.model.BoardTimerMode
@@ -76,6 +77,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     private var watchdogJob: Job? = null
     private var slideshowJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var boardSyncJob: Job? = null
     private var failoversCount = 0
     private var lastHandledCastErrorTs = 0L
     private var lastHandledCastEndedTs = 0L
@@ -1310,17 +1312,83 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateBoardDraft(draft: BoardConfig) {
         _uiState.update { it.copy(boardDraft = draft) }
+        if (_uiState.value.boardInstantSync &&
+            _uiState.value.castPlayback.isActive &&
+            _uiState.value.castPlayback.activeMediaKind == CastMediaKind.TEXT
+        ) {
+            boardSyncJob?.cancel()
+            boardSyncJob = viewModelScope.launch {
+                delay(220L)
+                pushBoardLive(_uiState.value.boardDraft, preserveTimers = true)
+            }
+        }
+    }
+
+    fun toggleBoardInstantSync() {
+        val next = !_uiState.value.boardInstantSync
+        _uiState.update { it.copy(boardInstantSync = next) }
+        if (next &&
+            _uiState.value.castPlayback.isActive &&
+            _uiState.value.castPlayback.activeMediaKind == CastMediaKind.TEXT
+        ) {
+            pushBoardLive(_uiState.value.boardDraft, preserveTimers = true)
+        }
+    }
+
+    fun setBoardBackgroundImage(uri: Uri) {
+        viewModelScope.launch {
+            val entry = server.localMediaStore.register(uri, CastMediaKind.IMAGE)
+            val path = "/api/local/${entry.id}"
+            val current = _uiState.value.boardDraft
+            val next = current.copy(
+                background = current.background.copy(
+                    type = BoardBackgroundType.IMAGE,
+                    imageMediaId = entry.id,
+                    imagePath = path,
+                ),
+            )
+            updateBoardDraft(next)
+            _uiState.update { it.copy(statusMessage = "Loaded local background image.") }
+        }
+    }
+
+    fun resolveLocalBoardImageUrl(path: String): String {
+        if (path.isBlank()) return ""
+        val port = _uiState.value.telemetry.serverPort
+        val raw = if (path.startsWith("http")) path else "http://127.0.0.1:$port$path"
+        return if (_uiState.value.securityConfig.isLockActive && !raw.contains("token=")) {
+            val tok = URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
+            "$raw${if (raw.contains("?")) "&" else "?"}token=$tok"
+        } else {
+            raw
+        }
     }
 
     fun castBoard(rawConfig: BoardConfig) {
-        val hasContent = rawConfig.title.isNotBlank() ||
-            rawConfig.body.isNotBlank() ||
-            rawConfig.timerMode != BoardTimerMode.NONE
-        if (!hasContent) {
-            _uiState.update { it.copy(statusMessage = "Add text or enable a timer before displaying the board.") }
+        pushBoardLive(rawConfig, preserveTimers = false)
+    }
+
+    fun pushBoardLive(rawConfig: BoardConfig, preserveTimers: Boolean = false) {
+        if (!rawConfig.hasDisplayableContent()) {
+            _uiState.update { it.copy(statusMessage = "Add text, a shape, QR, or enable a timer before displaying.") }
             return
         }
-        val activeConfig = rawConfig.activateTimers()
+        val currentPb = _uiState.value.castPlayback
+        val existingLive = if (preserveTimers && currentPb.isActive && currentPb.activeMediaKind == CastMediaKind.TEXT) {
+            BoardConfig.fromJsonString(currentPb.boardConfigJson)
+        } else null
+
+        val activeConfig = if (existingLive != null && existingLive.timerMode == rawConfig.timerMode) {
+            rawConfig.copy(
+                timerEndEpochMs = existingLive.timerEndEpochMs,
+                timerStartEpochMs = existingLive.timerStartEpochMs,
+                timerRunning = existingLive.timerRunning,
+                timerPausedRemainingSec = existingLive.timerPausedRemainingSec,
+            )
+        } else {
+            rawConfig.activateTimers()
+        }
+
         val displayTitle = activeConfig.title.trim().ifBlank {
             when (activeConfig.timerMode) {
                 BoardTimerMode.COUNTDOWN -> "Countdown Timer"
@@ -1331,6 +1399,47 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         val cfgJson = activeConfig.toJsonString()
+
+        // If already casting a board on browser_watch, push state update in place (instant smooth CSS transition on TV!)
+        if (currentPb.isActive && currentPb.activeMediaKind == CastMediaKind.TEXT && currentPb.targetDeviceId == "browser_watch") {
+            server.updateCastState(
+                active = true,
+                title = displayTitle,
+                streamUrl = currentPb.activeStreamUrl.ifBlank { "lancast://board/${System.currentTimeMillis()}" },
+                status = StreamStatus.CASTING,
+                directUrl = currentPb.directStreamUrl,
+                mediaKind = CastMediaKind.TEXT.name,
+                boardTitle = displayTitle,
+                boardBody = activeConfig.body.trim(),
+                boardConfigJson = cfgJson,
+                loop = currentPb.loopEnabled,
+                speed = currentPb.playbackSpeed,
+            )
+            _uiState.update { s ->
+                val qIdx = s.currentQueueIndex
+                val nextQueue = if (qIdx in s.castQueue.indices) {
+                    s.castQueue.toMutableList().apply {
+                        this[qIdx] = this[qIdx].copy(
+                            title = displayTitle,
+                            boardBody = activeConfig.body.trim(),
+                            boardConfigJson = cfgJson,
+                        )
+                    }
+                } else s.castQueue
+                s.copy(
+                    boardDraft = rawConfig,
+                    castQueue = nextQueue,
+                    castPlayback = s.castPlayback.copy(
+                        activeTitle = displayTitle,
+                        boardTitle = displayTitle,
+                        boardBody = activeConfig.body.trim(),
+                        boardConfigJson = cfgJson,
+                    ),
+                )
+            }
+            return
+        }
+
         val item = CastQueueItem(
             id = UUID.randomUUID().toString(),
             title = displayTitle,
@@ -1351,15 +1460,64 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             config = config.copy(timerEndEpochMs = 0L, timerStartEpochMs = 0L, timerRunning = false),
             isBuiltIn = false,
         )
-        val updated = (listOf(newPreset) + _uiState.value.customBoardPresets).take(20)
-        _uiState.update { it.copy(customBoardPresets = updated, statusMessage = "Saved board preset \"$cleanName\".") }
+        val updated = (listOf(newPreset) + _uiState.value.customBoardPresets).take(24)
+        _uiState.update { it.copy(customBoardPresets = updated, statusMessage = "Saved preset \"$cleanName\".") }
         viewModelScope.launch { prefs.saveBoardPresets(updated) }
+    }
+
+    fun duplicateBoardPreset(preset: BoardPreset) {
+        val copyName = "${preset.name} Copy".take(28)
+        saveBoardPreset(copyName, preset.config)
     }
 
     fun deleteBoardPreset(presetId: String) {
         val updated = _uiState.value.customBoardPresets.filterNot { it.id == presetId }
         _uiState.update { it.copy(customBoardPresets = updated, statusMessage = "Removed board preset.") }
         viewModelScope.launch { prefs.saveBoardPresets(updated) }
+    }
+
+    fun addBoardToSlideQueue(name: String, config: BoardConfig) {
+        val clean = name.trim().ifBlank { config.title.ifBlank { "Slide ${_uiState.value.boardSlideQueue.size + 1}" } }.take(28)
+        val slide = BoardPreset(
+            id = UUID.randomUUID().toString(),
+            name = clean,
+            config = config.copy(timerEndEpochMs = 0L, timerStartEpochMs = 0L, timerRunning = false),
+            isBuiltIn = false,
+        )
+        _uiState.update { s ->
+            s.copy(
+                boardSlideQueue = (s.boardSlideQueue + slide).take(24),
+                statusMessage = "Added \"$clean\" to Slide Queue.",
+            )
+        }
+    }
+
+    fun removeBoardSlide(slideId: String) {
+        _uiState.update { s ->
+            val next = s.boardSlideQueue.filterNot { it.id == slideId }
+            val nextIdx = s.activeBoardSlideIndex.coerceAtMost(next.lastIndex)
+            s.copy(boardSlideQueue = next, activeBoardSlideIndex = if (next.isEmpty()) -1 else nextIdx)
+        }
+    }
+
+    fun moveBoardSlide(index: Int, delta: Int) {
+        _uiState.update { s ->
+            val list = s.boardSlideQueue.toMutableList()
+            if (index !in list.indices) return@update s
+            val target = (index + delta).coerceIn(0, list.lastIndex)
+            if (target == index) return@update s
+            val item = list.removeAt(index)
+            list.add(target, item)
+            s.copy(boardSlideQueue = list)
+        }
+    }
+
+    fun playBoardSlideAt(index: Int) {
+        val slides = _uiState.value.boardSlideQueue
+        if (index !in slides.indices) return
+        val slide = slides[index]
+        _uiState.update { it.copy(activeBoardSlideIndex = index, boardDraft = slide.config) }
+        pushBoardLive(slide.config, preserveTimers = false)
     }
 
     fun adjustActiveBoardTimer(action: String) {
@@ -1430,7 +1588,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     fun castTextBoard(title: String, body: String) {
         castBoard(
-            BoardConfig(
+            BoardConfig.quick(
                 title = title.trim().ifBlank { "LanCast Notice" },
                 body = body.trim(),
             ),

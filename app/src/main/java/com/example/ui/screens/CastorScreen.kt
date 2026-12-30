@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BoardConfig
+import com.example.model.BoardPreset
 import com.example.model.BroadcastUiState
 import com.example.model.CastMediaKind
 import com.example.model.CastSourceTab
@@ -138,9 +142,18 @@ fun CastorScreen(
     onCastLocalUris: (List<Uri>, CastMediaKind?) -> Unit,
     onUpdateBoardDraft: (BoardConfig) -> Unit,
     onCastBoard: (BoardConfig) -> Unit,
+    onToggleBoardInstantSync: () -> Unit,
+    onPickBoardBackgroundImage: (Uri) -> Unit,
     onSaveBoardPreset: (String, BoardConfig) -> Unit,
+    onDuplicateBoardPreset: (BoardPreset) -> Unit,
     onDeleteBoardPreset: (String) -> Unit,
     onAdjustBoardTimer: (String) -> Unit,
+    onAddBoardSlide: (String, BoardConfig) -> Unit,
+    onRemoveBoardSlide: (String) -> Unit,
+    onMoveBoardSlide: (Int, Int) -> Unit,
+    onPlayBoardSlideAt: (Int) -> Unit,
+    resolveLocalBoardBgUrl: (String) -> String,
+    onMessage: (String) -> Unit,
     onEnqueueExtracted: () -> Unit,
     onPlayQueueIndex: (Int) -> Unit,
     onSkipQueueBy: (Int) -> Unit,
@@ -167,27 +180,93 @@ fun CastorScreen(
         if (uri != null) onCastLocalUris(listOf(uri), CastMediaKind.PDF)
     }
 
+    val selectedDevice = remember(state.devices, state.selectedDeviceId) {
+        state.devices.firstOrNull { it.isSelected } ?: state.devices.firstOrNull()
+    }
+    var showCompatibilityOptions by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 0. Source Switcher: Web URL | Files | Message Board
+        // 0. Source Switcher: Web URL | Files | Board
         item {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                CastSourceTab.entries.forEachIndexed { index, tab ->
-                    SegmentedButton(
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = CastSourceTab.entries.size,
-                        ),
-                        selected = state.castSourceTab == tab,
-                        onClick = { onSelectSourceTab(tab) },
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    CastSourceTab.entries.forEachIndexed { index, tab ->
+                        val iconRes = when (tab) {
+                            CastSourceTab.URL -> R.drawable.ic_link
+                            CastSourceTab.FILES -> R.drawable.ic_description
+                            CastSourceTab.TEXT_BOARD -> R.drawable.ic_tv
+                        }
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = CastSourceTab.entries.size,
+                            ),
+                            selected = state.castSourceTab == tab,
+                            onClick = { onSelectSourceTab(tab) },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(iconRes),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("cast_source_tab_${tab.name.lowercase()}"),
+                        ) {
+                            Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                // Clear Target Screen Indicator so users always know where casts will play
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("cast_source_tab_${tab.name.lowercase()}"),
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(tab.label, maxLines = 1)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_cast_connected),
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Sending to: ${selectedDevice?.name ?: "Browser /watch"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = if (state.telemetry.viewerCount > 0) {
+                                "${state.telemetry.viewerCount} watching"
+                            } else {
+                                "Code ${state.telemetry.syncCode}"
+                            },
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp,
+                            color = if (state.telemetry.viewerCount > 0) cs.primary else cs.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -220,12 +299,28 @@ fun CastorScreen(
                     localIp = state.telemetry.localIp,
                     serverPort = state.telemetry.serverPort,
                     syncCode = state.telemetry.syncCode,
+                    connectedClients = state.connectedClients,
                     draft = state.boardDraft,
                     customPresets = state.customBoardPresets,
+                    slideQueue = state.boardSlideQueue,
+                    activeSlideIndex = state.activeBoardSlideIndex,
+                    isBoardLive = state.castPlayback.isActive && state.castPlayback.activeMediaKind == CastMediaKind.TEXT,
+                    liveBoardConfigJson = state.castPlayback.boardConfigJson,
+                    boardInstantSync = state.boardInstantSync,
+                    resolveLocalBgUrl = resolveLocalBoardBgUrl,
+                    onToggleInstantSync = onToggleBoardInstantSync,
                     onUpdateDraft = onUpdateBoardDraft,
                     onCastBoard = onCastBoard,
+                    onPickBackgroundImage = onPickBoardBackgroundImage,
                     onSavePreset = onSaveBoardPreset,
+                    onDuplicatePreset = onDuplicateBoardPreset,
                     onDeletePreset = onDeleteBoardPreset,
+                    onAdjustBoardTimer = onAdjustBoardTimer,
+                    onAddSlide = onAddBoardSlide,
+                    onRemoveSlide = onRemoveBoardSlide,
+                    onMoveSlide = onMoveBoardSlide,
+                    onPlaySlideAt = onPlayBoardSlideAt,
+                    onMessage = onMessage,
                 )
             }
         } else {
@@ -250,7 +345,7 @@ fun CastorScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Paste any YouTube, Vimeo, TikTok, Reddit, webpage, or direct .mp4 / .m3u8 link — resolved on-device via built-in yt-dlp.",
+                    text = "Paste any video link from YouTube, Vimeo, TikTok, Reddit, or a direct video URL to play it on your TV or browser.",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -485,40 +580,83 @@ fun CastorScreen(
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = cs.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable { showCompatibilityOptions = !showCompatibilityOptions }
+                            .testTag("castor_compatibility_toggle"),
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Local Proxy Relay", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            Text("Forwards Referer headers & fixes CORS for TV playback", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Compatibility Options",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurface,
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(if (media.useProxy) "Relay On" else "Direct Link")
+                                        append(" · ")
+                                        append(if (state.resilienceConfig.autoFailoverCast) "Auto-Backup On" else "Backup Off")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showCompatibilityOptions) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = if (showCompatibilityOptions) "Hide compatibility options" else "Show compatibility options",
+                                tint = cs.onSurfaceVariant,
+                            )
                         }
-                        Switch(
-                            checked = media.useProxy,
-                            onCheckedChange = { onToggleProxy() },
-                            modifier = Modifier.testTag("castor_proxy_switch"),
-                        )
                     }
 
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Auto-Failover Backup", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            Text("Switches stream if the TV reports zero video frames", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    AnimatedVisibility(visible = showCompatibilityOptions) {
+                        Column {
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Relay Stream Through Phone", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                                    Text("Improves Smart TV compatibility when direct links are blocked", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = media.useProxy,
+                                    onCheckedChange = { onToggleProxy() },
+                                    modifier = Modifier.testTag("castor_proxy_switch"),
+                                )
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Auto-Switch Backup Stream", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                                    Text("Automatically tries the next source if playback stalls", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = state.resilienceConfig.autoFailoverCast,
+                                    onCheckedChange = { onToggleAutoFailover() },
+                                    modifier = Modifier.testTag("castor_autofailover_switch"),
+                                )
+                            }
                         }
-                        Switch(
-                            checked = state.resilienceConfig.autoFailoverCast,
-                            onCheckedChange = { onToggleAutoFailover() },
-                            modifier = Modifier.testTag("castor_autofailover_switch"),
-                        )
                     }
 
                     if (!state.castPlayback.isActive) {
@@ -706,40 +844,50 @@ fun CastorScreen(
 
         // 4. Receivers & TVs Card Header
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Receivers & TVs",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = cs.onSurface,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = onScanDevices,
-                        enabled = !state.isScanningDevices,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("castor_scan_button"),
-                    ) {
-                        if (state.isScanningDevices) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                        } else {
-                            Icon(painterResource(R.drawable.ic_radar), contentDescription = null, modifier = Modifier.size(16.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Receivers & TVs",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = cs.onSurface,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = onScanDevices,
+                            enabled = !state.isScanningDevices,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("castor_scan_button"),
+                        ) {
+                            if (state.isScanningDevices) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            } else {
+                                Icon(painterResource(R.drawable.ic_radar), contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Scan")
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Scan")
+                        FilledTonalIconButton(
+                            onClick = onOpenManualTvDialog,
+                            modifier = Modifier.testTag("castor_add_tv_button"),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add manual TV IP")
+                        }
                     }
-                    FilledTonalIconButton(
-                        onClick = onOpenManualTvDialog,
-                        modifier = Modifier.testTag("castor_add_tv_button"),
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add manual TV IP")
-                    }
+                }
+                if (state.devices.size <= 1) {
+                    Text(
+                        text = "No Smart TV app needed — open /watch or enter your 6-digit code in any TV, laptop, or tablet browser.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
                 }
             }
         }
