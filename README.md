@@ -155,8 +155,8 @@ scripts/          # Manual split-APK release build script
 You need **JDK 21** (or Android Studio with the bundled JDK) and the **Android SDK** (`compileSdk 37`, `minSdk 24`). No API keys, `google-services.json`, or proprietary SDKs are required.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/YOUR_REPO.git
-cd YOUR_REPO
+git clone https://github.com/Prof-MAN9/LanCast.git
+cd LanCast
 
 # Run unit tests (Robolectric / JUnit)
 ./gradlew :app:testDebugUnitTest
@@ -174,7 +174,6 @@ To use the helper release script (writes split APKs + `SHA256SUMS.txt` into `rel
 bash scripts/build_releases.sh
 ```
 
-> **Note:** Replace `YOUR_USERNAME/YOUR_REPO` with your repository URL after publishing.
 
 ## Tech stack
 
