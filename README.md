@@ -25,7 +25,6 @@
 
 <br>
 
-<img src="docs/img/hero-banner.jpg" alt="LanCast casting wirelessly from an Android phone to a large display over local Wi-Fi" width="100%">
 
 </div>
 
@@ -45,7 +44,6 @@ Share your Android screen and audio with any laptop, tablet, or TV that has a br
 
 Paste a direct video URL, a webpage, or a YouTube/social link — or pick videos, photos, and audio straight from your phone. LanCast resolves playable streams locally and pushes them to your browser receiver or compatible DLNA TV.
 
-<img src="docs/img/url-casting.jpg" alt="Casting online videos and local media files from an Android phone to a living-room TV" width="100%">
 
 - **Embedded `yt-dlp` engine:** Extracts direct stream URLs right on the device — with an automatic weekly update check (toggleable in **Settings → About LanCast**, plus a manual **Update yt-dlp Now** button).
 - **Verified playback before casting:** Probes top candidate formats with a lightweight HTTP `Range` request (`bytes=0-15` / HLS check) and keeps cascading if an upstream URL rejects playback.
@@ -56,7 +54,6 @@ Paste a direct video URL, a webpage, or a YouTube/social link — or pick videos
 
 Turn any TV, monitor, or browser tab into a crisp 60 fps message board, presentation timer, or event display. Instead of streaming heavy video frames from your phone, LanCast syncs a compact JSON state over WebSocket — the receiver renders everything natively at full resolution.
 
-<img src="docs/img/board-studio.jpg" alt="Board Studio displaying a live countdown timer on a wall-mounted TV controlled from an Android phone" width="100%">
 
 - **Aspect-ratio safe canvas:** Design in `16:9`, `21:9`, or `4:3` with snap-to-center guides, TV safe margins, and live Draft vs. Live preview.
 - **Timers &amp; widgets:** Countdown to a duration or specific clock time, stopwatch, live clock, badges, footers, QR codes, and custom text layers.
