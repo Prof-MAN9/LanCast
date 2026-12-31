@@ -1199,7 +1199,6 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => stepReceiverZoom(-1));
     if (zoomInBtn) zoomInBtn.addEventListener('click', () => stepReceiverZoom(1));
     if (zoomResetBtn) zoomResetBtn.addEventListener('click', () => applyReceiverZoom(1.0, true));
-    applyReceiverZoom(window._lcReceiverZoom, false);
     pipBtn.addEventListener('click', async () => {
       try {
         if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
@@ -2288,6 +2287,8 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         }
       }, 3000);
     }
+
+    applyReceiverZoom(window._lcReceiverZoom, false);
 
     if (pinLocked && !sessionToken) {
       showPinGate('');

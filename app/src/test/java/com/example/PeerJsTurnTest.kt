@@ -160,5 +160,15 @@ class PeerJsTurnTest {
         // Verify Metered API key & domain are obfuscated (never plain-text in HTML/JS)
         assertFalse(html.contains("metered.live"))
         assertFalse(html.contains("vtImC4_V5QlM"))
+
+        // Verify receiver is strictly receive-only (no Share Screen / getDisplayMedia)
+        assertFalse(html.contains("getDisplayMedia"))
+        assertFalse(html.contains("cloudShareBtn"))
+
+        // Verify applyReceiverZoom does not run before activeBoardConfig is initialized (TDZ guard)
+        assertTrue(html.indexOf("let activeBoardConfig = null;") < html.indexOf("applyReceiverZoom(window._lcReceiverZoom, false);"))
+
+        val watchHtml = com.example.server.WatchWebAssets.buildWatchReceiverHtml(false)
+        assertTrue(watchHtml.indexOf("let activeBoardConfig = null;") < watchHtml.indexOf("applyReceiverZoom(window._lcReceiverZoom, false);"))
     }
 }

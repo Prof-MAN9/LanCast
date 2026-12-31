@@ -1433,7 +1433,7 @@
         </svg>
       </div>
       <h1>Lan<span>Cast</span> Receiver</h1>
-      <p class="sub" id="pairSub">Stream screen &amp; internal audio across any network via WebRTC + TURN, or connect over local Wi-Fi.</p>
+      <p class="sub" id="pairSub">Receive screen &amp; internal audio from Android LanCast across any network (WebRTC + TURN) or over local Wi-Fi.</p>
 
       <div class="tabs" role="tablist" aria-label="Connection mode">
         <button id="tabCloudBtn" class="tab-btn active" type="button" role="tab" aria-selected="true">Cloud Cast (WebRTC)</button>
@@ -1443,7 +1443,7 @@
       <div id="paneCloud" class="pane">
         <div class="cloud-card">
           <div class="cloud-top">
-            <span style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:var(--muted);text-transform:uppercase;">Your Receiver Code</span>
+            <span style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:var(--muted);text-transform:uppercase;">This Screen's Receive Code</span>
             <span id="cloudStatusPill" class="cloud-pill">
               <span class="cloud-dot"></span>
               <span id="cloudStatusText">Initializing...</span>
@@ -1455,22 +1455,24 @@
               <div id="cloudPeerIdText" class="cloud-peer-id">profman9cast-......</div>
             </div>
             <div style="display:flex;gap:6px;">
-              <button id="cloudCopyBtn" class="ghost-btn" type="button" aria-label="Copy 6-digit pairing code">Copy</button>
-              <button id="cloudRefreshBtn" class="ghost-btn" type="button" aria-label="Generate new pairing code">New</button>
+              <button id="cloudCopyBtn" class="ghost-btn" type="button" aria-label="Copy 6-digit receive code">Copy</button>
+              <button id="cloudRefreshBtn" class="ghost-btn" type="button" aria-label="Generate new receive code">New</button>
             </div>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.35;">
+            Enter this code in Android LanCast under <strong>Cross-Network Cast</strong> to receive on this screen.
           </div>
         </div>
 
         <hr class="cloud-sep" />
 
         <label class="field-lbl" for="cloudTargetInput">
-          <span>Two-Way · Enter Remote 6-Digit Code</span>
+          <span>Or Enter Android's 6-Digit Cloud Code</span>
           <span id="cloudRoutePill" class="preview-pill">TURN + P2P</span>
         </label>
         <input id="cloudTargetInput" class="text-in sync-in" type="text" inputmode="numeric" maxlength="7" placeholder="849 201" autocomplete="off" spellcheck="false" />
         <div class="btn-row">
-          <button id="cloudDialBtn" class="primary-btn" type="button">Watch Remote</button>
-          <button id="cloudShareBtn" class="ghost-btn" type="button">Share Screen</button>
+          <button id="cloudDialBtn" class="primary-btn" type="button">Receive Stream</button>
         </div>
         <div id="cloudMsg" class="msg"></div>
       </div>
@@ -1887,8 +1889,17 @@
         showHudTemporarily();
       }
       pairBtn.onclick = () => {
-        if (isPairGateHidden()) showPairGate();
-        else if (sessionMode !== 'NONE') hidePairGate();
+        if (isPairGateHidden()) {
+          showPairGate();
+        } else if (sessionMode !== 'NONE') {
+          hidePairGate();
+        } else {
+          const cloudOpen = $('paneCloud') && $('paneCloud').style.display !== 'none';
+          const targetEl = cloudOpen ? $('cloudTargetInput') : $('syncInput');
+          if (targetEl && targetEl.focus) targetEl.focus();
+          showBanner('Receive-only mode · enter a code above or cast from Android');
+          setTimeout(() => showBanner(''), 2000);
+        }
       };
       closePairBtn.onclick = hidePairGate;
 
@@ -2117,8 +2128,13 @@
       }
       unmuteOverlay.onclick = unlockAudio;
       audioToggleBtn.onclick = () => {
-        if (!audioEnabled) unlockAudio();
-        else {
+        if (!audioEnabled) {
+          unlockAudio();
+          if (currentMode === 'IDLE') {
+            showBanner('Audio enabled for incoming stream');
+            setTimeout(() => showBanner(''), 1500);
+          }
+        } else {
           audioEnabled = false;
           stopAudioHttpFallback();
           if (sessionMode === 'P2P') {
@@ -2131,11 +2147,34 @@
           castAudio.muted = true;
           audioToggleBtn.textContent = 'Audio Off';
           audioToggleBtn.classList.remove('active');
+          if (currentMode === 'IDLE') {
+            showBanner('Audio muted');
+            setTimeout(() => showBanner(''), 1500);
+          }
         }
       };
-      fsBtn.onclick = () => {
-        if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-        else document.exitFullscreen?.().catch(() => {});
+      function syncFsBtn() {
+        const isFs = !!document.fullscreenElement;
+        fsBtn.textContent = isFs ? 'Exit Full' : 'Fullscreen';
+        fsBtn.classList.toggle('active', isFs);
+      }
+      document.addEventListener('fullscreenchange', syncFsBtn);
+      fsBtn.onclick = async () => {
+        try {
+          if (!document.fullscreenElement) {
+            if (!document.documentElement.requestFullscreen) {
+              showBanner('Fullscreen is not supported in this browser');
+              setTimeout(() => showBanner(''), 1800);
+              return;
+            }
+            await document.documentElement.requestFullscreen();
+          } else {
+            await document.exitFullscreen?.();
+          }
+        } catch (e) {
+          showBanner('Fullscreen blocked by browser or embedded frame');
+          setTimeout(() => showBanner(''), 1800);
+        }
       };
       if ($('burnInBtn')) {
         $('burnInBtn').onclick = () => { if (typeof toggleBoardBurnInGuard === 'function') toggleBoardBurnInGuard(); };
@@ -2211,7 +2250,6 @@
       if (zoomOutBtn) zoomOutBtn.onclick = () => stepReceiverZoom(-1);
       if (zoomInBtn) zoomInBtn.onclick = () => stepReceiverZoom(1);
       if (zoomResetBtn) zoomResetBtn.onclick = () => applyReceiverZoom(1.0, true);
-      applyReceiverZoom(window._lcReceiverZoom, false);
       $('pipBtn').onclick = async () => {
         try {
           if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
@@ -3913,7 +3951,6 @@
       let cloudCode = '';
       let cloudPeer = null;
       let cloudActiveCall = null;
-      let cloudLocalStream = null;
       let cloudRouteLabel = 'P2P';
       let cloudPeerJsPromise = null;
 
@@ -3921,22 +3958,33 @@
         if (window.Peer) return Promise.resolve(window.Peer);
         if (cloudPeerJsPromise) return cloudPeerJsPromise;
         cloudPeerJsPromise = new Promise((resolve, reject) => {
-          const checkWait = setTimeout(() => {
-            if (window.Peer) { resolve(window.Peer); return; }
+          let fallbackAdded = false;
+          const finish = (err) => {
+            clearInterval(poll);
+            clearTimeout(fallbackWait);
+            clearTimeout(hardTimeout);
+            if (window.Peer) resolve(window.Peer);
+            else {
+              cloudPeerJsPromise = null;
+              reject(err || new Error('Failed to load PeerJS SDK'));
+            }
+          };
+          const poll = setInterval(() => {
+            if (window.Peer) finish();
+          }, 50);
+          const fallbackWait = setTimeout(() => {
+            if (window.Peer || fallbackAdded) return;
+            fallbackAdded = true;
             const s = document.createElement('script');
             s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
             s.async = true;
-            s.onload = () => (window.Peer ? resolve(window.Peer) : reject(new Error('PeerJS missing')));
-            s.onerror = () => { cloudPeerJsPromise = null; reject(new Error('Failed to load PeerJS SDK')); };
+            s.onload = () => { if (window.Peer) finish(); };
+            s.onerror = () => finish(new Error('Failed to load PeerJS SDK'));
             document.head.appendChild(s);
           }, 900);
-          const poll = setInterval(() => {
-            if (window.Peer) {
-              clearInterval(poll);
-              clearTimeout(checkWait);
-              resolve(window.Peer);
-            }
-          }, 60);
+          const hardTimeout = setTimeout(() => {
+            finish(new Error('PeerJS SDK timed out'));
+          }, 7000);
         });
         return cloudPeerJsPromise;
       }
@@ -3988,10 +4036,6 @@
         if (cloudActiveCall) {
           try { cloudActiveCall.close(); } catch (_) {}
           cloudActiveCall = null;
-        }
-        if (cloudLocalStream) {
-          cloudLocalStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
-          cloudLocalStream = null;
         }
         if (sessionMode === 'P2P') {
           rtcVideo.srcObject = null;
@@ -4135,10 +4179,10 @@
           });
           cloudPeer = peer;
 
-          peer.on('open', (id) => {
+          peer.on('open', () => {
             if (cloudPeer !== peer) return;
             setCloudStatus('Waiting for device...', '');
-            showMsg($('cloudMsg'), 'Ready. Enter ' + formatSixDigits(cloudCode) + ' in Android LanCast.', 'info');
+            showMsg($('cloudMsg'), 'Ready to receive. Enter ' + formatSixDigits(cloudCode) + ' in Android LanCast.', 'info');
           });
           peer.on('call', (call) => {
             if (cloudPeer !== peer) return;
@@ -4177,7 +4221,7 @@
         canvas.height = 4;
         const ctx = canvas.getContext('2d');
         if (ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 4, 4); }
-        const vTrack = canvas.captureStream(1).getVideoTracks()[0];
+        const vTrack = canvas.captureStream ? canvas.captureStream(1).getVideoTracks()[0] : null;
         let aTrack = null;
         try {
           const AC = window.AudioContext || window.webkitAudioContext;
@@ -4187,67 +4231,46 @@
             aTrack = dst.stream.getAudioTracks()[0] || null;
           }
         } catch (_) {}
-        return aTrack ? new MediaStream([vTrack, aTrack]) : new MediaStream([vTrack]);
+        const tracks = [];
+        if (vTrack) tracks.push(vTrack);
+        if (aTrack) tracks.push(aTrack);
+        return new MediaStream(tracks);
       }
 
-      async function dialRemotePeerTwoWay(asSenderScreen) {
+      async function connectToSenderCode() {
         const digits = ($('cloudTargetInput').value || '').replace(/\D/g, '').slice(0, 6);
         if (digits.length !== 6) {
-          showMsg($('cloudMsg'), 'Enter a valid 6-digit code.', 'err');
+          showMsg($('cloudMsg'), 'Enter Android\'s 6-digit Cloud code.', 'err');
           return;
         }
         const targetId = PEER_PREFIX + digits;
-        await initCloudReceiver(false);
-        if (!cloudPeer || cloudPeer.destroyed) {
-          showMsg($('cloudMsg'), 'PeerJS signaling is not ready yet.', 'err');
-          return;
-        }
-
+        $('cloudDialBtn').disabled = true;
         try {
-          closeCloudCall();
-          let outgoingStream;
-          if (asSenderScreen) {
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-              showMsg($('cloudMsg'), 'Screen sharing requires a desktop browser with getDisplayMedia.', 'err');
-              return;
-            }
-            outgoingStream = await navigator.mediaDevices.getDisplayMedia({
-              video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 60 } },
-              audio: true,
-            });
-          } else {
-            outgoingStream = createSilentViewerMediaStream();
+          await initCloudReceiver(false);
+          if (!cloudPeer || cloudPeer.destroyed) {
+            showMsg($('cloudMsg'), 'PeerJS signaling is not ready yet.', 'err');
+            return;
           }
-          cloudLocalStream = outgoingStream;
+          closeCloudCall();
+          const viewerStream = createSilentViewerMediaStream();
           setCloudStatus('Connecting via P2P/Relay...', 'warn');
-          showMsg($('cloudMsg'), (asSenderScreen ? 'Sharing screen to ' : 'Dialing ') + targetId + '...', 'info');
+          showMsg($('cloudMsg'), 'Connecting to ' + formatSixDigits(digits) + ' to receive...', 'info');
 
-          const call = cloudPeer.call(targetId, outgoingStream, {
-            metadata: { role: asSenderScreen ? 'sender' : 'viewer' },
+          const call = cloudPeer.call(targetId, viewerStream, {
+            metadata: { role: 'viewer' },
           });
           if (!call) {
-            showMsg($('cloudMsg'), 'Could not place PeerJS call.', 'err');
+            showMsg($('cloudMsg'), 'Could not connect to ' + targetId + '.', 'err');
             closeCloudCall();
             return;
           }
           cloudActiveCall = call;
           monitorCloudPeerConnection(call);
-          if (!asSenderScreen) {
-            call.on('stream', (remoteStream) => {
-              if (cloudActiveCall !== call) return;
-              setCloudStatus('Live', 'live');
-              attachCloudMediaStream(remoteStream);
-            });
-          } else {
-            sessionMode = 'P2P';
-            currentMode = 'LIVE';
-            statusLabel.textContent = 'SHARING';
-            statusBadge.className = 'hud-pill live';
-            outgoingStream.getVideoTracks().forEach((vt) => {
-              vt.onended = () => disconnectSession();
-            });
-            hidePairGate();
-          }
+          call.on('stream', (remoteStream) => {
+            if (cloudActiveCall !== call) return;
+            setCloudStatus('Live', 'live');
+            attachCloudMediaStream(remoteStream);
+          });
           call.on('close', () => {
             if (cloudActiveCall === call) disconnectSession();
           });
@@ -4256,8 +4279,10 @@
             setCloudStatus('Waiting for device...', '');
           });
         } catch (e) {
-          showMsg($('cloudMsg'), 'Cancelled or failed: ' + (e && e.message ? e.message : e), 'err');
+          showMsg($('cloudMsg'), 'Connection failed: ' + (e && e.message ? e.message : e), 'err');
           setCloudStatus('Waiting for device...', '');
+        } finally {
+          $('cloudDialBtn').disabled = false;
         }
       }
 
@@ -4273,16 +4298,21 @@
       $('tabCloudBtn').onclick = () => switchPairTab('cloud');
       $('tabLanBtn').onclick = () => switchPairTab('lan');
       $('cloudCopyBtn').onclick = async () => {
-        if (!cloudCode) return;
+        if (!cloudCode) {
+          showMsg($('cloudMsg'), 'Receive code is still initializing...', 'warn');
+          return;
+        }
         const ok = await safeCopy(cloudCode);
-        showMsg($('cloudMsg'), ok ? ('Copied ' + cloudCode + '!') : ('Code: ' + cloudCode), 'info');
+        showMsg($('cloudMsg'), ok ? ('Copied receive code ' + cloudCode + '!') : ('Receive code: ' + cloudCode), 'info');
       };
       $('cloudRefreshBtn').onclick = () => initCloudReceiver(true);
       $('cloudTargetInput').addEventListener('input', () => {
         $('cloudTargetInput').value = formatSixDigits($('cloudTargetInput').value);
       });
-      $('cloudDialBtn').onclick = () => dialRemotePeerTwoWay(false);
-      $('cloudShareBtn').onclick = () => dialRemotePeerTwoWay(true);
+      $('cloudTargetInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') connectToSenderCode();
+      });
+      $('cloudDialBtn').onclick = () => connectToSenderCode();
 
       // --- 4-Accent Light & Dark Theme Controls (independent of phone M3 theme) ---
       const THEME_KEY = 'lancast_nf_theme';
@@ -4364,6 +4394,9 @@
           setTheme(e.matches ? 'dark' : 'light', false);
         });
       }
+
+      // --- Apply saved zoom once all board & stage refs are initialized ---
+      applyReceiverZoom(window._lcReceiverZoom, false);
 
       // --- Deep-Link Bootstrap (?cloud=, ?code=, ?pin=, ?auto=1) ---
       const qs = new URLSearchParams(location.search);
