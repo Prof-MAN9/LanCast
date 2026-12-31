@@ -297,6 +297,10 @@ enum class BoardWidgetKind(val label: String) {
     CLOCK("Clock"),
     TIMER("Timer"),
     QR_CODE("QR Code"),
+    EMBED_LINK("Embed Link"),
+    INFO_CARD("Info Card"),
+    AGENDA("Agenda"),
+    PROGRESS("Progress"),
     ;
 
     companion object {
@@ -364,6 +368,10 @@ data class BoardElement(
     val qrPayload: String = "",
     val qrMatrix: String = "",
     val qrSize: Int = 0,
+    val embedUrl: String = "",
+    val embedLabel: String = "",
+    val showEmbedChrome: Boolean = true,
+    val progressPct: Int = 65,
     val animation: BoardAnimation = BoardAnimation.FADE_IN,
     val openAnimation: BoardOpenAnimation = BoardOpenAnimation.FADE_IN,
     val loopTextAnimation: BoardLoopTextAnimation = BoardLoopTextAnimation.NONE,
@@ -411,6 +419,103 @@ object BoardQrHelper {
     }
 }
 
+object BoardEmbedHelper {
+    private val BARE_HOST_REGEX = Regex("^[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(/.*)?$")
+    private val SLIDES_ID_REGEX = Regex("docs\\.google\\.com/presentation/d/([A-Za-z0-9_-]+)")
+    private val DOCS_ID_REGEX = Regex("docs\\.google\\.com/document/d/([A-Za-z0-9_-]+)")
+    private val SHEETS_ID_REGEX = Regex("docs\\.google\\.com/spreadsheets/d/([A-Za-z0-9_-]+)")
+    private val YT_WATCH_REGEX = Regex("(?:youtube\\.com/(?:watch\\?.*v=|shorts/|live/)|youtu\\.be/)([A-Za-z0-9_-]{6,})")
+    private val VIMEO_REGEX = Regex("vimeo\\.com/(?:video/)?(\\d+)")
+
+    fun isSafeHttpUrl(url: String): Boolean {
+        val s = url.trim()
+        if (s.isEmpty() || s.any { it.isWhitespace() }) return false
+        val lower = s.lowercase(Locale.US)
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+        return runCatching {
+            val u = java.net.URI(s)
+            val scheme = u.scheme?.lowercase(Locale.US)
+            (scheme == "https" || scheme == "http") && !u.host.isNullOrBlank()
+        }.getOrDefault(false)
+    }
+
+    fun toEmbedUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val lower = trimmed.lowercase(Locale.US)
+        if (lower.startsWith("javascript:") || lower.startsWith("data:") ||
+            lower.startsWith("file:") || lower.startsWith("vbscript:") ||
+            lower.startsWith("blob:")
+        ) {
+            return ""
+        }
+        val candidate = if (!trimmed.contains("://") && BARE_HOST_REGEX.matches(trimmed)) {
+            "https://$trimmed"
+        } else {
+            trimmed
+        }
+        if (!isSafeHttpUrl(candidate)) return ""
+        val normLower = candidate.lowercase(Locale.US)
+
+        if (normLower.contains("docs.google.com/presentation/d/") && !normLower.contains("/embed")) {
+            val id = SLIDES_ID_REGEX.find(candidate)?.groupValues?.getOrNull(1)
+            if (!id.isNullOrBlank()) {
+                return "https://docs.google.com/presentation/d/$id/embed?start=false&loop=false&delayms=5000"
+            }
+        }
+        if (normLower.contains("docs.google.com/document/d/") && !normLower.contains("/preview")) {
+            val id = DOCS_ID_REGEX.find(candidate)?.groupValues?.getOrNull(1)
+            if (!id.isNullOrBlank()) {
+                return "https://docs.google.com/document/d/$id/preview"
+            }
+        }
+        if (normLower.contains("docs.google.com/spreadsheets/d/") && !normLower.contains("/preview")) {
+            val id = SHEETS_ID_REGEX.find(candidate)?.groupValues?.getOrNull(1)
+            if (!id.isNullOrBlank()) {
+                return "https://docs.google.com/spreadsheets/d/$id/preview"
+            }
+        }
+        if ((normLower.contains("youtube.com/") || normLower.contains("youtu.be/")) && !normLower.contains("/embed/")) {
+            val id = YT_WATCH_REGEX.find(candidate)?.groupValues?.getOrNull(1)
+            if (!id.isNullOrBlank()) {
+                return "https://www.youtube.com/embed/$id?rel=0&modestbranding=1"
+            }
+        }
+        if (normLower.contains("vimeo.com/") && !normLower.contains("player.vimeo.com/")) {
+            val id = VIMEO_REGEX.find(candidate)?.groupValues?.getOrNull(1)
+            if (!id.isNullOrBlank()) {
+                return "https://player.vimeo.com/video/$id"
+            }
+        }
+        if (normLower.contains("figma.com/") && !normLower.contains("figma.com/embed")) {
+            val encoded = java.net.URLEncoder.encode(candidate, "UTF-8")
+            return "https://www.figma.com/embed?embed_host=lancast&url=$encoded"
+        }
+        return candidate
+    }
+
+    fun detectProvider(url: String): String {
+        val lower = url.lowercase(Locale.US)
+        return when {
+            lower.contains("docs.google.com/presentation") -> "GOOGLE SLIDES"
+            lower.contains("docs.google.com/document") -> "GOOGLE DOCS"
+            lower.contains("docs.google.com/spreadsheets") -> "GOOGLE SHEETS"
+            lower.contains("onedrive.live.com") || lower.contains("1drv.ms") || lower.contains("sharepoint.com") -> "ONEDRIVE"
+            lower.contains("youtube.com") || lower.contains("youtu.be") -> "YOUTUBE"
+            lower.contains("vimeo.com") -> "VIMEO"
+            lower.contains("figma.com") -> "FIGMA"
+            else -> "WEB EMBED"
+        }
+    }
+
+    fun extractDomain(url: String): String {
+        if (!isSafeHttpUrl(url)) return ""
+        return runCatching {
+            java.net.URI(url).host?.removePrefix("www.").orEmpty()
+        }.getOrDefault("")
+    }
+}
+
 data class BoardConfig(
     val schemaVersion: Int = 2,
     val aspectRatio: BoardAspectRatio = BoardAspectRatio.RATIO_16_9,
@@ -445,6 +550,7 @@ data class BoardConfig(
     val timerRunning: Boolean = false,
     val timerPausedRemainingSec: Int = 0,
     val showClockCorner: Boolean = false,
+    val zoomScale: Float = 1f,
 ) {
     // Convenience synchronized accessors for top-level consumers & quick editor
     val badge: String get() = elementById("badge")?.text.orEmpty()
@@ -543,18 +649,173 @@ data class BoardConfig(
         return copy(timerMode = mode, elements = nextElements)
     }
 
+    fun themeSwatches(): List<String> = linkedSetOf(
+        theme.accentHex,
+        theme.secondaryAccentHex,
+        theme.textHex,
+        theme.mutedHex,
+        "#FFFFFF",
+        "#FACC15",
+        "#FF8A4C",
+        "#FF2D55",
+        "#0F172A",
+    ).map { it.uppercase(Locale.US) }
+
+    fun matchesPreset(preset: BoardPreset): Boolean {
+        val p = preset.config
+        if (theme != p.theme || timerMode != p.timerMode) return false
+        if (background.loopAnimation != p.background.loopAnimation) return false
+        if (title != p.title) return false
+        val tEl = elementById("title")
+        val pTitle = p.elementById("title")
+        if (tEl?.openAnimation != pTitle?.openAnimation) return false
+        if (tEl?.loopTextAnimation != pTitle?.loopTextAnimation) return false
+        return true
+    }
+
+    fun withAddedQrSplit(qrPayload: String, qrCaption: String = "Scan to Join"): BoardConfig {
+        val roleIds = setOf("badge", "title", "body", "footer", "timer")
+        val existingQr = elements.firstOrNull { it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.QR_CODE }
+        val nextElements = elements.map { el ->
+            when {
+                existingQr != null && el.id == existingQr.id -> el.withQrPayload(qrPayload).copy(
+                    text = qrCaption,
+                    xPct = 0.78f,
+                    yPct = 0.50f,
+                    widthPct = 0.24f,
+                    visible = true,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                )
+                el.id in roleIds && el.alignment == BoardAlignment.CENTER -> el.copy(
+                    xPct = 0.34f,
+                    widthPct = if (el.id == "badge") 0.44f else 0.50f,
+                    alignment = BoardAlignment.LEFT,
+                )
+                else -> el
+            }
+        }
+        return if (existingQr != null) {
+            copy(elements = nextElements, selectedElementId = existingQr.id)
+        } else {
+            val id = "qr_${UUID.randomUUID().toString().take(5)}"
+            val qrEl = BoardElement(
+                id = id,
+                kind = BoardElementKind.WIDGET,
+                widgetKind = BoardWidgetKind.QR_CODE,
+                name = "QR Code",
+                xPct = 0.78f,
+                yPct = 0.50f,
+                widthPct = 0.24f,
+                text = qrCaption,
+                textColorHex = theme.textHex,
+                pillColorHex = "#FFFFFF",
+                animation = BoardAnimation.FADE_IN,
+                openAnimation = BoardOpenAnimation.ZOOM_IN,
+                loopTextAnimation = BoardLoopTextAnimation.NONE,
+            ).withQrPayload(qrPayload)
+            copy(elements = nextElements + qrEl, selectedElementId = id)
+        }
+    }
+
+    fun withEmbedPresentation(rawUrl: String, label: String = ""): BoardConfig {
+        val embedUrl = BoardEmbedHelper.toEmbedUrl(rawUrl)
+        if (embedUrl.isBlank()) return this
+        val provider = BoardEmbedHelper.detectProvider(embedUrl)
+        val cleanLabel = label.trim().ifBlank {
+            when (provider) {
+                "GOOGLE SLIDES" -> "Google Slides Deck"
+                "GOOGLE DOCS" -> "Google Doc"
+                "GOOGLE SHEETS" -> "Google Sheet"
+                "ONEDRIVE" -> "OneDrive Presentation"
+                "YOUTUBE" -> "YouTube Video"
+                "VIMEO" -> "Vimeo Video"
+                "FIGMA" -> "Figma Prototype"
+                else -> BoardEmbedHelper.extractDomain(embedUrl).ifBlank { "Live Embed" }
+            }
+        }
+        val existingEmbed = elements.firstOrNull {
+            it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.EMBED_LINK
+        }
+        val updatedElements = elements.map { el ->
+            when {
+                existingEmbed != null && el.id == existingEmbed.id -> el.copy(
+                    visible = true,
+                    embedUrl = embedUrl,
+                    embedLabel = cleanLabel,
+                    xPct = 0.5f,
+                    yPct = 0.55f,
+                    widthPct = 0.88f,
+                    heightPct = 0.72f,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                )
+                el.id == "title" -> el.copy(
+                    text = cleanLabel,
+                    visible = true,
+                    xPct = 0.5f,
+                    yPct = 0.11f,
+                    widthPct = 0.76f,
+                    fontSizeSp = 34f,
+                    alignment = BoardAlignment.CENTER,
+                )
+                el.id == "badge" || el.id == "body" || el.id == "footer" -> el.copy(visible = false)
+                else -> el
+            }
+        }
+        return if (existingEmbed != null) {
+            copy(
+                elements = updatedElements,
+                timerMode = BoardTimerMode.NONE,
+                showClockCorner = true,
+                selectedElementId = existingEmbed.id,
+            )
+        } else {
+            val id = "embed_${UUID.randomUUID().toString().take(5)}"
+            val embedEl = BoardElement(
+                id = id,
+                kind = BoardElementKind.WIDGET,
+                widgetKind = BoardWidgetKind.EMBED_LINK,
+                name = "Embed Link",
+                visible = true,
+                xPct = 0.5f,
+                yPct = 0.55f,
+                widthPct = 0.88f,
+                heightPct = 0.72f,
+                textColorHex = theme.textHex,
+                embedUrl = embedUrl,
+                embedLabel = cleanLabel,
+                showEmbedChrome = true,
+                openAnimation = BoardOpenAnimation.ZOOM_IN,
+                loopTextAnimation = BoardLoopTextAnimation.NONE,
+            )
+            copy(
+                elements = updatedElements + embedEl,
+                timerMode = BoardTimerMode.NONE,
+                showClockCorner = true,
+                selectedElementId = id,
+            )
+        }
+    }
+
     fun withInvertedColors(): BoardConfig {
         val nextInverted = !invertedColors
+        val lightInk = if (theme == BoardTheme.EMERALD) "#043730" else "#0F172A"
+        val lightMuted = if (theme == BoardTheme.EMERALD) "#1E4D43" else "#334155"
         val nextBg = if (nextInverted) {
-            background.copy(startHex = "#F8FAFC", midHex = "#E2E8F0", endHex = "#CBD5E1")
+            background.copy(startHex = "#F8FAFC", midHex = "#EEF2F6", endHex = "#DCE6F0")
         } else {
             background.copy(startHex = theme.bgStartHex, midHex = theme.bgMidHex, endHex = theme.bgEndHex)
         }
         val nextElements = elements.map { el ->
-            if (nextInverted) {
+            if (el.kind == BoardElementKind.SHAPE) {
+                el
+            } else if (nextInverted) {
                 el.copy(
-                    textColorHex = if (el.id == "badge" || el.widgetKind == BoardWidgetKind.TIMER) "#043730" else "#051612",
-                    shadowEnabled = false,
+                    textColorHex = when {
+                        el.id == "badge" || (el.kind == BoardElementKind.WIDGET && el.widgetKind == BoardWidgetKind.TIMER) ->
+                            if (theme == BoardTheme.MINIMAL_LIGHT) theme.accentHex else lightInk
+                        el.id == "body" || el.id == "footer" -> lightMuted
+                        else -> lightInk
+                    },
                 )
             } else {
                 el.copy(
@@ -563,7 +824,6 @@ data class BoardConfig(
                         el.id == "body" || el.id == "footer" -> theme.mutedHex
                         else -> theme.textHex
                     },
-                    shadowEnabled = true,
                 )
             }
         }
@@ -739,6 +999,14 @@ data class BoardConfig(
             ).toMutableList()
 
             if (glassCard) {
+                val hasTimer = timerMode != BoardTimerMode.NONE
+                val cardW = if (hasQr) 0.90f else 0.84f
+                val cardH = when {
+                    hasTimer -> 0.78f
+                    body.isNotBlank() && footer.isNotBlank() -> 0.72f
+                    body.isNotBlank() -> 0.64f
+                    else -> 0.52f
+                }
                 baseEls.add(
                     0,
                     BoardElement(
@@ -749,12 +1017,12 @@ data class BoardConfig(
                         visible = true,
                         xPct = 0.5f,
                         yPct = 0.50f,
-                        widthPct = 0.80f,
-                        heightPct = 0.68f,
-                        fillColorHex = if (theme == BoardTheme.MINIMAL_LIGHT) "#FFFFFF" else "#FFFFFF",
-                        fillOpacity = if (theme == BoardTheme.MINIMAL_LIGHT) 0.54f else 0.12f,
-                        borderColorHex = if (theme == BoardTheme.MINIMAL_LIGHT) theme.accentHex else theme.accentHex,
-                        borderWidthPx = 2.0f,
+                        widthPct = cardW,
+                        heightPct = cardH,
+                        fillColorHex = "#FFFFFF",
+                        fillOpacity = if (theme == BoardTheme.MINIMAL_LIGHT) 0.56f else 0.11f,
+                        borderColorHex = theme.accentHex,
+                        borderWidthPx = 1.6f,
                         openAnimation = BoardOpenAnimation.ZOOM_IN,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                     ),
@@ -767,16 +1035,16 @@ data class BoardConfig(
                         id = "qr_join",
                         kind = BoardElementKind.WIDGET,
                         widgetKind = BoardWidgetKind.QR_CODE,
-                        name = "Join QR",
+                        name = "QR Code",
                         xPct = if (alignment == BoardAlignment.RIGHT) 0.22f else 0.78f,
-                        yPct = 0.52f,
+                        yPct = 0.50f,
                         widthPct = 0.24f,
                         text = qrCaption,
                         textColorHex = theme.textHex,
                         pillColorHex = "#FFFFFF",
                         animation = BoardAnimation.FADE_IN,
-                        openAnimation = BoardOpenAnimation.POP_BOUNCE,
-                        loopTextAnimation = BoardLoopTextAnimation.FLOAT,
+                        openAnimation = BoardOpenAnimation.ZOOM_IN,
+                        loopTextAnimation = BoardLoopTextAnimation.NONE,
                     ).withQrPayload(qrPayload),
                 )
             }
@@ -996,124 +1264,154 @@ data class BoardPreset(
     companion object {
         fun builtInPresets(localIp: String, serverPort: Int, syncCode: String): List<BoardPreset> {
             val nextHour = (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) + 1) % 24
+            val agendaBase = BoardConfig.quick(
+                badge = "SCHEDULE",
+                title = "Today's Agenda",
+                body = "",
+                footer = "Display $syncCode · $localIp:$serverPort",
+                theme = BoardTheme.MIDNIGHT,
+                openAnimation = BoardOpenAnimation.FADE_IN,
+                loopTextAnimation = BoardLoopTextAnimation.NONE,
+                bgAnimation = BoardBgAnimation.MOVING_BLURS,
+                motionSpeed = 0.7f,
+                glassEnabled = true,
+                alignment = BoardAlignment.CENTER,
+                fontSize = BoardFontSize.STANDARD,
+                titleFontFamily = BoardFontFamily.DISPLAY,
+                bodyFontFamily = BoardFontFamily.SANS,
+                showClockCorner = true,
+            ).let { cfg ->
+                val adjusted = cfg.elements.map { el ->
+                    when (el.id) {
+                        "badge" -> el.copy(yPct = 0.11f)
+                        "title" -> el.copy(yPct = 0.21f, fontSizeSp = 46f)
+                        "footer" -> el.copy(yPct = 0.90f, visible = true)
+                        else -> el
+                    }
+                }
+                val agendaWidget = BoardElement(
+                    id = "agenda_main",
+                    kind = BoardElementKind.WIDGET,
+                    widgetKind = BoardWidgetKind.AGENDA,
+                    name = "Agenda",
+                    visible = true,
+                    xPct = 0.5f,
+                    yPct = 0.56f,
+                    widthPct = 0.78f,
+                    heightPct = 0.48f,
+                    text = "10:00 | Welcome & Coffee\n10:15 | Keynote Demo\n11:00 | Open Q&A",
+                    fontFamily = BoardFontFamily.SANS,
+                    fontWeight = BoardFontWeight.SEMIBOLD,
+                    fontSizeSp = 24f,
+                    alignment = BoardAlignment.LEFT,
+                    textColorHex = BoardTheme.MIDNIGHT.textHex,
+                    openAnimation = BoardOpenAnimation.SLIDE_UP,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                )
+                cfg.copy(elements = adjusted + agendaWidget)
+            }
+
+            val embedBase = BoardConfig.quick(
+                badge = "PRESENTATION",
+                title = "Live Slides",
+                body = "",
+                footer = "Paste a Google Slides, OneDrive, or YouTube link in Widgets",
+                theme = BoardTheme.EMERALD,
+                openAnimation = BoardOpenAnimation.FADE_IN,
+                loopTextAnimation = BoardLoopTextAnimation.NONE,
+                bgAnimation = BoardBgAnimation.NONE,
+                glassEnabled = true,
+                alignment = BoardAlignment.CENTER,
+                fontSize = BoardFontSize.COMPACT,
+                titleFontFamily = BoardFontFamily.CLASSIC,
+                bodyFontFamily = BoardFontFamily.SANS,
+                showClockCorner = true,
+            ).let { cfg ->
+                val adjusted = cfg.elements.map { el ->
+                    when (el.id) {
+                        "badge" -> el.copy(visible = false)
+                        "title" -> el.copy(yPct = 0.11f, fontSizeSp = 36f)
+                        "footer" -> el.copy(yPct = 0.92f, visible = true, fontSizeSp = 15f)
+                        else -> el
+                    }
+                }
+                val embedWidget = BoardElement(
+                    id = "embed_main",
+                    kind = BoardElementKind.WIDGET,
+                    widgetKind = BoardWidgetKind.EMBED_LINK,
+                    name = "Embed Link",
+                    visible = true,
+                    xPct = 0.5f,
+                    yPct = 0.51f,
+                    widthPct = 0.84f,
+                    heightPct = 0.64f,
+                    textColorHex = BoardTheme.EMERALD.textHex,
+                    embedUrl = "",
+                    embedLabel = "Slides · OneDrive · Web Deck",
+                    showEmbedChrome = true,
+                    openAnimation = BoardOpenAnimation.ZOOM_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                )
+                cfg.copy(elements = adjusted + embedWidget)
+            }
+
             return listOf(
                 BoardPreset(
                     id = "builtin_welcome",
-                    name = "Welcome",
+                    name = "Lobby Welcome",
                     isBuiltIn = true,
                     config = BoardConfig.quick(
                         badge = "WELCOME",
                         title = "Welcome!",
-                        body = "Make yourself at home.",
-                        footer = "LanCast Display",
+                        body = "Please check in at the front desk.",
+                        footer = "Reception · Floor 2",
                         theme = BoardTheme.EMERALD,
                         openAnimation = BoardOpenAnimation.SLIDE_UP,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.PULSE_WAVE,
+                        motionSpeed = 0.85f,
                         fontSize = BoardFontSize.LARGE,
                         titleFontFamily = BoardFontFamily.CLASSIC,
                         bodyFontFamily = BoardFontFamily.SANS,
                         showClockCorner = true,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_glass",
-                    name = "Glass Lounge",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "FROSTED GLASS",
-                        title = "Chill & Relax",
-                        body = "Luminous aurora blurs behind frosted glass.",
-                        footer = "60fps receiver rendering",
-                        theme = BoardTheme.MIDNIGHT,
-                        openAnimation = BoardOpenAnimation.ZOOM_IN,
-                        loopTextAnimation = BoardLoopTextAnimation.FLOAT,
-                        bodyLoopAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                        motionSpeed = 0.9f,
-                        glassCard = true,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.ROUNDED,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                        showClockCorner = true,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_m3",
-                    name = "M3 Shapes",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "MATERIAL YOU",
-                        title = "Good Vibes Only",
-                        body = "Expressive Material 3 shapes floating in sync.",
-                        footer = "Tap any layer to customize",
-                        theme = BoardTheme.EMERALD,
-                        openAnimation = BoardOpenAnimation.POP_BOUNCE,
-                        loopTextAnimation = BoardLoopTextAnimation.SHIMMER,
-                        bodyLoopAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.M3_SHAPES,
-                        motionSpeed = 1.0f,
-                        glassEnabled = true,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.ROUNDED,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_party",
-                    name = "Party Jiggle",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "PLAYFUL MODE",
-                        title = "Snacks Are Ready!",
-                        body = "Drop everything & head to the kitchen right now.",
-                        footer = "No boring signs allowed",
-                        theme = BoardTheme.NEON_ROSE,
-                        openAnimation = BoardOpenAnimation.POP_BOUNCE,
-                        loopTextAnimation = BoardLoopTextAnimation.JIGGLE,
-                        bodyLoopAnimation = BoardLoopTextAnimation.RAINBOW,
-                        bgAnimation = BoardBgAnimation.BOKEH_GLOW,
-                        motionSpeed = 1.25f,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.SCRIPT,
-                        bodyFontFamily = BoardFontFamily.ROUNDED,
                     ),
                 ),
                 BoardPreset(
                     id = "builtin_wifi",
-                    name = "Join QR",
+                    name = "Guest Wi-Fi",
                     isBuiltIn = true,
                     config = BoardConfig.quick(
-                        badge = "WI-FI SCREEN",
-                        title = "Join This Display",
-                        body = "Code: $syncCode\nhttp://$localIp:$serverPort/watch",
-                        footer = "Scan QR or open /watch on any browser",
-                        theme = BoardTheme.EMERALD,
-                        openAnimation = BoardOpenAnimation.SLIDE_UP,
+                        badge = "GUEST WI-FI",
+                        title = "Connect to Wi-Fi",
+                        body = "Scan the code with your phone camera to join automatically.",
+                        footer = "Edit network name & password in Widgets",
+                        theme = BoardTheme.MIDNIGHT,
+                        openAnimation = BoardOpenAnimation.FADE_IN,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                        motionSpeed = 0.75f,
+                        motionSpeed = 0.7f,
+                        glassCard = true,
                         alignment = BoardAlignment.LEFT,
                         fontSize = BoardFontSize.STANDARD,
-                        titleFontFamily = BoardFontFamily.CLASSIC,
-                        bodyFontFamily = BoardFontFamily.MONO,
-                        qrPayload = "http://$localIp:$serverPort/watch",
-                        qrCaption = "Scan to Join",
+                        titleFontFamily = BoardFontFamily.ROUNDED,
+                        bodyFontFamily = BoardFontFamily.SANS,
+                        qrPayload = BoardWifiQr.encodePayload("GuestWiFi", "", BoardWifiQr.Security.OPEN),
+                        qrCaption = "Scan for Wi-Fi",
                     ),
                 ),
                 BoardPreset(
                     id = "builtin_break",
-                    name = "5-Min Break",
+                    name = "Break Countdown",
                     isBuiltIn = true,
                     config = BoardConfig.quick(
                         badge = "INTERMISSION",
                         title = "Short Break",
-                        body = "Grab a coffee — we'll be right back.",
+                        body = "We'll resume shortly — grab coffee or stretch.",
                         theme = BoardTheme.SUNSET,
                         openAnimation = BoardOpenAnimation.FADE_IN,
-                        loopTextAnimation = BoardLoopTextAnimation.PULSE_GLOW,
+                        loopTextAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                        motionSpeed = 0.8f,
+                        motionSpeed = 0.75f,
                         fontSize = BoardFontSize.LARGE,
                         titleFontFamily = BoardFontFamily.SERIF,
                         bodyFontFamily = BoardFontFamily.SANS,
@@ -1125,133 +1423,41 @@ data class BoardPreset(
                     ),
                 ),
                 BoardPreset(
-                    id = "builtin_stage",
-                    name = "Stage Timer",
+                    id = "builtin_agenda",
+                    name = "Event Agenda",
                     isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "ON STAGE",
-                        title = "Keynote Speaker",
-                        body = "Watch the progress bar for remaining time.",
-                        theme = BoardTheme.EMERALD,
-                        openAnimation = BoardOpenAnimation.FADE_IN,
-                        loopTextAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.GRID_DRIFT,
-                        motionSpeed = 0.85f,
-                        fontSize = BoardFontSize.JUMBO,
-                        titleFontFamily = BoardFontFamily.POSTER,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                        timerMode = BoardTimerMode.COUNTDOWN,
-                        countdownDurationSec = 600,
-                        showProgressBar = true,
-                        timerWarnings = true,
-                        allowOvertime = true,
-                        timerFinishedText = "Overtime",
-                        showClockCorner = true,
-                        ledGrid = true,
-                    ),
+                    config = agendaBase,
                 ),
                 BoardPreset(
-                    id = "builtin_until",
-                    name = "Until Time",
+                    id = "builtin_embed",
+                    name = "Live Presentation",
+                    isBuiltIn = true,
+                    config = embedBase,
+                ),
+                BoardPreset(
+                    id = "builtin_paper",
+                    name = "Meeting Room",
                     isBuiltIn = true,
                     config = BoardConfig.quick(
-                        badge = "TARGET TIME",
-                        title = "Session Ends Soon",
-                        body = "Wrap up your final notes and questions.",
-                        theme = BoardTheme.MIDNIGHT,
-                        openAnimation = BoardOpenAnimation.SLIDE_UP,
+                        badge = "ROOM A",
+                        title = "Meeting in Progress",
+                        body = "Next open slot begins when the timer ends.",
+                        footer = "Please knock softly",
+                        theme = BoardTheme.MINIMAL_LIGHT,
+                        openAnimation = BoardOpenAnimation.FADE_IN,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.M3_SHAPES,
-                        motionSpeed = 0.75f,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.DISPLAY,
+                        bodyLoopAnimation = BoardLoopTextAnimation.NONE,
+                        bgAnimation = BoardBgAnimation.NONE,
+                        glassEnabled = true,
+                        fontSize = BoardFontSize.STANDARD,
+                        titleFontFamily = BoardFontFamily.SERIF,
                         bodyFontFamily = BoardFontFamily.SANS,
                         timerMode = BoardTimerMode.COUNTDOWN_TO_TIME,
                         targetTimeHour = nextHour,
                         targetTimeMinute = 0,
                         showProgressBar = true,
                         timerWarnings = true,
-                        timerFinishedText = "Session Complete",
-                        showClockCorner = true,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_qa",
-                    name = "Live Ticker",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "LIVE",
-                        title = "Open Q&A Session",
-                        body = "Drop a question anytime — live announcements scrolling across the display!",
-                        theme = BoardTheme.NEON_ROSE,
-                        openAnimation = BoardOpenAnimation.WIPE_REVEAL,
-                        bodyLoopAnimation = BoardLoopTextAnimation.MARQUEE,
-                        bgAnimation = BoardBgAnimation.PULSE_WAVE,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.POSTER,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                        timerMode = BoardTimerMode.STOPWATCH,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_clock",
-                    name = "Ambient Clock",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "NOW",
-                        title = "",
-                        body = "",
-                        footer = "Burn-in guard active",
-                        theme = BoardTheme.AMBER_GOLD,
-                        openAnimation = BoardOpenAnimation.FADE_IN,
-                        loopTextAnimation = BoardLoopTextAnimation.PULSE_GLOW,
-                        bgAnimation = BoardBgAnimation.BOKEH_GLOW,
-                        motionSpeed = 0.65f,
-                        fontSize = BoardFontSize.JUMBO,
-                        timerMode = BoardTimerMode.CLOCK,
-                        burnInGuard = true,
-                        ledGrid = true,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_paper",
-                    name = "Paper Studio",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "EDITORIAL",
-                        title = "Clean & Crisp",
-                        body = "Daylight editorial serif with crisp M3 depth.",
-                        footer = "Tap Invert to switch contrast",
-                        theme = BoardTheme.MINIMAL_LIGHT,
-                        openAnimation = BoardOpenAnimation.WIPE_REVEAL,
-                        loopTextAnimation = BoardLoopTextAnimation.FLOAT,
-                        bodyLoopAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.M3_SHAPES,
-                        motionSpeed = 0.75f,
-                        glassEnabled = true,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.SERIF,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_arcade",
-                    name = "Neon Grid",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "MAIN STAGE",
-                        title = "Game Night Starts",
-                        body = "Grab a controller — round one locks in soon.",
-                        footer = "80Hz grid drift active",
-                        theme = BoardTheme.AMBER_GOLD,
-                        openAnimation = BoardOpenAnimation.FLIP_IN,
-                        loopTextAnimation = BoardLoopTextAnimation.SHIMMER,
-                        bgAnimation = BoardBgAnimation.GRID_DRIFT,
-                        motionSpeed = 1.0f,
-                        fontSize = BoardFontSize.JUMBO,
-                        titleFontFamily = BoardFontFamily.POSTER,
-                        bodyFontFamily = BoardFontFamily.ROUNDED,
-                        ledGrid = true,
+                        timerFinishedText = "Room Available",
                         showClockCorner = true,
                     ),
                 ),
@@ -1260,5 +1466,81 @@ data class BoardPreset(
 
         fun serializeList(presets: List<BoardPreset>): String = BoardCodec.serializePresets(presets)
         fun deserializeList(raw: String): List<BoardPreset> = BoardCodec.deserializePresets(raw)
+    }
+}
+
+object BoardWifiQr {
+    enum class Security(val label: String, val code: String) {
+        WPA("WPA / WPA2", "WPA"),
+        WEP("WEP", "WEP"),
+        OPEN("Open", "nopass"),
+        ;
+
+        companion object {
+            fun fromCode(raw: String?): Security = when (raw?.uppercase(Locale.US)) {
+                "WEP" -> WEP
+                "NOPASS", "" -> OPEN
+                else -> WPA
+            }
+        }
+    }
+
+    private fun escape(value: String): String = buildString(value.length) {
+        value.forEach { ch ->
+            if (ch == '\\' || ch == ';' || ch == ',' || ch == ':' || ch == '"') append('\\')
+            append(ch)
+        }
+    }
+
+    private fun unescape(value: String): String = buildString(value.length) {
+        var i = 0
+        while (i < value.length) {
+            if (value[i] == '\\' && i + 1 < value.length) {
+                append(value[i + 1])
+                i += 2
+            } else {
+                append(value[i])
+                i++
+            }
+        }
+    }
+
+    fun encodePayload(ssid: String, password: String, security: Security): String {
+        val cleanSsid = escape(ssid.trim())
+        val cleanPass = if (security == Security.OPEN) "" else escape(password)
+        return if (security == Security.OPEN) {
+            "WIFI:T:nopass;S:$cleanSsid;;"
+        } else {
+            "WIFI:T:${security.code};S:$cleanSsid;P:$cleanPass;;"
+        }
+    }
+
+    fun parsePayload(raw: String): Triple<String, String, Security>? {
+        if (!raw.startsWith("WIFI:", ignoreCase = true)) return null
+        val body = raw.substring(5)
+        val tokens = mutableMapOf<String, String>()
+        val cur = StringBuilder()
+        var escaped = false
+        for (ch in body) {
+            if (escaped) {
+                cur.append('\\').append(ch)
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else if (ch == ';') {
+                val part = cur.toString()
+                val idx = part.indexOf(':')
+                if (idx > 0) {
+                    tokens[part.substring(0, idx).uppercase(Locale.US)] = unescape(part.substring(idx + 1))
+                }
+                cur.clear()
+            } else {
+                cur.append(ch)
+            }
+        }
+        val ssid = tokens["S"].orEmpty()
+        val pass = tokens["P"].orEmpty()
+        val sec = Security.fromCode(tokens["T"])
+        return Triple(ssid, pass, sec)
     }
 }

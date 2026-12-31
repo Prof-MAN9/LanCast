@@ -75,6 +75,7 @@ internal object BoardCodec {
         put("timerRunning", cfg.timerRunning)
         put("timerPausedRemainingSec", cfg.timerPausedRemainingSec)
         put("showClockCorner", cfg.showClockCorner)
+        put("zoomScale", cfg.zoomScale.coerceIn(0.5f, 2.5f).toDouble())
     }
 
     private fun elementToJson(el: BoardElement): JSONObject = JSONObject().apply {
@@ -126,6 +127,14 @@ internal object BoardCodec {
                 put("qrMatrix", el.qrMatrix)
                 put("qrSize", el.qrSize)
             }
+            if (el.widgetKind == BoardWidgetKind.EMBED_LINK) {
+                put("embedUrl", el.embedUrl)
+                put("embedLabel", el.embedLabel)
+                put("showEmbedChrome", el.showEmbedChrome)
+            }
+            if (el.widgetKind == BoardWidgetKind.PROGRESS) {
+                put("progressPct", el.progressPct.coerceIn(0, 100))
+            }
         }
         put("animation", el.animation.name)
         put("openAnimation", el.openAnimation.name)
@@ -165,6 +174,7 @@ internal object BoardCodec {
                 timerStartEpochMs = obj.optLong("timerStartEpochMs", 0L),
                 timerRunning = obj.optBoolean("timerRunning", false),
                 timerPausedRemainingSec = obj.optInt("timerPausedRemainingSec", 0).coerceAtLeast(0),
+                zoomScale = obj.optDouble("zoomScale", 1.0).toFloat().coerceIn(0.5f, 2.5f),
             )
         }
 
@@ -230,6 +240,7 @@ internal object BoardCodec {
             timerRunning = obj.optBoolean("timerRunning", false),
             timerPausedRemainingSec = obj.optInt("timerPausedRemainingSec", 0).coerceAtLeast(0),
             showClockCorner = obj.optBoolean("showClockCorner", false),
+            zoomScale = obj.optDouble("zoomScale", 1.0).toFloat().coerceIn(0.5f, 2.5f),
         )
     }
 
@@ -293,6 +304,10 @@ internal object BoardCodec {
             qrPayload = qrPayload,
             qrMatrix = qrMatrix,
             qrSize = qrSize,
+            embedUrl = o.optString("embedUrl", ""),
+            embedLabel = o.optString("embedLabel", ""),
+            showEmbedChrome = o.optBoolean("showEmbedChrome", true),
+            progressPct = o.optInt("progressPct", 65).coerceIn(0, 100),
             animation = legacyAnim,
             openAnimation = openAnim,
             loopTextAnimation = loopAnim,

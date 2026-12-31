@@ -111,6 +111,13 @@ class ScreenCaptureService : Service() {
             sharedServer?.webRtcEngine?.apply {
                 updateBitrateCap(newConfig.bitrateMbps)
                 updateFrameRateCap(newConfig.frameRate.fps)
+                updateAudioOptions(
+                    systemAudio = newConfig.systemAudioEnabled,
+                    micAudio = newConfig.micEnabled,
+                    stereo = newConfig.audioQuality.channels == 2,
+                    systemMuted = newConfig.systemMuted,
+                    micMuted = newConfig.micMuted,
+                )
             }
         }
 
@@ -369,6 +376,19 @@ class ScreenCaptureService : Service() {
             dm?.registerDisplayListener(listener, captureHandler)
             displayListener = listener
 
+            val cfgNow = _config.value
+            sharedServer?.webRtcEngine?.apply {
+                updateBitrateCap(cfgNow.bitrateMbps)
+                updateFrameRateCap(cfgNow.frameRate.fps)
+                attachMediaProjection(
+                    projection = projection,
+                    systemAudio = cfgNow.systemAudioEnabled,
+                    micAudio = cfgNow.micEnabled,
+                    stereo = cfgNow.audioQuality.channels == 2,
+                    systemMuted = cfgNow.systemMuted,
+                    micMuted = cfgNow.micMuted,
+                )
+            }
             startReliableAudioEngine(projection)
             sharedServer?.logEvent("OK", "CAPTURE", "Screen capture started (${width}x$height)")
         } catch (e: Exception) {
@@ -620,7 +640,14 @@ class ScreenCaptureService : Service() {
         val micRing = PcmRingBuffer(48000 * 2)
         val activePresetRef = java.util.concurrent.atomic.AtomicReference(_config.value.audioQuality)
 
-        // Independent System Playback reader thread — never blocks mic or mixer!
+        sharedServer?.webRtcEngine?.onSystemAudioSamples = { samples, _, ch ->
+            if (sessionRunning.get() && isCapturing.get()) {
+                sysAudioActive = true
+                sysRing.write(samples, samples.size, ch)
+            }
+        }
+
+        // Independent System Playback reader thread — yields automatically when WebRTC internal audio is active
         sysReaderThread = Thread({
             var record: AudioRecord? = null
             var recCh = 2
@@ -633,11 +660,16 @@ class ScreenCaptureService : Service() {
                 while (sessionRunning.get() && isCapturing.get() && !Thread.currentThread().isInterrupted) {
                     val cfg = _config.value
                     val preset = cfg.audioQuality
-                    if (!cfg.systemAudioEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    val rtcSysActive = sharedServer?.webRtcEngine?.isSystemAudioCaptureActive() == true
+                    if (!cfg.systemAudioEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || rtcSysActive) {
                         safeReleaseAudioRecord(record)
                         record = null
-                        sysAudioActive = false
-                        sysRing.clear()
+                        if (!rtcSysActive) {
+                            sysAudioActive = false
+                            sysRing.clear()
+                        } else {
+                            sysAudioActive = true
+                        }
                         Thread.sleep(150L)
                         continue
                     }
@@ -1055,7 +1087,18 @@ class ScreenCaptureService : Service() {
         activeCaptureWidth = 0
         activeCaptureHeight = 0
         activeCaptureDensity = 0
-        sharedServer?.webRtcEngine?.closeAllPeers()
+        sharedServer?.webRtcEngine?.apply {
+            onSystemAudioSamples = null
+            attachMediaProjection(
+                projection = null,
+                systemAudio = _config.value.systemAudioEnabled,
+                micAudio = _config.value.micEnabled,
+                stereo = _config.value.audioQuality.channels == 2,
+                systemMuted = _config.value.systemMuted,
+                micMuted = _config.value.micMuted,
+            )
+            closeAllPeers()
+        }
         listOf(mixerThread, sysReaderThread, micReaderThread).forEach {
             try {
                 it?.interrupt()

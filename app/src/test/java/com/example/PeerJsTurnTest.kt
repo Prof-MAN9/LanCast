@@ -1,0 +1,164 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.webrtc.PeerJsSignalingClient
+import com.example.webrtc.TurnCredentialProvider
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PeerJsTurnTest {
+
+    @Test
+    fun turnCredentialProvider_decodesObfuscatedUrlAndParsesIceServers() {
+        val url = TurnCredentialProvider.buildRequestUrl()
+        assertTrue(url.startsWith("https://"))
+        assertTrue(url.contains(".metered.live/api/v1/turn/credentials?apiKey="))
+        assertEquals(60 + 49, url.length)
+
+        val fallback = TurnCredentialProvider.fallbackIceServers()
+        assertEquals(1, fallback.size)
+        assertTrue(fallback[0].urls.contains("stun:stun.l.google.com:19302"))
+
+        val sampleMeteredJson = """
+            [
+              {"urls": "turn:standard.relay.metered.ca:80", "username": "u1", "credential": "p1"},
+              {"urls": ["turns:standard.relay.metered.ca:443?transport=tcp"], "username": "u2", "credential": "p2"}
+            ]
+        """.trimIndent()
+        val parsed = TurnCredentialProvider.parseIceServersJson(sampleMeteredJson)
+        // Automatically prepends fallback STUN when array only returned TURN servers
+        assertEquals(3, parsed.size)
+        assertTrue(parsed[0].urls.contains(TurnCredentialProvider.FALLBACK_STUN_URL))
+        assertEquals("u1", parsed[1].username)
+        assertEquals("p1", parsed[1].password)
+        assertTrue(parsed[2].urls[0].contains(":443?transport=tcp"))
+
+        assertTrue(TurnCredentialProvider.parseIceServersJson("").isEmpty())
+        assertTrue(TurnCredentialProvider.parseIceServersJson("not json").isEmpty())
+    }
+
+    @Test
+    fun peerJsSignalingClient_formatsIdsAndParsesSignalingMessages() {
+        assertEquals("0.peerjs.com", PeerJsSignalingClient.BROKER_HOST)
+        assertEquals(443, PeerJsSignalingClient.BROKER_PORT)
+        assertEquals("/", PeerJsSignalingClient.BROKER_PATH)
+        assertTrue(PeerJsSignalingClient.BROKER_SECURE)
+        assertEquals("profman9cast-", PeerJsSignalingClient.PEER_PREFIX)
+
+        val code = PeerJsSignalingClient.generateSixDigitCode()
+        assertEquals(6, code.length)
+        assertTrue(code.all { it.isDigit() })
+
+        assertEquals("profman9cast-849201", PeerJsSignalingClient.peerIdForCode("849 201"))
+        assertEquals("profman9cast-849201", PeerJsSignalingClient.peerIdForCode("profman9cast-849201"))
+        assertNull(PeerJsSignalingClient.peerIdForCode("123"))
+
+        val wsUrl = PeerJsSignalingClient.buildWebSocketUrl("profman9cast-849201", "tok99")
+        assertEquals("wss://0.peerjs.com/peerjs?key=peerjs&id=profman9cast-849201&token=tok99", wsUrl)
+
+        var openedId = ""
+        var offerSrc = ""
+        var offerSdp = ""
+        var offerRole = ""
+        var answerSdp = ""
+        var candStr = ""
+        var candMid = ""
+        var candIdx = -1
+        var errorType = ""
+
+        val client = PeerJsSignalingClient(object : PeerJsSignalingClient.Listener {
+            override fun onOpen(peerId: String) { openedId = peerId }
+            override fun onOffer(srcPeerId: String, connectionId: String, mediaType: String, sdp: String, metadata: JSONObject?) {
+                offerSrc = srcPeerId
+                offerSdp = sdp
+                offerRole = metadata?.optString("role").orEmpty()
+            }
+            override fun onAnswer(srcPeerId: String, connectionId: String, sdp: String) { answerSdp = sdp }
+            override fun onCandidate(srcPeerId: String, connectionId: String, candidate: String, sdpMid: String, sdpMLineIndex: Int) {
+                candStr = candidate
+                candMid = sdpMid
+                candIdx = sdpMLineIndex
+            }
+            override fun onPeerGone(srcPeerId: String, reason: String) {}
+            override fun onError(type: String, message: String) { errorType = type }
+            override fun onDisconnected(code: Int, reason: String) {}
+        })
+
+        client.handleRawMessage("""{"type":"OPEN"}""")
+        assertTrue(client.isOpen)
+        assertEquals("", openedId)
+
+        client.handleRawMessage("""
+            {
+              "type":"OFFER",
+              "src":"profman9cast-web123",
+              "payload":{
+                "type":"media",
+                "connectionId":"mc_1",
+                "sdp":{"type":"offer","sdp":"v=0-offer"},
+                "metadata":{"role":"viewer"}
+              }
+            }
+        """.trimIndent())
+        assertEquals("profman9cast-web123", offerSrc)
+        assertEquals("v=0-offer", offerSdp)
+        assertEquals("viewer", offerRole)
+
+        client.handleRawMessage("""
+            {
+              "type":"ANSWER",
+              "src":"profman9cast-849201",
+              "payload":{"connectionId":"mc_1","sdp":{"type":"answer","sdp":"v=0-answer"}}
+            }
+        """.trimIndent())
+        assertEquals("v=0-answer", answerSdp)
+
+        client.handleRawMessage("""
+            {
+              "type":"CANDIDATE",
+              "src":"profman9cast-849201",
+              "payload":{"connectionId":"mc_1","candidate":{"candidate":"candidate:1 1 udp 21222 1.2.3.4 5000 typ host","sdpMid":"0","sdpMLineIndex":1}}
+            }
+        """.trimIndent())
+        assertEquals("candidate:1 1 udp 21222 1.2.3.4 5000 typ host", candStr)
+        assertEquals("0", candMid)
+        assertEquals(1, candIdx)
+
+        client.handleRawMessage("""{"type":"PEER-UNAVAILABLE","payload":{"msg":"Could not connect to peer"}}""")
+        assertEquals("PEER-UNAVAILABLE", errorType)
+        client.release()
+    }
+
+    @Test
+    fun netlifyReceiver_configuresPeerJsTurnAutoplayAndObfuscatedKey() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val html = ctx.assets.open("netlify_receiver.html").bufferedReader().use { it.readText() }
+
+        assertTrue(html.contains("peerjs@1.5.4"))
+        assertTrue(html.contains("host: '0.peerjs.com'"))
+        assertTrue(html.contains("port: 443"))
+        assertTrue(html.contains("profman9cast-"))
+        assertTrue(html.contains("iceTransportPolicy: 'all'"))
+        assertTrue(html.contains("stun:stun.l.google.com:19302"))
+        assertTrue(html.contains("Waiting for device..."))
+        assertTrue(html.contains("Connecting via P2P/Relay..."))
+        assertTrue(html.contains("<video id=\"rtcVideo\" playsinline autoplay></video>"))
+        assertTrue(html.contains("Click to Unmute Audio"))
+        assertTrue(html.contains("rtcVideo.muted = false"))
+        assertTrue(html.contains("rtcVideo.muted = true"))
+
+        // Verify Metered API key & domain are obfuscated (never plain-text in HTML/JS)
+        assertFalse(html.contains("metered.live"))
+        assertFalse(html.contains("vtImC4_V5QlM"))
+    }
+}

@@ -116,6 +116,8 @@ class LocalMediaStore(private val context: Context) {
                 "webp" -> return "image/webp"
                 "gif" -> return "image/gif"
                 "pdf" -> return "application/pdf"
+                "ppt" -> return "application/vnd.ms-powerpoint"
+                "pptx" -> return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
                 "txt", "md" -> return "text/plain; charset=utf-8"
                 "html", "htm" -> return "text/html; charset=utf-8"
             }
@@ -137,6 +139,7 @@ class LocalMediaStore(private val context: Context) {
             lower.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp") -> CastMediaKind.IMAGE
             lower.startsWith("audio/") || ext in setOf("mp3", "m4a", "wav", "flac", "ogg", "aac", "opus") -> CastMediaKind.AUDIO
             lower == "application/pdf" || ext == "pdf" -> CastMediaKind.PDF
+            lower.contains("powerpoint") || lower.contains("presentation") || ext in setOf("ppt", "pptx") -> CastMediaKind.PDF
             lower.startsWith("text/") || ext in setOf("txt", "md", "html", "htm") -> CastMediaKind.PDF
             else -> CastMediaKind.VIDEO
         }

@@ -24,9 +24,10 @@
 # Keep foreground service entry point
 -keep class com.example.service.ScreenCaptureService { *; }
 
-# Keep WebRTC classes invoked from native libjingle
+# Keep WebRTC classes invoked from native libjingle and reflection playback capture
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
+-keep class com.example.webrtc.** { *; }
 
 # Keep embedded yt-dlp wrapper, common helpers, Apache Commons, Jackson & py4j cleanly
 # (Prevents R8 NoClassDefFoundError/obfuscated failures like "Init failed: v90" in release builds)

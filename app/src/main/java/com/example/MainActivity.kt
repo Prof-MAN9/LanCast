@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -56,10 +58,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppMode
 import com.example.model.BroadcastUiState
+import com.example.ui.components.ExtractionOverlayDialog
 import com.example.ui.components.ManualTvDialog
 import com.example.ui.components.QrPairingModal
 import com.example.ui.components.QuickHelpModal
@@ -69,6 +86,10 @@ import com.example.ui.screens.ScreenStreamScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LanCastTheme
 import com.example.viewmodel.LanCastViewModel
+import org.webrtc.EglBase
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +99,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) {
+            handleIncomingShareIntent(intent)
+        }
         setContent {
             val systemDark = isSystemInDarkTheme()
             var isDarkTheme by rememberSaveable { mutableStateOf(systemDark) }
@@ -89,6 +113,20 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_SEND) return
+        if (incoming.type?.startsWith("text/") != true) return
+        val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        incoming.removeExtra(Intent.EXTRA_TEXT)
+        viewModel.handleSharedText(sharedText)
     }
 
     override fun onResume() {
@@ -106,6 +144,7 @@ private fun LanCastApp(
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val incomingVideoTrack by viewModel.incomingRemoteVideoTrack.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showHelpModal by rememberSaveable { mutableStateOf(false) }
 
@@ -133,12 +172,29 @@ private fun LanCastApp(
         }
     }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) {
+    val launchNotificationThenProjection: () -> Unit = {
         val projMgr = context.getSystemService(MediaProjectionManager::class.java)
         if (projMgr != null) {
             mediaProjectionLauncher.launch(projMgr.createScreenCaptureIntent())
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        launchNotificationThenProjection()
+    }
+
+    val audioForMirrorLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.setMicPermissionResult(granted)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            launchNotificationThenProjection()
         }
     }
 
@@ -149,15 +205,20 @@ private fun LanCastApp(
     }
 
     val requestStartMirror: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        val wantsAudio = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && state.mirrorConfig.systemAudioEnabled) ||
+            state.mirrorConfig.micEnabled
+        val hasAudioPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (wantsAudio && !hasAudioPerm) {
+            audioForMirrorLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            val projMgr = context.getSystemService(MediaProjectionManager::class.java)
-            if (projMgr != null) {
-                mediaProjectionLauncher.launch(projMgr.createScreenCaptureIntent())
-            }
+            launchNotificationThenProjection()
         }
     }
 
@@ -320,6 +381,35 @@ private fun LanCastApp(
             onOpenQr = { viewModel.setShowQrModal(true) },
         )
     }
+
+    if (state.extractionOverlayVisible) {
+        ExtractionOverlayDialog(
+            nonce = state.extractionNonce,
+            targetUrl = state.extractionTargetUrl,
+            stageText = state.extractionStageText,
+            isDirectUrl = state.extractionIsDirectUrl,
+            isCompleted = state.extractionCompleted,
+            extractedMedia = state.extractedMedia,
+            activeStreamMode = state.castStreamMode,
+            cookieCount = state.extractionCookieCount,
+            hitsCount = state.extractionHitsCount,
+            onHarvestReady = { nonce, payload -> viewModel.submitWebViewHarvest(nonce, payload) },
+            onStageUpdate = { text -> viewModel.updateExtractionStage(text) },
+            onPlayInMode = { mode -> viewModel.playExtractedInMode(mode) },
+            onCancel = { viewModel.cancelExtraction() },
+        )
+    }
+
+    val activeTrack = incomingVideoTrack
+    if (activeTrack != null) {
+        CloudIncomingVideoModal(
+            videoTrack = activeTrack,
+            eglContext = viewModel.server.webRtcEngine.getEglContext(),
+            remotePeerLabel = state.cloudCast.activeRemotePeerId ?: "Remote Peer",
+            routeLabel = state.cloudCast.routeLabel,
+            onDisconnect = { viewModel.disconnectCloudCast() },
+        )
+    }
 }
 
 @Composable
@@ -381,11 +471,20 @@ private fun ActiveModeContent(
                 onMicGainChange = { viewModel.setMicGain(it) },
                 onToggleSystemMute = { viewModel.toggleSystemMute() },
                 onToggleMicMute = { viewModel.toggleMicMute() },
+                onCloudTargetCodeChange = { viewModel.updateCloudTargetCode(it) },
+                onCastToCloudCode = { code ->
+                    val started = viewModel.castToCloudCode(code)
+                    if (!started) onStartMirror()
+                },
+                onDisconnectCloudCast = { viewModel.disconnectCloudCast() },
+                onRegenerateCloudCode = { viewModel.regenerateCloudCode() },
+                onReconnectCloudHost = { viewModel.reconnectCloudHost() },
             )
             AppMode.CASTOR -> CastorScreen(
                 state = state,
                 onUrlChange = { viewModel.updateUrlInput(it) },
                 onExtract = { viewModel.extractStream(it) },
+                onRetryCookieless = { viewModel.extractStream(overrideUrl = it, skipBrowserCookies = true) },
                 onSelectCandidate = { viewModel.selectCandidate(it) },
                 onToggleProxy = { viewModel.toggleProxyMode() },
                 onClearExtracted = { viewModel.clearExtractedMedia() },
@@ -416,10 +515,6 @@ private fun ActiveModeContent(
                 onDuplicateBoardPreset = { viewModel.duplicateBoardPreset(it) },
                 onDeleteBoardPreset = { viewModel.deleteBoardPreset(it) },
                 onAdjustBoardTimer = { viewModel.adjustActiveBoardTimer(it) },
-                onAddBoardSlide = { name, cfg -> viewModel.addBoardToSlideQueue(name, cfg) },
-                onRemoveBoardSlide = { viewModel.removeBoardSlide(it) },
-                onMoveBoardSlide = { idx, delta -> viewModel.moveBoardSlide(idx, delta) },
-                onPlayBoardSlideAt = { viewModel.playBoardSlideAt(it) },
                 resolveLocalBoardBgUrl = { viewModel.resolveLocalBoardImageUrl(it) },
                 onMessage = { viewModel.showMessage(it) },
                 onEnqueueExtracted = { viewModel.enqueueCurrentExtractedMedia() },
@@ -463,6 +558,107 @@ private fun ActiveModeContent(
                 onUpdateYtDlpNow = { viewModel.checkYtDlpUpdateNow() },
                 onMessage = { viewModel.showMessage(it) },
             )
+        }
+    }
+}
+
+@Composable
+private fun CloudIncomingVideoModal(
+    videoTrack: VideoTrack,
+    eglContext: EglBase.Context?,
+    remotePeerLabel: String,
+    routeLabel: String,
+    onDisconnect: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Dialog(
+        onDismissRequest = onDisconnect,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = cs.background,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Receiving Cloud Stream",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onBackground,
+                        )
+                        Text(
+                            text = "$remotePeerLabel · $routeLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.primary,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onDisconnect,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = cs.errorContainer,
+                            contentColor = cs.onErrorContainer,
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("close_incoming_cloud_stream"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close incoming stream",
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text("Close", modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+
+                val rendererRef = remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+                DisposableEffect(videoTrack, eglContext) {
+                    onDispose {
+                        val r = rendererRef.value
+                        if (r != null) {
+                            runCatching { videoTrack.removeSink(r) }
+                            runCatching { r.release() }
+                            rendererRef.value = null
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cs.surfaceContainerLowest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceViewRenderer(ctx).apply {
+                                if (eglContext != null) {
+                                    init(eglContext, null)
+                                }
+                                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                                setEnableHardwareScaler(true)
+                                videoTrack.addSink(this)
+                                rendererRef.value = this
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
     }
 }

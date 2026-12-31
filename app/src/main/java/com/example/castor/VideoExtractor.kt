@@ -108,6 +108,7 @@ class VideoExtractor(appContext: Context? = null) {
         rawInput: String,
         localBaseUrl: String,
         forceRefresh: Boolean = false,
+        browserContext: BrowserExtractionContext? = null,
     ): Result<ExtractedMedia> =
         withContext(Dispatchers.IO) {
             val trimmed = rawInput.trim()
@@ -122,12 +123,20 @@ class VideoExtractor(appContext: Context? = null) {
                 parsed.url
             }
 
+            val hasBrowserContext = browserContext != null && (
+                !browserContext.cookieHeader.isNullOrBlank() ||
+                    browserContext.scriptCandidates.isNotEmpty() ||
+                    browserContext.networkCandidates.isNotEmpty()
+                )
+
             val cKey = cacheKey(normalizedUrl, parsed.explicitReferer, parsed.explicitUserAgent)
             if (!forceRefresh) {
                 val cached = extractionCache[cKey]
                 if (cached != null) {
                     val ageMs = System.currentTimeMillis() - cached.storedAtMs
-                    if (ageMs < CACHE_TTL_MS) {
+                    val cachedBestH = cached.media.candidates.maxOfOrNull { it.height } ?: 0
+                    val shouldBypassLowResCache = hasBrowserContext && cachedBestH in 1..480
+                    if (ageMs < CACHE_TTL_MS && !shouldBypassLowResCache) {
                         com.example.util.DiagnosticLogger.logApp(
                             "INFO",
                             "EXTRACT",
@@ -141,26 +150,32 @@ class VideoExtractor(appContext: Context? = null) {
             }
 
             try {
-                val detectedUa = parsed.explicitUserAgent ?: guessUserAgentForUrl(normalizedUrl)
-                val effectiveRef = parsed.explicitReferer
+                val detectedUa = parsed.explicitUserAgent
+                    ?: browserContext?.userAgent?.takeIf { it.isNotBlank() }
+                    ?: guessUserAgentForUrl(normalizedUrl)
+                val effectiveRef = parsed.explicitReferer ?: browserContext?.refererUrl?.takeIf { it.isNotBlank() }
+                val cookieHeader = browserContext?.cookieHeader?.takeIf { it.isNotBlank() }
 
-                if (looksLikeDirectMediaUrl(normalizedUrl)) {
+                val cleanedUrl = WebViewCookieHarvester.stripByteRangeParams(normalizedUrl)
+                if (looksLikeDirectMediaUrl(cleanedUrl)) {
                     val directMedia = probeDirectStream(
-                        url = normalizedUrl,
+                        url = cleanedUrl,
                         localBaseUrl = localBaseUrl,
                         explicitReferer = effectiveRef,
                         userAgent = detectedUa,
+                        cookieHeader = cookieHeader,
                     )
                     storeInCache(cKey, directMedia)
                     return@withContext Result.success(directMedia)
                 }
 
-                // Try embedded yt-dlp first for YouTube, Shorts, Vimeo, TikTok, Reddit, Twitch, X, etc.
+                // Try embedded yt-dlp first (single-pass JSON + cookies + script/network candidate fusion)
                 var ytDlpError: Throwable? = null
                 if (ytDlpExtractor != null) {
                     val ytResult = ytDlpExtractor.extract(
                         sourceUrl = normalizedUrl,
                         localBaseUrl = localBaseUrl,
+                        browserContext = browserContext,
                         buildProxyUrl = ::buildProxyUrl,
                     )
                     if (ytResult.isSuccess) {
@@ -170,6 +185,10 @@ class VideoExtractor(appContext: Context? = null) {
                     ytDlpError = ytResult.exceptionOrNull()
                     if (ytDlpError is kotlinx.coroutines.CancellationException) {
                         throw ytDlpError
+                    }
+                    tryBrowserCandidateFallback(normalizedUrl, localBaseUrl, browserContext)?.let { fallbackMedia ->
+                        storeInCache(cKey, fallbackMedia)
+                        return@withContext Result.success(fallbackMedia)
                     }
                     if (YouTubeClientHeaders.isYouTubeWebPage(normalizedUrl)) {
                         return@withContext Result.failure(
@@ -181,10 +200,16 @@ class VideoExtractor(appContext: Context? = null) {
                         "EXTRACT",
                         "yt-dlp missed $normalizedUrl (${ytDlpError?.message ?: "no formats"}); trying HTML scraper fallback",
                     )
-                } else if (YouTubeClientHeaders.isYouTubeWebPage(normalizedUrl)) {
-                    return@withContext Result.failure(
-                        IllegalArgumentException("yt-dlp is not initialized in this context."),
-                    )
+                } else {
+                    tryBrowserCandidateFallback(normalizedUrl, localBaseUrl, browserContext)?.let { fallbackMedia ->
+                        storeInCache(cKey, fallbackMedia)
+                        return@withContext Result.success(fallbackMedia)
+                    }
+                    if (YouTubeClientHeaders.isYouTubeWebPage(normalizedUrl)) {
+                        return@withContext Result.failure(
+                            IllegalArgumentException("yt-dlp is not initialized in this context."),
+                        )
+                    }
                 }
 
                 val reqBuilder = Request.Builder()
@@ -194,6 +219,7 @@ class VideoExtractor(appContext: Context? = null) {
                     .header("Accept-Encoding", "identity")
                     .header("Range", "bytes=0-1572863")
                 if (!effectiveRef.isNullOrBlank()) reqBuilder.header("Referer", effectiveRef)
+                if (!cookieHeader.isNullOrBlank()) reqBuilder.header("Cookie", cookieHeader)
 
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful && resp.code != 206) {
@@ -218,18 +244,21 @@ class VideoExtractor(appContext: Context? = null) {
                         val fmt = detectFormat(finalUrl, contentType.ifBlank { mimeFromQuery.orEmpty() })
                         val isHls = fmt == "HLS"
                         val normalizedCt = normalizeMimeType(finalUrl, contentType, isHls)
+                        val headers = WebViewCookieHarvester.buildHeadersMap(finalUrl, effectiveRef, detectedUa, cookieHeader)
                         val directMedia = ExtractedMedia(
                             sourceUrl = normalizedUrl,
                             streamUrl = finalUrl,
-                            proxyUrl = buildProxyUrl(localBaseUrl, finalUrl, effectiveRef, detectedUa),
-                            title = guessTitleFromUrl(finalUrl),
+                            proxyUrl = buildProxyUrl(localBaseUrl, finalUrl, effectiveRef, detectedUa, headers),
+                            title = browserContext?.capturedTitle?.takeIf { it.isNotBlank() } ?: guessTitleFromUrl(finalUrl),
                             format = fmt,
                             contentType = normalizedCt,
                             isHls = isHls,
                             useProxy = true,
                             refererUrl = effectiveRef,
                             userAgent = detectedUa,
+                            httpHeaders = headers,
                             sizeBytes = size,
+                            thumbnailUrl = browserContext?.capturedThumbnail,
                             candidates = listOf(
                                 StreamCandidate(
                                     url = finalUrl,
@@ -238,8 +267,10 @@ class VideoExtractor(appContext: Context? = null) {
                                     isHls = isHls,
                                     refererUrl = effectiveRef,
                                     userAgent = detectedUa,
+                                    httpHeaders = headers,
                                 ),
                             ),
+                            extractionSource = "Direct URL",
                         )
                         storeInCache(cKey, directMedia)
                         return@withContext Result.success(directMedia)
@@ -262,17 +293,27 @@ class VideoExtractor(appContext: Context? = null) {
                         return@withContext Result.failure(IllegalStateException("Page returned empty content."))
                     }
 
-                    val title = extractMetaOrTitle(html) ?: guessTitleFromUrl(finalUrl)
-                    val thumb = extractMetaContent(html, "og:image")
-                        ?.let { resolveSafe(finalUrl, it) }
+                    val title = browserContext?.capturedTitle?.takeIf { it.isNotBlank() }
+                        ?: extractMetaOrTitle(html)
+                        ?: guessTitleFromUrl(finalUrl)
+                    val thumb = browserContext?.capturedThumbnail?.takeIf { it.startsWith("http", true) }
+                        ?: extractMetaContent(html, "og:image")?.let { resolveSafe(finalUrl, it) }
 
                     val foundUrls = linkedSetOf<String>()
-                    // 1) Open Graph / Twitter video meta tags
+                    // 1) Open Graph / Twitter / Schema.org video meta tags
                     listOf("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream").forEach { prop ->
                         extractMetaContent(html, prop)?.let { resolveSafe(finalUrl, it) }?.let { foundUrls.add(it) }
                     }
-                    // 2) HTML <video src> and <source src>
-                    Regex("""<(?:video|source)[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    Regex("""<meta[^>]+itemprop=["']contentUrl["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                        .findAll(html).forEach { m ->
+                            resolveSafe(finalUrl, decodeHtml(m.groupValues[1]))?.let { foundUrls.add(it) }
+                        }
+                    // 2) HTML <video src>, <source src>, and common data-* stream attributes
+                    Regex("""<(?:video|source)[^>]+(?:src|data-src|data-hls|data-mp4|data-video|data-stream)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                        .findAll(html).forEach { m ->
+                            resolveSafe(finalUrl, decodeHtml(m.groupValues[1]))?.let { foundUrls.add(it) }
+                        }
+                    Regex("""(?:data-hls|data-mp4|data-video-url)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
                         .findAll(html).forEach { m ->
                             resolveSafe(finalUrl, decodeHtml(m.groupValues[1]))?.let { foundUrls.add(it) }
                         }
@@ -290,6 +331,7 @@ class VideoExtractor(appContext: Context? = null) {
 
                     val deduped = linkedMapOf<String, String>()
                     foundUrls
+                        .map { WebViewCookieHarvester.stripByteRangeParams(it) }
                         .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
                         .filterNot {
                             val lower = it.lowercase(Locale.US)
@@ -312,14 +354,18 @@ class VideoExtractor(appContext: Context? = null) {
                     val candidates = deduped.values.take(8).mapIndexed { index, url ->
                         val fmt = detectFormat(url, "")
                         val hls = fmt == "HLS"
-                        val candUa = parsed.explicitUserAgent ?: guessUserAgentForUrl(url)
+                        val candUa = parsed.explicitUserAgent
+                            ?: browserContext?.userAgent?.takeIf { it.isNotBlank() }
+                            ?: guessUserAgentForUrl(url)
+                        val hdrs = WebViewCookieHarvester.buildHeadersMap(url, pageRef, candUa, cookieHeader)
                         StreamCandidate(
                             url = url,
                             label = "Stream ${index + 1} · $fmt",
                             format = fmt,
                             isHls = hls,
-                            refererUrl = pageRef,
+                            refererUrl = ProxyHeaderStore.headerIgnoreCase(hdrs, "Referer") ?: pageRef,
                             userAgent = candUa,
+                            httpHeaders = hdrs,
                         )
                     }.sortedBy { cand ->
                         when (cand.format) {
@@ -337,16 +383,18 @@ class VideoExtractor(appContext: Context? = null) {
                     val extracted = ExtractedMedia(
                         sourceUrl = normalizedUrl,
                         streamUrl = best.url,
-                        proxyUrl = buildProxyUrl(localBaseUrl, best.url, pageRef, bestUa),
+                        proxyUrl = buildProxyUrl(localBaseUrl, best.url, best.refererUrl, bestUa, best.httpHeaders),
                         title = title,
                         format = best.format,
                         contentType = normalizeMimeType(best.url, "", best.isHls),
                         isHls = best.isHls,
                         useProxy = true,
-                        refererUrl = pageRef,
+                        refererUrl = best.refererUrl,
                         userAgent = bestUa,
+                        httpHeaders = best.httpHeaders,
                         thumbnailUrl = thumb,
                         candidates = candidates,
+                        extractionSource = if (!cookieHeader.isNullOrBlank()) "HTML scraper + cookies" else "HTML scraper",
                     )
                     storeInCache(cKey, extracted)
                     Result.success(extracted)
@@ -358,11 +406,88 @@ class VideoExtractor(appContext: Context? = null) {
             }
         }
 
+    private fun tryBrowserCandidateFallback(
+        sourceUrl: String,
+        localBaseUrl: String,
+        browserContext: BrowserExtractionContext?,
+    ): ExtractedMedia? {
+        if (browserContext == null) return null
+        val fallbackCands = (browserContext.scriptCandidates + browserContext.networkCandidates)
+            .distinctBy { it.url }
+        if (fallbackCands.isEmpty()) return null
+        return buildMediaFromBrowserCandidates(
+            sourceUrl = sourceUrl,
+            localBaseUrl = localBaseUrl,
+            browserContext = browserContext,
+            candidates = fallbackCands,
+        )
+    }
+
+    private fun buildMediaFromBrowserCandidates(
+        sourceUrl: String,
+        localBaseUrl: String,
+        browserContext: BrowserExtractionContext,
+        candidates: List<StreamCandidate>,
+    ): ExtractedMedia {
+        val sorted = candidates.sortedByDescending { cand ->
+            val h = if (cand.height > 0) cand.height else if (cand.isHls) 720 else 360
+            when {
+                cand.hasAudio && cand.audioUrl == null && !cand.isHls && h >= 720 -> 320_000 + h * 100
+                cand.isHls && h >= 720 -> 280_000 + h * 100
+                cand.hasAudio && h >= 720 -> 240_000 + h * 100
+                cand.hasAudio && cand.audioUrl == null && !cand.isHls -> 160_000 + h * 100
+                cand.isHls -> 140_000 + h * 100
+                cand.hasAudio -> 100_000 + h * 100
+                else -> 10_000 + h * 10
+            }
+        }
+        val best = sorted.first()
+        val bestHeaders = best.httpHeaders.ifEmpty {
+            WebViewCookieHarvester.buildHeadersMap(
+                best.url,
+                best.refererUrl ?: browserContext.refererUrl,
+                best.userAgent ?: browserContext.userAgent,
+                browserContext.cookieHeader,
+            )
+        }
+        val bestRef = ProxyHeaderStore.headerIgnoreCase(bestHeaders, "Referer") ?: best.refererUrl
+        val bestUa = ProxyHeaderStore.headerIgnoreCase(bestHeaders, "User-Agent") ?: best.userAgent ?: browserContext.userAgent
+        val audioProxy = best.audioUrl?.let { aUrl ->
+            buildProxyUrl(
+                localBaseUrl,
+                aUrl,
+                ProxyHeaderStore.headerIgnoreCase(best.audioHeaders, "Referer") ?: bestRef,
+                ProxyHeaderStore.headerIgnoreCase(best.audioHeaders, "User-Agent") ?: bestUa,
+                best.audioHeaders.ifEmpty { bestHeaders },
+            )
+        }
+        return ExtractedMedia(
+            sourceUrl = sourceUrl,
+            streamUrl = best.url,
+            proxyUrl = buildProxyUrl(localBaseUrl, best.url, bestRef, bestUa, bestHeaders),
+            title = browserContext.capturedTitle?.takeIf { it.isNotBlank() } ?: guessTitleFromUrl(sourceUrl),
+            format = best.format,
+            contentType = YouTubeClientHeaders.mimeTypeForFormat(best.format, best.isHls),
+            isHls = best.isHls,
+            useProxy = true,
+            refererUrl = bestRef,
+            userAgent = bestUa,
+            httpHeaders = bestHeaders,
+            audioUrl = best.audioUrl,
+            audioProxyUrl = audioProxy,
+            audioHeaders = best.audioHeaders,
+            thumbnailUrl = browserContext.capturedThumbnail,
+            candidates = sorted,
+            extractionSource = "Browser script",
+        )
+    }
+
     private fun probeDirectStream(
         url: String,
         localBaseUrl: String,
         explicitReferer: String?,
         userAgent: String?,
+        cookieHeader: String? = null,
     ): ExtractedMedia {
         var contentType = ""
         var size: Long? = null
@@ -376,6 +501,9 @@ class VideoExtractor(appContext: Context? = null) {
                 .head()
                 .header("User-Agent", ua)
             if (!explicitReferer.isNullOrBlank()) reqBuilder.header("Referer", explicitReferer)
+            if (!cookieHeader.isNullOrBlank() && !YouTubeClientHeaders.isGoogleVideoUrl(url)) {
+                reqBuilder.header("Cookie", cookieHeader)
+            }
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.isSuccessful) {
                     headSucceeded = true
@@ -395,6 +523,9 @@ class VideoExtractor(appContext: Context? = null) {
                     .header("Range", "bytes=0-0")
                     .header("Accept-Encoding", "identity")
                 if (!explicitReferer.isNullOrBlank()) reqBuilder.header("Referer", explicitReferer)
+                if (!cookieHeader.isNullOrBlank() && !YouTubeClientHeaders.isGoogleVideoUrl(url)) {
+                    reqBuilder.header("Cookie", cookieHeader)
+                }
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     if (resp.isSuccessful || resp.code == 206) {
                         contentType = resp.header("Content-Type").orEmpty()
@@ -409,10 +540,11 @@ class VideoExtractor(appContext: Context? = null) {
 
         val fmt = detectFormat(url, contentType)
         val isHls = fmt == "HLS"
+        val headers = WebViewCookieHarvester.buildHeadersMap(url, explicitReferer, userAgent, cookieHeader)
         return ExtractedMedia(
             sourceUrl = url,
             streamUrl = url,
-            proxyUrl = buildProxyUrl(localBaseUrl, url, explicitReferer, userAgent),
+            proxyUrl = buildProxyUrl(localBaseUrl, url, explicitReferer, userAgent, headers),
             title = guessTitleFromUrl(url),
             format = fmt,
             contentType = normalizeMimeType(url, contentType, isHls),
@@ -420,6 +552,7 @@ class VideoExtractor(appContext: Context? = null) {
             useProxy = true,
             refererUrl = explicitReferer,
             userAgent = userAgent,
+            httpHeaders = headers,
             sizeBytes = size,
             candidates = listOf(
                 StreamCandidate(
@@ -429,8 +562,10 @@ class VideoExtractor(appContext: Context? = null) {
                     isHls = isHls,
                     refererUrl = explicitReferer,
                     userAgent = userAgent,
+                    httpHeaders = headers,
                 ),
             ),
+            extractionSource = "Direct URL",
         )
     }
 
@@ -462,6 +597,18 @@ class VideoExtractor(appContext: Context? = null) {
         } else ""
         return "$localBaseUrl/api/proxy?url=$encoded$refPart$uaPart$hidPart"
     }
+
+    fun normalizeInputUrl(rawInput: String): String {
+        val parsed = parseHeaderPipeInput(rawInput.trim())
+        return if (!parsed.url.startsWith("http://", true) && !parsed.url.startsWith("https://", true)) {
+            "https://${parsed.url}"
+        } else {
+            parsed.url
+        }
+    }
+
+    fun isDirectMediaInput(rawInput: String): Boolean =
+        looksLikeDirectMediaUrl(normalizeInputUrl(rawInput))
 
     private fun parseHeaderPipeInput(raw: String): ParsedInput {
         if (!raw.contains('|')) return ParsedInput(url = raw)

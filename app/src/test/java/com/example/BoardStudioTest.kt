@@ -2,13 +2,17 @@ package com.example
 
 import com.example.model.BoardBgAnimation
 import com.example.model.BoardConfig
+import com.example.model.BoardElement
 import com.example.model.BoardElementKind
+import com.example.model.BoardEmbedHelper
 import com.example.model.BoardFontFamily
 import com.example.model.BoardLoopTextAnimation
 import com.example.model.BoardOpenAnimation
 import com.example.model.BoardPreset
+import com.example.model.BoardTheme
 import com.example.model.BoardTimerMode
 import com.example.model.BoardWidgetKind
+import com.example.model.BoardWifiQr
 import com.example.server.BoardReceiverAssets
 import com.example.server.WatchWebAssets
 import com.example.ui.theme.LanCastThemePalette
@@ -37,7 +41,7 @@ class BoardStudioTest {
     @Test
     fun builtInShowcasePresets_coverFullPotentialAndAreValid() {
         val presets = BoardPreset.builtInPresets("192.168.1.42", 8080, "123456")
-        assertTrue("Expected at least 10 showcase presets", presets.size >= 10)
+        assertEquals("Expected exactly 6 curated realistic presets", 6, presets.size)
 
         val ids = presets.map { it.id }.toSet()
         assertEquals("Preset IDs must be unique", presets.size, ids.size)
@@ -50,16 +54,13 @@ class BoardStudioTest {
             assertTrue("Invalid accentHex in ${preset.id}", hexRegex.matches(preset.config.theme.accentHex))
         }
 
-        // Verify showcase variety requested by user
+        // Verify realistic variety across lobby, Wi-Fi QR, countdown, agenda, embed deck, and meeting room
         assertTrue(presets.any { it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.QR_CODE && el.qrSize > 0 } })
-        assertTrue(presets.any { it.config.elements.any { el -> el.loopTextAnimation == BoardLoopTextAnimation.JIGGLE } })
-        assertTrue(presets.any { it.config.elements.any { el -> el.loopTextAnimation == BoardLoopTextAnimation.MARQUEE } })
+        assertTrue(presets.any { it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.AGENDA } })
+        assertTrue(presets.any { it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.EMBED_LINK } })
         assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.MOVING_BLURS && it.config.background.glassEnabled })
-        assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.M3_SHAPES })
-        assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.BOKEH_GLOW })
         assertTrue(presets.any { it.config.timerMode == BoardTimerMode.COUNTDOWN })
         assertTrue(presets.any { it.config.timerMode == BoardTimerMode.COUNTDOWN_TO_TIME })
-        assertTrue(presets.any { it.config.timerMode == BoardTimerMode.CLOCK })
     }
 
     @Test
@@ -188,7 +189,7 @@ class BoardStudioTest {
     @Test
     fun builtInPresets_useRichFontsHighContrastAnimationsAndNonOverlappingJoinQr() {
         val presets = BoardPreset.builtInPresets("192.168.1.42", 8080, "123456")
-        assertTrue("Expected 12 showcase presets", presets.size >= 12)
+        assertEquals("Expected 6 curated showcase presets", 6, presets.size)
 
         val usedFonts = presets.flatMap { it.config.elements }.map { it.fontFamily }.toSet()
         assertTrue(
@@ -198,22 +199,19 @@ class BoardStudioTest {
                     BoardFontFamily.CLASSIC,
                     BoardFontFamily.ROUNDED,
                     BoardFontFamily.SERIF,
-                    BoardFontFamily.SCRIPT,
-                    BoardFontFamily.POSTER,
                     BoardFontFamily.DISPLAY,
                     BoardFontFamily.MONO,
                 )
             )
         )
         assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.PULSE_WAVE })
-        assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.GRID_DRIFT })
 
         val joinPreset = presets.firstOrNull { it.id == "builtin_wifi" }
-        assertNotNull("Join QR preset must exist", joinPreset)
+        assertNotNull("Guest Wi-Fi QR preset must exist", joinPreset)
         val titleEl = joinPreset!!.config.elementById("title")!!
         val qrEl = joinPreset.config.elements.first { it.widgetKind == BoardWidgetKind.QR_CODE }
-        assertTrue("Join QR title must sit cleanly on left column", titleEl.xPct < 0.45f)
-        assertTrue("Join QR widget must sit cleanly on right column", qrEl.xPct > 0.65f)
+        assertTrue("Guest Wi-Fi title must sit cleanly on left column", titleEl.xPct < 0.45f)
+        assertTrue("Guest Wi-Fi QR widget must sit cleanly on right column", qrEl.xPct > 0.65f)
     }
 
     @Test
@@ -233,7 +231,236 @@ class BoardStudioTest {
         assertTrue("Netlify asset must include jiggle loop animation", html.contains("bLoopJiggle"))
         assertTrue("Netlify asset must include M3 shapes", html.contains("b-m3-shape"))
         assertTrue("Netlify asset must include high-contrast resolveContrastPartner", html.contains("resolveContrastPartner"))
-        assertTrue("Netlify asset must include manual color preset button", html.contains("colorPresetBtn"))
+        assertTrue("Netlify asset must include swatch group #sw", html.contains("id=\"sw\""))
+        assertTrue("Netlify asset must include mode toggle #theme", html.contains("id=\"theme\""))
+        assertTrue("Netlify asset must declare data-theme and data-accent overrides", html.contains("data-theme=\"dark\"") && html.contains("data-accent=\"blue\"") && html.contains("data-accent=\"purple\"") && html.contains("data-accent=\"green\"") && html.contains("data-accent=\"orange\""))
+        assertTrue("Netlify asset must support OS dark mode preference", html.contains("prefers-color-scheme: dark"))
+        assertTrue("Netlify asset must respect prefers-reduced-motion", html.contains("prefers-reduced-motion: reduce"))
+        assertTrue("Netlify asset must define --a and --a2 accent tokens", html.contains("--a:") && html.contains("--a2:"))
+        listOf("#0891b2", "#22d3ee", "#7c3aed", "#a78bfa", "#059669", "#34d399", "#ea580c", "#fb923c").forEach { hex ->
+            assertTrue("Netlify asset must include accent hex $hex", html.contains(hex))
+        }
+        assertTrue("Netlify asset must persist theme and accent in localStorage", html.contains("lancast_nf_theme") && html.contains("lancast_nf_accent"))
+        assertTrue("Netlify asset must update color-scheme", html.contains("colorScheme"))
         assertFalse("Netlify asset must NOT auto-apply phone Material You theme", html.contains("applyThemePalette"))
+    }
+
+    @Test
+    fun boardCodec_roundTripsAndClampsZoomScaleAndDefaultsLegacy() {
+        val zoomed = BoardConfig(zoomScale = 1.4f)
+        val restored = BoardConfig.fromJsonString(zoomed.toJsonString())
+        assertNotNull(restored)
+        assertEquals(1.4f, restored!!.zoomScale, 0.001f)
+
+        val tooHigh = JSONObject(zoomed.toJsonString()).apply { put("zoomScale", 9.0) }
+        assertEquals(2.5f, BoardConfig.fromJson(tooHigh).zoomScale, 0.001f)
+
+        val tooLow = JSONObject(zoomed.toJsonString()).apply { put("zoomScale", 0.1) }
+        assertEquals(0.5f, BoardConfig.fromJson(tooLow).zoomScale, 0.001f)
+
+        val legacyMissingZoom = JSONObject().apply {
+            put("title", "Legacy")
+            put("body", "No zoom field")
+        }
+        assertEquals(1.0f, BoardConfig.fromJson(legacyMissingZoom).zoomScale, 0.001f)
+    }
+
+    @Test
+    fun watchReceiver_hudAutoFadesWithHoverPauseAndIncludesZoomControls() {
+        val palette = LanCastThemePalette(
+            primary = "#01E1A4",
+            onPrimary = "#02140F",
+            secondary = "#38BDF8",
+            background = "#051612",
+            surface = "#072921",
+            surfaceHigh = "#0B3A2F",
+            text = "#ECFFF9",
+            muted = "#8BE0C8",
+            isDark = true,
+        )
+        val html = WatchWebAssets.buildWatchReceiverHtml(false, palette)
+        assertFalse("HUD must not force inline opacity = 1", html.contains("hud.style.opacity = '1'"))
+        assertTrue("HUD gate check must use getComputedStyle", html.contains("getComputedStyle(pinGate)"))
+        assertTrue("HUD must guard showHudTemporarily on modeChanged during casting", html.contains("if (modeChanged) showHudTemporarily()"))
+        assertTrue("HUD must pause auto-fade while hovering/focusing", html.contains("hudInteracting"))
+        assertTrue("HUD focus pause must only trigger on :focus-visible", html.contains(":focus-visible"))
+        assertTrue("HUD must release focus on pointer button click so bar fades", html.contains("e.detail > 0"))
+        assertTrue("HUD must filter small pointer jitter", html.contains("lastMoveX"))
+        assertTrue("HUD must ignore sticky mouseenter from touch", html.contains("lastPointerType === 'touch'"))
+        assertTrue("HUD must allow clicks through empty bar space", html.contains("pointer-events: none;"))
+        assertTrue("Watch HTML must include zoom controls", html.contains("id=\"zoomOutBtn\"") && html.contains("id=\"zoomResetBtn\"") && html.contains("id=\"zoomInBtn\""))
+        assertTrue("Watch HTML must normalize mobile text scaling", html.contains("text-size-adjust: 100%"))
+        assertTrue("Watch HTML must include board effective zoom helper", html.contains("getBoardEffectiveZoom"))
+        assertTrue("Watch HTML must include refitBoardText on resize", html.contains("refitBoardText()"))
+        assertTrue("Board layer wrapper must scale from center", html.contains("transform-origin: center center;"))
+    }
+
+    @Test
+    fun netlifyReceiver_hudAutoFadesNormalizesTextAndIncludesZoomControls() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val html = ctx.assets.open("netlify_receiver.html").bufferedReader().use { it.readText() }
+        assertFalse("HUD must not force inline opacity = 1", html.contains("hud.style.opacity = '1'"))
+        assertTrue("HUD gate check must use getComputedStyle", html.contains("getComputedStyle(pairGate)"))
+        assertTrue("HUD must guard showHudTemporarily on modeChanged during casting", html.contains("if (modeChanged) showHudTemporarily()"))
+        assertTrue("HUD must pause auto-fade while hovering/focusing", html.contains("hudInteracting"))
+        assertTrue("HUD focus pause must only trigger on :focus-visible", html.contains(":focus-visible"))
+        assertTrue("HUD must release focus on pointer button click so bar fades", html.contains("e.detail > 0"))
+        assertTrue("HUD must filter small pointer jitter", html.contains("lastMoveX"))
+        assertTrue("HUD must ignore sticky mouseenter from touch", html.contains("lastPointerType === 'touch'"))
+        assertTrue("Netlify HTML must include zoom controls", html.contains("id=\"zoomOutBtn\"") && html.contains("id=\"zoomResetBtn\"") && html.contains("id=\"zoomInBtn\""))
+        assertTrue("Netlify HTML must normalize mobile text scaling", html.contains("text-size-adjust: 100%"))
+        assertTrue("Netlify HTML must include board effective zoom helper", html.contains("getBoardEffectiveZoom"))
+        assertTrue("Netlify HTML must include refitBoardText on resize", html.contains("refitBoardText()"))
+        assertTrue("Netlify HTML must keep board centered on zoom", html.contains("transform-origin: center center;"))
+    }
+
+    @Test
+    fun wifiQr_roundTripsEscapedCredentialsAndOpenNetwork() {
+        val wpaPayload = BoardWifiQr.encodePayload("Cafe;Guest:1", "p@ss\\word", BoardWifiQr.Security.WPA)
+        val parsedWpa = BoardWifiQr.parsePayload(wpaPayload)
+        assertNotNull(parsedWpa)
+        assertEquals("Cafe;Guest:1", parsedWpa!!.first)
+        assertEquals("p@ss\\word", parsedWpa.second)
+        assertEquals(BoardWifiQr.Security.WPA, parsedWpa.third)
+
+        val openPayload = BoardWifiQr.encodePayload("LobbyOpen", "ignored", BoardWifiQr.Security.OPEN)
+        assertFalse("Open Wi-Fi QR must omit password field", openPayload.contains("P:"))
+        val parsedOpen = BoardWifiQr.parsePayload(openPayload)
+        assertNotNull(parsedOpen)
+        assertEquals("LobbyOpen", parsedOpen!!.first)
+        assertEquals(BoardWifiQr.Security.OPEN, parsedOpen.third)
+    }
+
+    @Test
+    fun boardHelpers_splitQrStaticMatchPresetsSafeInvertAndDisableSelection() {
+        val base = BoardConfig.quick(title = "Lobby Info", body = "Scan to connect", theme = BoardTheme.MIDNIGHT)
+        val split = base.withAddedQrSplit("https://example.com", "Scan Here")
+        val titleEl = split.elementById("title")!!
+        val qrEl = split.elements.first { it.widgetKind == BoardWidgetKind.QR_CODE }
+        assertTrue("Auto-split must shift title left", titleEl.xPct < 0.45f)
+        assertTrue("Auto-split must place QR right", qrEl.xPct > 0.65f)
+        assertEquals("Added QR must stay static for easy scanning", BoardLoopTextAnimation.NONE, qrEl.loopTextAnimation)
+
+        val presets = BoardPreset.builtInPresets("192.168.1.42", 8080, "123456")
+        assertTrue("Guest Wi-Fi preset must exist", presets.any { it.id == "builtin_wifi" })
+        presets.forEach { preset ->
+            assertTrue("Preset ${preset.id} must match itself", preset.config.matchesPreset(preset))
+            preset.config.elements
+                .filter { it.widgetKind == BoardWidgetKind.QR_CODE }
+                .forEach { el ->
+                    assertEquals("QR widget in ${preset.id} must not bob/float", BoardLoopTextAnimation.NONE, el.loopTextAnimation)
+                }
+        }
+
+        val swatches = base.themeSwatches()
+        assertTrue("Swatches must include active theme accent", swatches.contains(BoardTheme.MIDNIGHT.accentHex.uppercase()))
+        assertTrue("Swatches must include active theme secondary", swatches.contains(BoardTheme.MIDNIGHT.secondaryAccentHex.uppercase()))
+
+        val noShadow = base.updateElement("title") { it.copy(shadowEnabled = false) }
+        val inverted = noShadow.withInvertedColors()
+        val backDark = inverted.withInvertedColors()
+        assertFalse("Inverting must preserve manual shadowEnabled = false", backDark.elementById("title")!!.shadowEnabled)
+        assertEquals("Midnight inverted ink should be neutral slate, not hardcoded emerald", "#0F172A", inverted.elementById("title")!!.textColorHex)
+
+        assertTrue("Board receiver must disable accidental text selection", BoardReceiverAssets.BOARD_CSS.contains("user-select: none;"))
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val netlifyHtml = ctx.assets.open("netlify_receiver.html").bufferedReader().use { it.readText() }
+        val boardSection = netlifyHtml.substringAfter("#castTextBoard {").substringBefore("}")
+        assertTrue("Netlify board stage must disable accidental text selection", boardSection.contains("user-select: none;"))
+    }
+
+    @Test
+    fun embedHelper_normalizesProvidersAndRejectsUnsafeSchemes() {
+        val slides = BoardEmbedHelper.toEmbedUrl("https://docs.google.com/presentation/d/abc123_XYZ/edit#slide=id.p")
+        assertEquals("https://docs.google.com/presentation/d/abc123_XYZ/embed?start=false&loop=false&delayms=5000", slides)
+        assertEquals("GOOGLE SLIDES", BoardEmbedHelper.detectProvider(slides))
+
+        val yt = BoardEmbedHelper.toEmbedUrl("https://youtu.be/dQw4w9WgXcQ")
+        assertEquals("https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0&modestbranding=1", yt)
+        assertEquals("YOUTUBE", BoardEmbedHelper.detectProvider(yt))
+
+        val vimeo = BoardEmbedHelper.toEmbedUrl("https://vimeo.com/123456789")
+        assertEquals("https://player.vimeo.com/video/123456789", vimeo)
+        assertEquals("VIMEO", BoardEmbedHelper.detectProvider(vimeo))
+
+        val figma = BoardEmbedHelper.toEmbedUrl("https://www.figma.com/design/abc/Deck")
+        assertTrue(figma.startsWith("https://www.figma.com/embed?embed_host=lancast&url="))
+        assertEquals("FIGMA", BoardEmbedHelper.detectProvider(figma))
+
+        val oneDrive = BoardEmbedHelper.toEmbedUrl("https://onedrive.live.com/embed?resid=1234&em=2")
+        assertEquals("ONEDRIVE", BoardEmbedHelper.detectProvider(oneDrive))
+
+        assertEquals("", BoardEmbedHelper.toEmbedUrl("javascript:alert(1)"))
+        assertEquals("", BoardEmbedHelper.toEmbedUrl("data:text/html,<script>alert(1)</script>"))
+        assertEquals("", BoardEmbedHelper.toEmbedUrl("file:///etc/passwd"))
+        assertEquals("", BoardEmbedHelper.toEmbedUrl("not a url"))
+    }
+
+    @Test
+    fun boardCodec_andReceivers_supportEmbedInfoAgendaAndProgressWidgets() {
+        val base = BoardConfig.quick(title = "Team Sync", theme = BoardTheme.MIDNIGHT)
+            .withEmbedPresentation("https://docs.google.com/presentation/d/deck123/edit", "Q4 Roadmap")
+        val withExtras = base.copy(
+            elements = base.elements + listOf(
+                BoardElement(
+                    id = "info_1",
+                    kind = BoardElementKind.WIDGET,
+                    widgetKind = BoardWidgetKind.INFO_CARD,
+                    name = "Info Card",
+                    text = "ROOM\nConf B\nLevel 3",
+                ),
+                BoardElement(
+                    id = "agenda_1",
+                    kind = BoardElementKind.WIDGET,
+                    widgetKind = BoardWidgetKind.AGENDA,
+                    name = "Agenda",
+                    text = "10:00 | Intro\n10:30 | Demo",
+                ),
+                BoardElement(
+                    id = "prog_1",
+                    kind = BoardElementKind.WIDGET,
+                    widgetKind = BoardWidgetKind.PROGRESS,
+                    name = "Progress",
+                    text = "Check-In",
+                    progressPct = 78,
+                ),
+            ),
+        )
+
+        val restored = BoardConfig.fromJsonString(withExtras.toJsonString())
+        assertNotNull(restored)
+        restored!!
+
+        val embed = restored.elements.firstOrNull { it.widgetKind == BoardWidgetKind.EMBED_LINK }
+        assertNotNull(embed)
+        assertEquals("Q4 Roadmap", embed!!.embedLabel)
+        assertTrue(embed.embedUrl.contains("/embed?start=false"))
+        assertTrue(embed.showEmbedChrome)
+
+        val info = restored.elementById("info_1")
+        assertNotNull(info)
+        assertEquals(BoardWidgetKind.INFO_CARD, info!!.widgetKind)
+
+        val agenda = restored.elementById("agenda_1")
+        assertNotNull(agenda)
+        assertEquals(BoardWidgetKind.AGENDA, agenda!!.widgetKind)
+
+        val prog = restored.elementById("prog_1")
+        assertNotNull(prog)
+        assertEquals(78, prog!!.progressPct)
+
+        val script = BoardReceiverAssets.buildBoardScript("identityUrl")
+        assertTrue("Local receiver must render EMBED_LINK", script.contains("wk === 'EMBED_LINK'"))
+        assertTrue("Local receiver must sandbox iframes", script.contains("sandbox"))
+        assertTrue("Local receiver must render INFO_CARD", script.contains("wk === 'INFO_CARD'"))
+        assertTrue("Local receiver must render AGENDA", script.contains("wk === 'AGENDA'"))
+        assertTrue("Local receiver must render PROGRESS", script.contains("wk === 'PROGRESS'"))
+
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val netlifyHtml = ctx.assets.open("netlify_receiver.html").bufferedReader().use { it.readText() }
+        assertTrue("Netlify receiver must render EMBED_LINK", netlifyHtml.contains("wk === 'EMBED_LINK'"))
+        assertTrue("Netlify receiver must render AGENDA", netlifyHtml.contains("wk === 'AGENDA'"))
+        assertTrue("Netlify receiver must render INFO_CARD", netlifyHtml.contains("wk === 'INFO_CARD'"))
+        assertTrue("Netlify receiver must render PROGRESS", netlifyHtml.contains("wk === 'PROGRESS'"))
     }
 }

@@ -228,7 +228,7 @@ fun NetlifyFallbackCard(
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Single-file WebSocket receiver built for networks that block P2P. Re-upload this exported index.html to Netlify Drop so your hosted site uses the 6-digit pairing code.",
+            text = "Hosted WebRTC receiver using PeerJS Cloud signaling and Metered TURN relays for cross-network casting, plus LAN WebSocket fallback. Re-upload this exported index.html to Netlify Drop.",
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
         )

@@ -17,6 +17,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -91,6 +94,7 @@ import com.example.ui.components.BoardStudioCard
 import com.example.ui.components.CastQueueCard
 import com.example.ui.components.CastRemoteControlCard
 import com.example.ui.components.CastStreamModeSelector
+import com.example.ui.components.CloudPresentationsCard
 import com.example.ui.components.EmbeddedCastPlayerCard
 import com.example.ui.components.LocalFilesPickerCard
 import com.example.ui.components.PlaybackExtrasStrip
@@ -112,7 +116,7 @@ private val thumbnailHttpClient: OkHttpClient by lazy {
         .build()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CastorScreen(
     state: BroadcastUiState,
@@ -148,10 +152,6 @@ fun CastorScreen(
     onDuplicateBoardPreset: (BoardPreset) -> Unit,
     onDeleteBoardPreset: (String) -> Unit,
     onAdjustBoardTimer: (String) -> Unit,
-    onAddBoardSlide: (String, BoardConfig) -> Unit,
-    onRemoveBoardSlide: (String) -> Unit,
-    onMoveBoardSlide: (Int, Int) -> Unit,
-    onPlayBoardSlideAt: (Int) -> Unit,
     resolveLocalBoardBgUrl: (String) -> String,
     onMessage: (String) -> Unit,
     onEnqueueExtracted: () -> Unit,
@@ -161,6 +161,7 @@ fun CastorScreen(
     onClearQueue: () -> Unit,
     onSelectPlaybackSpeed: (Float) -> Unit,
     onToggleLoop: () -> Unit,
+    onRetryCookieless: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -178,6 +179,15 @@ fun CastorScreen(
     }
     val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onCastLocalUris(listOf(uri), CastMediaKind.PDF)
+    }
+    val cloudPresentationMimeTypes = remember {
+        arrayOf(
+            "application/pdf",
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "text/html",
+            "text/plain",
+        )
     }
 
     val selectedDevice = remember(state.devices, state.selectedDeviceId) {
@@ -289,7 +299,17 @@ fun CastorScreen(
                         audioPicker.launch(arrayOf("audio/*"))
                     },
                     onPickDocument = {
-                        docPicker.launch(arrayOf("application/pdf", "text/plain", "text/html"))
+                        docPicker.launch(cloudPresentationMimeTypes)
+                    },
+                )
+            }
+            item {
+                CloudPresentationsCard(
+                    onOpenGoogleDrive = { docPicker.launch(cloudPresentationMimeTypes) },
+                    onOpenOneDrive = { docPicker.launch(cloudPresentationMimeTypes) },
+                    onEmbedPresentationLink = { embedUrl, label ->
+                        onUpdateBoardDraft(state.boardDraft.withEmbedPresentation(embedUrl, label))
+                        onSelectSourceTab(CastSourceTab.TEXT_BOARD)
                     },
                 )
             }
@@ -302,8 +322,6 @@ fun CastorScreen(
                     connectedClients = state.connectedClients,
                     draft = state.boardDraft,
                     customPresets = state.customBoardPresets,
-                    slideQueue = state.boardSlideQueue,
-                    activeSlideIndex = state.activeBoardSlideIndex,
                     isBoardLive = state.castPlayback.isActive && state.castPlayback.activeMediaKind == CastMediaKind.TEXT,
                     liveBoardConfigJson = state.castPlayback.boardConfigJson,
                     boardInstantSync = state.boardInstantSync,
@@ -316,11 +334,6 @@ fun CastorScreen(
                     onDuplicatePreset = onDuplicateBoardPreset,
                     onDeletePreset = onDeleteBoardPreset,
                     onAdjustBoardTimer = onAdjustBoardTimer,
-                    onAddSlide = onAddBoardSlide,
-                    onRemoveSlide = onRemoveBoardSlide,
-                    onMoveSlide = onMoveBoardSlide,
-                    onPlaySlideAt = onPlayBoardSlideAt,
-                    onMessage = onMessage,
                 )
             }
         } else {
@@ -396,21 +409,39 @@ fun CastorScreen(
 
                 if (state.extractionError != null) {
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_error_outline),
-                            contentDescription = null,
-                            tint = cs.error,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = state.extractionError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.error,
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_error_outline),
+                                contentDescription = null,
+                                tint = cs.error,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = state.extractionError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.error,
+                            )
+                        }
+                        if (state.urlInput.isNotBlank() && !state.isExtracting) {
+                            OutlinedButton(
+                                onClick = { onRetryCookieless(state.urlInput.trim()) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("castor_retry_cookieless_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry Without Cookies", maxLines = 1)
+                            }
+                        }
                     }
                 }
 
@@ -431,7 +462,7 @@ fun CastorScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text("Inspecting URL…")
+                        Text("Extracting…")
                     } else {
                         Icon(
                             painter = painterResource(R.drawable.ic_language),
@@ -474,9 +505,10 @@ fun CastorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f),
                         ) {
                             Surface(
@@ -499,6 +531,22 @@ fun CastorScreen(
                                     color = cs.onSurfaceVariant,
                                 )
                             }
+                            if (media.extractionSource.isNotBlank()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.tertiaryContainer,
+                                    modifier = Modifier.testTag("castor_extraction_source_badge"),
+                                ) {
+                                    Text(
+                                        text = media.extractionSource,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onTertiaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
                             if (media.backupCount > 0) {
                                 Surface(
                                     shape = CircleShape,
@@ -513,11 +561,23 @@ fun CastorScreen(
                                 }
                             }
                         }
-                        IconButton(
-                            onClick = onClearExtracted,
-                            modifier = Modifier.testTag("castor_clear_extracted_button"),
-                        ) {
-                            Icon(Icons.Filled.Clear, contentDescription = "Remove extracted video")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { onExtract(media.sourceUrl) },
+                                enabled = !state.isExtracting,
+                                modifier = Modifier.testTag("castor_reextract_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Re-extract fresh stream link",
+                                )
+                            }
+                            IconButton(
+                                onClick = onClearExtracted,
+                                modifier = Modifier.testTag("castor_clear_extracted_button"),
+                            ) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Remove extracted video")
+                            }
                         }
                     }
 

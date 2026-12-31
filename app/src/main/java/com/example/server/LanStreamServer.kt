@@ -1982,6 +1982,11 @@ class LanStreamServer(
             }
             // Clean direct profile (NO Referer / NO Origin) — best match for yt-dlp, CloudFront, S3, R2, direct MP4
             add(ProxyHeaderProfile("clean-ua", preferredUa, null, null, extraHeaders))
+            // Truly cookieless fallback when an upstream CDN rejects forwarded Cookie headers (401/403)
+            if (extraHeaders.keys.any { it.equals("Cookie", ignoreCase = true) }) {
+                val noCookieExtras = extraHeaders.filterKeys { !it.equals("Cookie", ignoreCase = true) }
+                add(ProxyHeaderProfile("clean-ua-no-cookie", preferredUa, null, null, noCookieExtras))
+            }
             if (isGoogleVideo) {
                 if (!detectedYtUa.isNullOrBlank() && detectedYtUa != preferredUa) {
                     add(ProxyHeaderProfile("yt-client-ua", detectedYtUa, null, null))

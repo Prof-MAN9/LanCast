@@ -1,8 +1,22 @@
 package com.example.webrtc
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -11,26 +25,33 @@ import org.webrtc.IceCandidate
 import org.webrtc.JavaI420Buffer
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpSender
+import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.audio.JavaAudioDeviceModule
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Multi-peer hardware-accelerated WebRTC host engine sharing ONE single VideoSource/VideoTrack
- * across all connected browsers (PC, modern TV, Netlify fallback).
+ * Multi-peer hardware-accelerated WebRTC engine supporting both:
+ *  1) Local Wi-Fi (/watch) low-latency hosting
+ *  2) Cross-network PeerJS Cloud + Metered TURN two-way screen & internal system audio casting
  *
- * Frames are pushed directly from ScreenCaptureService's single ImageReader RGBA buffer
- * so MediaProjection only captures once regardless of how many devices are watching.
+ * Shares ONE single VideoSource/VideoTrack and ONE 48kHz AudioSource/AudioTrack
+ * in the same MediaStream ("profman9cast_stream") for tight A/V sync across connected viewers.
  */
 class WebRtcHostEngine(
     private val appContext: Context,
@@ -44,13 +65,32 @@ class WebRtcHostEngine(
     private val initFailed = AtomicBoolean(false)
     private val initLock = Any()
 
+    private val asyncExecutor: ExecutorService = Executors.newCachedThreadPool { r ->
+        Thread(r, "WebRtcAsync").apply { isDaemon = true }
+    }
+
     private var eglBase: EglBase? = null
+    private var audioDeviceModule: JavaAudioDeviceModule? = null
     private var factory: PeerConnectionFactory? = null
     private var videoSource: VideoSource? = null
     private var videoTrack: VideoTrack? = null
+    private var audioSource: AudioSource? = null
+    private var audioTrack: AudioTrack? = null
 
     private val peers = ConcurrentHashMap<String, PeerEntry>()
     private val activePeerCount = AtomicInteger(0)
+
+    @Volatile
+    var onCloudIceCandidate: ((clientId: String, candidate: String, sdpMid: String, sdpMLineIndex: Int) -> Unit)? = null
+
+    @Volatile
+    var onCloudPeerState: ((clientId: String, state: String, routeLabel: String) -> Unit)? = null
+
+    @Volatile
+    var onRemoteVideoTrack: ((clientId: String, track: VideoTrack?) -> Unit)? = null
+
+    @Volatile
+    var onSystemAudioSamples: ((samples: ShortArray, sampleRate: Int, channels: Int) -> Unit)? = null
 
     @Volatile
     var stunFallbackEnabled: Boolean = false
@@ -64,6 +104,26 @@ class WebRtcHostEngine(
     @Volatile
     var targetFps: Int = 30
 
+    @Volatile
+    private var activeProjection: MediaProjection? = null
+
+    @Volatile
+    private var systemAudioEnabled: Boolean = true
+
+    @Volatile
+    private var micAudioEnabled: Boolean = false
+
+    @Volatile
+    private var systemAudioMuted: Boolean = false
+
+    @Volatile
+    private var micAudioMuted: Boolean = false
+
+    @Volatile
+    private var stereoAudioEnabled: Boolean = true
+
+    private val sysCaptureActive = AtomicBoolean(false)
+
     // Reusable I420 conversion scratch array (only reallocated when capture size changes)
     private val argbLock = Any()
     private var argbScratch: IntArray = IntArray(0)
@@ -71,19 +131,89 @@ class WebRtcHostEngine(
     private data class PeerEntry(
         val clientId: String,
         val pc: PeerConnection,
+        val isCloud: Boolean = false,
         var videoSender: RtpSender? = null,
+        var audioSender: RtpSender? = null,
+        var remoteVideoTrack: VideoTrack? = null,
         @Volatile var connected: Boolean = false,
         @Volatile var remoteDescSet: Boolean = false,
+        @Volatile var routeLabel: String = "Connecting",
         val pendingIce: MutableList<IceCandidate> = mutableListOf(),
     )
 
     fun hasConnectedOrPendingPeers(): Boolean = peers.isNotEmpty()
+
+    fun hasCloudPeers(): Boolean = peers.values.any { it.isCloud }
 
     fun getActivePeerIds(): Set<String> = peers.keys.toSet()
 
     fun getConnectedCount(): Int = activePeerCount.get()
 
     fun isAvailable(): Boolean = !initFailed.get()
+
+    fun isSystemAudioCaptureActive(): Boolean = sysCaptureActive.get() && peers.isNotEmpty()
+
+    fun getEglContext(): EglBase.Context? {
+        ensureInitialized()
+        return eglBase?.eglBaseContext
+    }
+
+    fun getConnectionRouteLabel(clientId: String): String =
+        peers[clientId]?.routeLabel ?: "Waiting"
+
+    fun attachMediaProjection(
+        projection: MediaProjection?,
+        systemAudio: Boolean,
+        micAudio: Boolean,
+        stereo: Boolean,
+        systemMuted: Boolean = false,
+        micMuted: Boolean = false,
+    ) {
+        activeProjection = projection
+        updateAudioOptions(
+            systemAudio = systemAudio,
+            micAudio = micAudio,
+            stereo = stereo,
+            systemMuted = systemMuted,
+            micMuted = micMuted,
+        )
+    }
+
+    fun updateAudioOptions(
+        systemAudio: Boolean,
+        micAudio: Boolean,
+        stereo: Boolean,
+        systemMuted: Boolean,
+        micMuted: Boolean,
+    ) {
+        systemAudioEnabled = systemAudio
+        micAudioEnabled = micAudio
+        stereoAudioEnabled = stereo
+        systemAudioMuted = systemMuted
+        micAudioMuted = micMuted
+
+        val shouldCaptureSystem = systemAudioEnabled && activeProjection != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val wantAudioUnmuted = when {
+            shouldCaptureSystem -> !systemAudioMuted
+            micAudioEnabled -> !micAudioMuted
+            else -> false
+        }
+        try {
+            audioTrack?.setEnabled(wantAudioUnmuted)
+            audioDeviceModule?.setMicrophoneMute(!wantAudioUnmuted)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun shouldAttachOutgoingAudio(): Boolean {
+        if (!hasRecordAudioPermission()) return false
+        val canSys = systemAudioEnabled && activeProjection != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        return canSys || micAudioEnabled
+    }
 
     private fun ensureInitialized(): Boolean {
         if (initialized.get()) return true
@@ -100,10 +230,14 @@ class WebRtcHostEngine(
                 val egl = EglBase.create()
                 eglBase = egl
 
+                val adm = buildLowLatencyAudioDeviceModule()
+                audioDeviceModule = adm
+
                 val encFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
                 val decFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
 
                 val pcf = PeerConnectionFactory.builder()
+                    .setAudioDeviceModule(adm)
                     .setVideoEncoderFactory(encFactory)
                     .setVideoDecoderFactory(decFactory)
                     .setOptions(PeerConnectionFactory.Options().apply {
@@ -112,38 +246,192 @@ class WebRtcHostEngine(
                     .createPeerConnectionFactory()
 
                 val vSource = pcf.createVideoSource(false)
-                val vTrack = pcf.createVideoTrack("lancast_video_0", vSource)
+                val vTrack = pcf.createVideoTrack("profman9cast_video_0", vSource)
                 vTrack.setEnabled(true)
+
+                // Disable AEC, AGC, NS, HPF filters so music and game audio stay studio-clean
+                val audioConstraints = MediaConstraints().apply {
+                    optional.add(MediaConstraints.KeyValuePair("googEchoCancellation", "false"))
+                    optional.add(MediaConstraints.KeyValuePair("googAutoGainControl", "false"))
+                    optional.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "false"))
+                    optional.add(MediaConstraints.KeyValuePair("googHighpassFilter", "false"))
+                    optional.add(MediaConstraints.KeyValuePair("googTypingNoiseDetection", "false"))
+                    optional.add(MediaConstraints.KeyValuePair("googAudioMirroring", "false"))
+                }
+                val aSource = pcf.createAudioSource(audioConstraints)
+                val aTrack = pcf.createAudioTrack("profman9cast_audio_0", aSource)
+                aTrack.setEnabled(true)
 
                 factory = pcf
                 videoSource = vSource
                 videoTrack = vTrack
+                audioSource = aSource
+                audioTrack = aTrack
                 initialized.set(true)
-                onLog("OK", "WebRTC engine ready (shared HW VideoTrack)")
+                onLog("OK", "WebRTC engine ready (HW Video + 48kHz Low-Latency Audio)")
                 true
             } catch (t: Throwable) {
                 initFailed.set(true)
                 Log.e(tag, "Failed to initialize WebRTC: ${t.message}", t)
-                onLog("WARN", "WebRTC unavailable: ${t.message}. Using MJPEG fallback.")
+                onLog("WARN", "WebRTC unavailable: ${t.message}. Using fallback.")
                 false
             }
         }
     }
 
-    private fun buildIceServers(): List<PeerConnection.IceServer> {
-        if (!stunFallbackEnabled) return emptyList()
-        return listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-        )
+    private fun buildLowLatencyAudioDeviceModule(): JavaAudioDeviceModule {
+        lateinit var moduleRef: JavaAudioDeviceModule
+        val builder = JavaAudioDeviceModule.builder(appContext)
+            .setSampleRate(48_000)
+            .setInputSampleRate(48_000)
+            .setOutputSampleRate(48_000)
+            .setUseStereoInput(true)
+            .setUseStereoOutput(true)
+            .setUseHardwareAcousticEchoCanceler(false)
+            .setUseHardwareNoiseSuppressor(false)
+            .setUseLowLatency(true)
+            .setAudioSource(MediaRecorder.AudioSource.UNPROCESSED)
+            .setAudioFormat(AudioFormat.ENCODING_PCM_16BIT)
+            .setAudioRecordStateCallback(object : JavaAudioDeviceModule.AudioRecordStateCallback {
+                override fun onWebRtcAudioRecordStart() {
+                    val proj = activeProjection
+                    val wantSys = systemAudioEnabled && proj != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    if (wantSys && proj != null) {
+                        val swapped = swapWebRtcAudioRecordToPlaybackCapture(moduleRef, proj)
+                        sysCaptureActive.set(swapped)
+                        if (swapped) {
+                            onLog("OK", "WebRTC internal system audio capture active (48kHz)")
+                        }
+                    } else {
+                        sysCaptureActive.set(false)
+                    }
+                    val wantUnmuted = (wantSys && !systemAudioMuted) || (micAudioEnabled && !micAudioMuted)
+                    runCatching { moduleRef.setMicrophoneMute(!wantUnmuted) }
+                }
+
+                override fun onWebRtcAudioRecordStop() {
+                    sysCaptureActive.set(false)
+                }
+            })
+            .setSamplesReadyCallback { samples ->
+                val listener = onSystemAudioSamples
+                if (sysCaptureActive.get() && listener != null) {
+                    val raw = samples.data
+                    val sampleCount = raw.size / 2
+                    if (sampleCount > 0) {
+                        val shorts = ShortArray(sampleCount)
+                        ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+                        listener(shorts, samples.sampleRate, samples.channelCount)
+                    }
+                }
+            }
+            .setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+                override fun onWebRtcAudioRecordInitError(errorMessage: String?) {
+                    sysCaptureActive.set(false)
+                    onLog("WARN", "WebRTC Audio init notice: ${errorMessage ?: "unknown"}")
+                }
+
+                override fun onWebRtcAudioRecordStartError(
+                    errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode?,
+                    errorMessage: String?,
+                ) {
+                    sysCaptureActive.set(false)
+                    onLog("WARN", "WebRTC Audio start notice ($errorCode): ${errorMessage ?: "unknown"}")
+                }
+
+                override fun onWebRtcAudioRecordError(errorMessage: String?) {
+                    onLog("WARN", "WebRTC Audio error: ${errorMessage ?: "unknown"}")
+                }
+            })
+
+        moduleRef = builder.createAudioDeviceModule()
+        return moduleRef
     }
 
-    private fun createPeerEntry(clientId: String): PeerEntry? {
+    /**
+     * Seamlessly replaces WebRtcAudioRecord's internal AudioRecord with an Android 10+
+     * AudioPlaybackCaptureConfiguration AudioRecord inside onWebRtcAudioRecordStart()
+     * (right before AudioRecordThread enters its nativeDataIsRecorded read loop).
+     */
+    @SuppressLint("MissingPermission")
+    private fun swapWebRtcAudioRecordToPlaybackCapture(
+        adm: JavaAudioDeviceModule,
+        projection: MediaProjection,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (!hasRecordAudioPermission()) return false
+        return try {
+            val webRtcAudioRecord = adm.audioInput ?: return false
+            val field = webRtcAudioRecord.javaClass.getDeclaredField("audioRecord")
+            field.isAccessible = true
+            val oldRecord = field.get(webRtcAudioRecord) as? AudioRecord ?: return false
+
+            val rate = oldRecord.sampleRate.takeIf { it > 0 } ?: 48_000
+            val channelMask = oldRecord.channelConfiguration.takeIf {
+                it == AudioFormat.CHANNEL_IN_STEREO || it == AudioFormat.CHANNEL_IN_MONO
+            } ?: if (stereoAudioEnabled) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+
+            val minBuf = AudioRecord.getMinBufferSize(rate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuf <= 0) return false
+
+            val apc = AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+
+            val fmt = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate)
+                .setChannelMask(channelMask)
+                .build()
+
+            val playbackRecord = AudioRecord.Builder()
+                .setAudioFormat(fmt)
+                .setBufferSizeInBytes(minBuf * 2)
+                .setAudioPlaybackCaptureConfig(apc)
+                .build()
+
+            if (playbackRecord.state != AudioRecord.STATE_INITIALIZED) {
+                playbackRecord.release()
+                return false
+            }
+
+            playbackRecord.startRecording()
+            if (playbackRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                playbackRecord.release()
+                return false
+            }
+
+            field.set(webRtcAudioRecord, playbackRecord)
+            runCatching {
+                if (oldRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) oldRecord.stop()
+                oldRecord.release()
+            }
+            true
+        } catch (t: Throwable) {
+            Log.w(tag, "AudioPlaybackCapture swap failed: ${t.message}")
+            false
+        }
+    }
+
+    private fun buildLanIceServers(): List<PeerConnection.IceServer> {
+        if (!stunFallbackEnabled) return emptyList()
+        return TurnCredentialProvider.fallbackIceServers()
+    }
+
+    private fun createPeerEntry(
+        clientId: String,
+        isCloud: Boolean,
+        iceServers: List<PeerConnection.IceServer>,
+        attachVideo: Boolean,
+        attachAudio: Boolean,
+    ): PeerEntry? {
         if (!ensureInitialized()) return null
         val pcf = factory ?: return null
         val vTrack = videoTrack ?: return null
+        val aTrack = audioTrack
 
-        // Clean up existing entry for same clientId on reconnect
         closePeer(clientId)
 
         if (peers.size >= maxPeers) {
@@ -151,8 +439,9 @@ class WebRtcHostEngine(
             return null
         }
 
-        val rtcCfg = PeerConnection.RTCConfiguration(buildIceServers()).apply {
+        val rtcCfg = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            iceTransportsType = PeerConnection.IceTransportsType.ALL
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
@@ -169,14 +458,21 @@ class WebRtcHostEngine(
                 val nowConn = state == PeerConnection.IceConnectionState.CONNECTED ||
                     state == PeerConnection.IceConnectionState.COMPLETED
                 entry.connected = nowConn
-                if (nowConn && !wasConn) activePeerCount.incrementAndGet()
-                else if (!nowConn && wasConn) activePeerCount.updateAndGet { (it - 1).coerceAtLeast(0) }
-                onPeerStateChanged(clientId, label)
+                if (nowConn && !wasConn) {
+                    activePeerCount.incrementAndGet()
+                    detectConnectionRoute(entry)
+                } else if (!nowConn && wasConn) {
+                    activePeerCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                }
+                if (isCloud) {
+                    onCloudPeerState?.invoke(clientId, label, entry.routeLabel)
+                } else {
+                    onPeerStateChanged(clientId, label)
+                }
 
                 if (state == PeerConnection.IceConnectionState.FAILED ||
                     state == PeerConnection.IceConnectionState.CLOSED
                 ) {
-                    // Never dispose PeerConnection synchronously inside WebRTC's own callback thread
                     closePeerAsync(clientId, entry)
                 }
             }
@@ -187,37 +483,95 @@ class WebRtcHostEngine(
 
             override fun onIceCandidate(candidate: IceCandidate?) {
                 if (candidate == null) return
-                val obj = JSONObject().apply {
-                    put("candidate", candidate.sdp)
-                    put("sdpMid", candidate.sdpMid ?: "0")
-                    put("sdpMLineIndex", candidate.sdpMLineIndex)
+                if (isCloud) {
+                    onCloudIceCandidate?.invoke(
+                        clientId,
+                        candidate.sdp,
+                        candidate.sdpMid ?: "0",
+                        candidate.sdpMLineIndex,
+                    )
+                } else {
+                    val obj = JSONObject().apply {
+                        put("candidate", candidate.sdp)
+                        put("sdpMid", candidate.sdpMid ?: "0")
+                        put("sdpMLineIndex", candidate.sdpMLineIndex)
+                    }
+                    onSignalIce(clientId, obj)
                 }
-                onSignalIce(clientId, obj)
             }
 
             override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
 
-            override fun onAddStream(stream: MediaStream?) {}
+            override fun onAddStream(stream: MediaStream?) {
+                val incomingVideo = stream?.videoTracks?.firstOrNull() ?: return
+                entry.remoteVideoTrack = incomingVideo
+                if (isCloud) onRemoteVideoTrack?.invoke(clientId, incomingVideo)
+            }
 
-            override fun onRemoveStream(stream: MediaStream?) {}
+            override fun onRemoveStream(stream: MediaStream?) {
+                if (isCloud && entry.remoteVideoTrack != null) {
+                    entry.remoteVideoTrack = null
+                    onRemoteVideoTrack?.invoke(clientId, null)
+                }
+            }
 
             override fun onDataChannel(dc: DataChannel?) {}
 
             override fun onRenegotiationNeeded() {}
 
-            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {}
+            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
+                val track = receiver?.track()
+                if (track is VideoTrack) {
+                    entry.remoteVideoTrack = track
+                    if (isCloud) onRemoteVideoTrack?.invoke(clientId, track)
+                }
+            }
         }
 
         val pc = pcf.createPeerConnection(rtcCfg, observer) ?: return null
-        entry = PeerEntry(clientId = clientId, pc = pc)
+        entry = PeerEntry(clientId = clientId, pc = pc, isCloud = isCloud)
 
-        // Attach shared single VideoTrack as SEND_ONLY
-        val sender = pc.addTrack(vTrack, listOf("lancast_stream"))
-        entry.videoSender = sender
-        applyBitrateCap(sender)
+        val streamIds = listOf("profman9cast_stream")
+        if (attachVideo) {
+            val vSender = pc.addTrack(vTrack, streamIds)
+            entry.videoSender = vSender
+            applyBitrateCap(vSender)
+        }
+        if (attachAudio && aTrack != null) {
+            val aSender = pc.addTrack(aTrack, streamIds)
+            entry.audioSender = aSender
+            applyAudioBitrateCap(aSender)
+        }
 
         peers[clientId] = entry
         return entry
+    }
+
+    private fun detectConnectionRoute(entry: PeerEntry) {
+        try {
+            entry.pc.getStats { report ->
+                var selectedPairId: String? = null
+                report.statsMap.values.forEach { st ->
+                    if (st.type == "transport") {
+                        selectedPairId = st.members["selectedCandidatePairId"] as? String
+                    }
+                }
+                val pair = selectedPairId?.let { report.statsMap[it] } ?: report.statsMap.values.firstOrNull {
+                    it.type == "candidate-pair" && it.members["nominated"] == true
+                }
+                val localId = pair?.members?.get("localCandidateId") as? String
+                val remoteId = pair?.members?.get("remoteCandidateId") as? String
+                val localType = localId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
+                val remoteType = remoteId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
+
+                val route = if (localType == "relay" || remoteType == "relay") "TURN Relay" else "P2P"
+                entry.routeLabel = route
+                if (entry.isCloud) {
+                    onCloudPeerState?.invoke(entry.clientId, "CONNECTED", route)
+                }
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun applyBitrateCap(sender: RtpSender?) {
@@ -225,17 +579,29 @@ class WebRtcHostEngine(
             val s = sender ?: return
             val params = s.parameters ?: return
             val maxBps = (targetBitrateMbps.coerceIn(0.6f, 12f) * 1_000_000f).toInt()
-            // Scale per-peer slightly when hosting many devices simultaneously
             val perPeerScale = when {
                 peers.size >= 5 -> 0.55f
                 peers.size >= 3 -> 0.75f
                 else -> 1.0f
             }
             val effectiveBps = (maxBps * perPeerScale).toInt().coerceAtLeast(500_000)
+            params.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
             params.encodings.forEach { enc ->
                 enc.maxBitrateBps = effectiveBps
                 enc.minBitrateBps = 250_000
                 enc.maxFramerate = targetFps.coerceIn(15, 60)
+            }
+            s.parameters = params
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun applyAudioBitrateCap(sender: RtpSender?) {
+        try {
+            val s = sender ?: return
+            val params = s.parameters ?: return
+            params.encodings.forEach { enc ->
+                enc.maxBitrateBps = if (stereoAudioEnabled) 128_000 else 64_000
             }
             s.parameters = params
         } catch (_: Exception) {
@@ -252,9 +618,241 @@ class WebRtcHostEngine(
         peers.values.forEach { applyBitrateCap(it.videoSender) }
     }
 
-    /** Handles a browser-generated SDP offer and replies with an SDP answer. */
+    /**
+     * Initiates an outbound PeerJS Cloud media call (Sender Mode) with dynamic Metered TURN ICE
+     * and combined Video + Internal System Audio tracks inside one MediaStream.
+     */
+    fun initiateCloudCall(
+        clientId: String,
+        onOfferCreated: (sdpOffer: String, hasTurnRelay: Boolean) -> Unit,
+        onFailure: (String) -> Unit,
+    ) {
+        asyncExecutor.execute {
+            try {
+                val iceResult = TurnCredentialProvider.fetchIceServersBlocking()
+                if (!iceResult.hasTurnRelay && iceResult.fallbackReason != null) {
+                    onLog("WARN", "TURN fetch fallback (${iceResult.fallbackReason}); using Google STUN")
+                } else {
+                    onLog("OK", "Metered TURN/STUN ICE ready (${iceResult.servers.size} servers)")
+                }
+
+                val attachAudio = shouldAttachOutgoingAudio()
+                val entry = createPeerEntry(
+                    clientId = clientId,
+                    isCloud = true,
+                    iceServers = iceResult.servers,
+                    attachVideo = true,
+                    attachAudio = attachAudio,
+                )
+                if (entry == null) {
+                    onFailure("WebRTC engine failed to initialize")
+                    return@execute
+                }
+
+                val constraints = MediaConstraints().apply {
+                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
+                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"))
+                }
+                entry.pc.createOffer(object : SimpleSdpObserver() {
+                    override fun onCreateSuccess(offerDesc: SessionDescription?) {
+                        if (offerDesc == null) {
+                            onFailure("Empty SDP offer generated")
+                            return
+                        }
+                        val tunedSdp = tuneLowLatencySdp(offerDesc.description)
+                        val tunedDesc = SessionDescription(SessionDescription.Type.OFFER, tunedSdp)
+                        entry.pc.setLocalDescription(object : SimpleSdpObserver() {
+                            override fun onSetSuccess() {
+                                onLog("OK", "Cloud WebRTC OFFER ready for $clientId (audio=$attachAudio)")
+                                onOfferCreated(tunedSdp, iceResult.hasTurnRelay)
+                            }
+
+                            override fun onSetFailure(error: String?) {
+                                closePeer(clientId)
+                                onFailure("setLocalDescription failed: ${error ?: "unknown"}")
+                            }
+                        }, tunedDesc)
+                    }
+
+                    override fun onCreateFailure(error: String?) {
+                        closePeer(clientId)
+                        onFailure("createOffer failed: ${error ?: "unknown"}")
+                    }
+                }, constraints)
+            } catch (t: Throwable) {
+                closePeer(clientId)
+                onFailure(t.message ?: "Failed to initiate WebRTC call")
+            }
+        }
+    }
+
+    /** Applies a remote PeerJS ANSWER for an outbound initiateCloudCall(). */
+    fun handleCloudAnswer(clientId: String, sdpAnswer: String) {
+        val entry = peers[clientId] ?: return
+        val desc = SessionDescription(SessionDescription.Type.ANSWER, sdpAnswer)
+        entry.pc.setRemoteDescription(object : SimpleSdpObserver() {
+            override fun onSetSuccess() {
+                entry.remoteDescSet = true
+                flushPendingIce(entry)
+                onLog("OK", "Cloud WebRTC ANSWER applied for $clientId")
+            }
+
+            override fun onSetFailure(error: String?) {
+                onLog("WARN", "Cloud setRemoteDescription(ANSWER) failed for $clientId: $error")
+                closePeer(clientId)
+            }
+        }, desc)
+    }
+
+    /**
+     * Handles an incoming PeerJS Cloud OFFER (Two-Way support):
+     * - isViewerDialIn = true: browser dialed Android's 6-digit code to watch Android's screen + audio.
+     * - isViewerDialIn = false: remote peer is sharing its screen/media TO Android's 6-digit code.
+     */
+    fun handleCloudOffer(
+        clientId: String,
+        sdpOffer: String,
+        isViewerDialIn: Boolean,
+        onAnswerCreated: (sdpAnswer: String, hasTurnRelay: Boolean) -> Unit,
+        onFailure: (String) -> Unit,
+    ) {
+        asyncExecutor.execute {
+            try {
+                val iceResult = TurnCredentialProvider.fetchIceServersBlocking()
+                val entry = createPeerEntry(
+                    clientId = clientId,
+                    isCloud = true,
+                    iceServers = iceResult.servers,
+                    attachVideo = false,
+                    attachAudio = false,
+                )
+                if (entry == null) {
+                    onFailure("WebRTC engine failed to initialize")
+                    return@execute
+                }
+
+                val remoteDesc = SessionDescription(SessionDescription.Type.OFFER, sdpOffer)
+                entry.pc.setRemoteDescription(object : SimpleSdpObserver() {
+                    override fun onSetSuccess() {
+                        entry.remoteDescSet = true
+                        flushPendingIce(entry)
+
+                        if (isViewerDialIn) {
+                            bindLocalTracksToOfferTransceivers(entry)
+                        } else {
+                            setTransceiversRecvOnly(entry)
+                        }
+
+                        val constraints = MediaConstraints().apply {
+                            mandatory.add(
+                                MediaConstraints.KeyValuePair(
+                                    "OfferToReceiveVideo",
+                                    if (isViewerDialIn) "false" else "true",
+                                ),
+                            )
+                            mandatory.add(
+                                MediaConstraints.KeyValuePair(
+                                    "OfferToReceiveAudio",
+                                    if (isViewerDialIn) "false" else "true",
+                                ),
+                            )
+                        }
+                        entry.pc.createAnswer(object : SimpleSdpObserver() {
+                            override fun onCreateSuccess(answerDesc: SessionDescription?) {
+                                if (answerDesc == null) {
+                                    onFailure("Empty SDP answer generated")
+                                    return
+                                }
+                                val tunedSdp = tuneLowLatencySdp(answerDesc.description)
+                                val tunedDesc = SessionDescription(SessionDescription.Type.ANSWER, tunedSdp)
+                                entry.pc.setLocalDescription(object : SimpleSdpObserver() {
+                                    override fun onSetSuccess() {
+                                        onLog("OK", "Cloud WebRTC ANSWER ready for $clientId (viewerDialIn=$isViewerDialIn)")
+                                        onAnswerCreated(tunedSdp, iceResult.hasTurnRelay)
+                                    }
+
+                                    override fun onSetFailure(error: String?) {
+                                        closePeer(clientId)
+                                        onFailure("setLocalDescription(ANSWER) failed: ${error ?: "unknown"}")
+                                    }
+                                }, tunedDesc)
+                            }
+
+                            override fun onCreateFailure(error: String?) {
+                                closePeer(clientId)
+                                onFailure("createAnswer failed: ${error ?: "unknown"}")
+                            }
+                        }, constraints)
+                    }
+
+                    override fun onSetFailure(error: String?) {
+                        closePeer(clientId)
+                        onFailure("setRemoteDescription(OFFER) failed: ${error ?: "unknown"}")
+                    }
+                }, remoteDesc)
+            } catch (t: Throwable) {
+                closePeer(clientId)
+                onFailure(t.message ?: "Failed to answer incoming WebRTC offer")
+            }
+        }
+    }
+
+    private fun bindLocalTracksToOfferTransceivers(entry: PeerEntry) {
+        val vTrack = videoTrack
+        val aTrack = audioTrack
+        val sendAudio = shouldAttachOutgoingAudio()
+        try {
+            for (transceiver in entry.pc.transceivers) {
+                when (transceiver.mediaType) {
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO -> {
+                        if (vTrack != null && entry.videoSender == null) {
+                            transceiver.sender.setTrack(vTrack, false)
+                            transceiver.sender.setStreams(listOf("profman9cast_stream"))
+                            transceiver.direction = RtpTransceiver.RtpTransceiverDirection.SEND_ONLY
+                            entry.videoSender = transceiver.sender
+                            applyBitrateCap(transceiver.sender)
+                        } else {
+                            transceiver.direction = RtpTransceiver.RtpTransceiverDirection.INACTIVE
+                        }
+                    }
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO -> {
+                        if (sendAudio && aTrack != null && entry.audioSender == null) {
+                            transceiver.sender.setTrack(aTrack, false)
+                            transceiver.sender.setStreams(listOf("profman9cast_stream"))
+                            transceiver.direction = RtpTransceiver.RtpTransceiverDirection.SEND_ONLY
+                            entry.audioSender = transceiver.sender
+                            applyAudioBitrateCap(transceiver.sender)
+                        } else {
+                            transceiver.direction = RtpTransceiver.RtpTransceiverDirection.INACTIVE
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(tag, "Transceiver track binding notice: ${t.message}")
+        }
+    }
+
+    private fun setTransceiversRecvOnly(entry: PeerEntry) {
+        try {
+            for (transceiver in entry.pc.transceivers) {
+                transceiver.direction = RtpTransceiver.RtpTransceiverDirection.RECV_ONLY
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Handles a local LAN browser-generated SDP offer and replies with an SDP answer. */
     fun handleBrowserOffer(clientId: String, sdpOffer: String) {
-        val entry = createPeerEntry(clientId) ?: return
+        val iceServers = buildLanIceServers()
+        val entry = createPeerEntry(
+            clientId = clientId,
+            isCloud = false,
+            iceServers = iceServers,
+            attachVideo = true,
+            attachAudio = false,
+        ) ?: return
         val remoteDesc = SessionDescription(SessionDescription.Type.OFFER, sdpOffer)
         entry.pc.setRemoteDescription(object : SimpleSdpObserver() {
             override fun onSetSuccess() {
@@ -267,16 +865,18 @@ class WebRtcHostEngine(
                 entry.pc.createAnswer(object : SimpleSdpObserver() {
                     override fun onCreateSuccess(answerDesc: SessionDescription?) {
                         if (answerDesc == null) return
+                        val tunedSdp = tuneLowLatencySdp(answerDesc.description)
+                        val tunedDesc = SessionDescription(SessionDescription.Type.ANSWER, tunedSdp)
                         entry.pc.setLocalDescription(object : SimpleSdpObserver() {
                             override fun onSetSuccess() {
-                                onSignalAnswer(clientId, answerDesc.description)
+                                onSignalAnswer(clientId, tunedSdp)
                                 onLog("OK", "WebRTC answer sent to $clientId")
                             }
 
                             override fun onSetFailure(error: String?) {
                                 onLog("WARN", "WebRTC setLocalDesc failed for $clientId: $error")
                             }
-                        }, answerDesc)
+                        }, tunedDesc)
                     }
 
                     override fun onCreateFailure(error: String?) {
@@ -297,7 +897,7 @@ class WebRtcHostEngine(
         val candidate = IceCandidate(sdpMid, sdpMLineIndex, candidateStr)
         synchronized(entry.pendingIce) {
             if (!entry.remoteDescSet) {
-                if (entry.pendingIce.size < 32) entry.pendingIce.add(candidate)
+                if (entry.pendingIce.size < 48) entry.pendingIce.add(candidate)
                 return
             }
         }
@@ -321,11 +921,54 @@ class WebRtcHostEngine(
         }
     }
 
+    private fun tuneLowLatencySdp(rawSdp: String): String {
+        val maxKbps = (targetBitrateMbps.coerceIn(0.6f, 12f) * 1000).toInt()
+        val startKbps = (maxKbps * 0.65f).toInt().coerceIn(450, 4000)
+        val opusFmt = if (stereoAudioEnabled) {
+            "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000"
+        } else {
+            "minptime=10;useinbandfec=1;maxaveragebitrate=64000"
+        }
+        var opusPt: String? = null
+        val lines = rawSdp.replace("\r\n", "\n").split("\n").toMutableList()
+        for (line in lines) {
+            if (line.startsWith("a=rtpmap:") && line.contains("opus/48000", ignoreCase = true)) {
+                opusPt = line.removePrefix("a=rtpmap:").substringBefore(" ").trim()
+                break
+            }
+        }
+        if (opusPt != null) {
+            for (i in lines.indices) {
+                val l = lines[i]
+                if (l.startsWith("a=fmtp:$opusPt ")) {
+                    lines[i] = "a=fmtp:$opusPt $opusFmt"
+                }
+            }
+        }
+        // Inject x-google bitrate hints on video codecs that don't already specify them
+        val out = StringBuilder(rawSdp.length + 128)
+        for (line in lines) {
+            out.append(line).append("\r\n")
+            if (line.startsWith("a=rtpmap:") &&
+                (line.contains("H264/", true) || line.contains("VP8/", true) || line.contains("VP9/", true))
+            ) {
+                val pt = line.removePrefix("a=rtpmap:").substringBefore(" ").trim()
+                val alreadyHasBitrate = lines.any {
+                    it.startsWith("a=fmtp:$pt ") && it.contains("x-google-max-bitrate")
+                }
+                if (!alreadyHasBitrate) {
+                    out.append("a=fmtp:$pt x-google-start-bitrate=$startKbps;x-google-max-bitrate=$maxKbps\r\n")
+                }
+            }
+        }
+        return out.toString()
+    }
+
     /**
      * Pushes a single Bitmap frame to ALL connected WebRTC peers using one shared I420 conversion.
      * Returns early with near-zero cost when no WebRTC peers are attached.
      */
-    fun pushBitmapFrame(bitmap: android.graphics.Bitmap, timestampNs: Long) {
+    fun pushBitmapFrame(bitmap: Bitmap, timestampNs: Long) {
         if (!initialized.get() || peers.isEmpty()) return
         val source = videoSource ?: return
         val width = bitmap.width
@@ -409,6 +1052,11 @@ class WebRtcHostEngine(
                     expectedEntry.connected = false
                     activePeerCount.updateAndGet { (it - 1).coerceAtLeast(0) }
                 }
+                if (expectedEntry.isCloud && expectedEntry.remoteVideoTrack != null) {
+                    expectedEntry.remoteVideoTrack = null
+                    onRemoteVideoTrack?.invoke(clientId, null)
+                }
+                if (peers.isEmpty()) sysCaptureActive.set(false)
                 try {
                     expectedEntry.pc.close()
                     expectedEntry.pc.dispose()
@@ -424,6 +1072,11 @@ class WebRtcHostEngine(
             removed.connected = false
             activePeerCount.updateAndGet { (it - 1).coerceAtLeast(0) }
         }
+        if (removed.isCloud && removed.remoteVideoTrack != null) {
+            removed.remoteVideoTrack = null
+            onRemoteVideoTrack?.invoke(clientId, null)
+        }
+        if (peers.isEmpty()) sysCaptureActive.set(false)
         try {
             removed.pc.close()
             removed.pc.dispose()
@@ -431,37 +1084,39 @@ class WebRtcHostEngine(
         }
     }
 
-    fun closeAllPeers() {
-        val ids = peers.keys.toList()
+    fun closeAllPeers(cloudOnly: Boolean = false) {
+        val ids = peers.entries
+            .filter { !cloudOnly || it.value.isCloud }
+            .map { it.key }
+            .toList()
         ids.forEach { closePeer(it) }
-        activePeerCount.set(0)
+        if (!cloudOnly) {
+            activePeerCount.set(0)
+            sysCaptureActive.set(false)
+        }
     }
 
     fun release() {
         closeAllPeers()
+        activeProjection = null
         synchronized(initLock) {
-            try {
-                videoTrack?.dispose()
-            } catch (_: Exception) {
-            }
+            runCatching { audioTrack?.dispose() }
+            audioTrack = null
+            runCatching { audioSource?.dispose() }
+            audioSource = null
+            runCatching { videoTrack?.dispose() }
             videoTrack = null
-            try {
-                videoSource?.dispose()
-            } catch (_: Exception) {
-            }
+            runCatching { videoSource?.dispose() }
             videoSource = null
-            try {
-                factory?.dispose()
-            } catch (_: Exception) {
-            }
+            runCatching { audioDeviceModule?.release() }
+            audioDeviceModule = null
+            runCatching { factory?.dispose() }
             factory = null
-            try {
-                eglBase?.release()
-            } catch (_: Exception) {
-            }
+            runCatching { eglBase?.release() }
             eglBase = null
             initialized.set(false)
         }
+        runCatching { asyncExecutor.shutdownNow() }
     }
 
     private open class SimpleSdpObserver : SdpObserver {

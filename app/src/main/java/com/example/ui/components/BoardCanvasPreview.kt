@@ -17,9 +17,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,6 +66,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,6 +80,7 @@ import com.example.model.BoardConfig
 import com.example.model.BoardDisplayMode
 import com.example.model.BoardElement
 import com.example.model.BoardElementKind
+import com.example.model.BoardEmbedHelper
 import com.example.model.BoardLoopTextAnimation
 import com.example.model.BoardOpenAnimation
 import com.example.model.BoardShapeType
@@ -193,6 +198,7 @@ fun BoardCanvasPreview(
         val canvasW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val canvasH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val scale = canvasW / 1280f
+        val boardZoom = config.zoomScale.coerceIn(0.5f, 2.5f)
 
         // 1. Classic Rich Background Layer
         val bg = config.background
@@ -349,7 +355,7 @@ fun BoardCanvasPreview(
             }
         }
 
-        // 5. Multi-Element Layers (true centered positioning matching TV receiver!)
+        // 5. Multi-Element Layers (true centered positioning matching TV receiver + zoom!)
         val countdownRem = remember(config.timerMode, config.countdownDurationSec, config.targetTimeHour, config.targetTimeMinute, nowMs / 1000L) {
             when (config.timerMode) {
                 BoardTimerMode.COUNTDOWN -> config.countdownDurationSec
@@ -358,6 +364,14 @@ fun BoardCanvasPreview(
             }
         }
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = boardZoom
+                    scaleY = boardZoom
+                },
+        ) {
         config.elements.forEach { el ->
             if (!el.visible) return@forEach
             if (el.kind == BoardElementKind.WIDGET && el.widgetKind == BoardWidgetKind.TIMER && config.timerMode == BoardTimerMode.NONE) {
@@ -452,18 +466,25 @@ fun BoardCanvasPreview(
                 )
             }
         }
+        }
 
         // 6. Corner Clock, Display Mode Pill & Progress Bar
         if (config.showClockCorner && config.timerMode != BoardTimerMode.CLOCK) {
             Text(
                 text = cornerClockStr,
-                fontFamily = JetBrainsMono,
-                fontSize = (24f * scale).coerceAtLeast(8f).sp,
-                fontWeight = FontWeight.Bold,
-                color = muted,
+                style = TextStyle(
+                    fontFamily = JetBrainsMono,
+                    fontSize = with(density) { (28f * scale).coerceAtLeast(6f).toSp() },
+                    fontWeight = FontWeight.Bold,
+                    color = muted,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(
+                        horizontal = with(density) { (36f * scale).toDp() },
+                        vertical = with(density) { (28f * scale).toDp() },
+                    ),
             )
         }
 
@@ -484,6 +505,16 @@ fun BoardCanvasPreview(
         }
 
         if (config.showProgressBar && config.timerMode.isCountdownLike) {
+            val totalSec = config.countdownDurationSec.coerceAtLeast(1)
+            val progressFraction = if (config.timerRunning && config.timerEndEpochMs > 0L) {
+                val remMs = (config.timerEndEpochMs - nowMs).coerceAtLeast(0L)
+                (remMs.toFloat() / (totalSec * 1000f)).coerceIn(0f, 1f)
+            } else if (config.timerMode == BoardTimerMode.COUNTDOWN_TO_TIME) {
+                val remSec = countdownRem.coerceAtLeast(0)
+                (remSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -493,7 +524,7 @@ fun BoardCanvasPreview(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.72f)
+                        .fillMaxWidth(progressFraction)
                         .fillMaxHeight()
                         .background(accent),
                 )
@@ -768,6 +799,9 @@ private fun CanvasElementContent(
     motionPhase: Float,
     openProgress: Float = 1f,
 ) {
+    val density = LocalDensity.current
+    val vSp: (Float) -> androidx.compose.ui.unit.TextUnit = { v -> with(density) { (v * scale).coerceAtLeast(1f).toSp() } }
+    val vDp: (Float) -> androidx.compose.ui.unit.Dp = { v -> with(density) { (v * scale).coerceAtLeast(0f).toDp() } }
     val textAlign = when (el.alignment) {
         BoardAlignment.LEFT -> TextAlign.Start
         BoardAlignment.RIGHT -> TextAlign.End
@@ -786,9 +820,9 @@ private fun CanvasElementContent(
             val shape = when (el.shapeType) {
                 BoardShapeType.PILL, BoardShapeType.DIVIDER -> CircleShape
                 BoardShapeType.CIRCLE -> CircleShape
-                BoardShapeType.ROUNDED_RECT -> RoundedCornerShape(12.dp)
+                BoardShapeType.ROUNDED_RECT -> RoundedCornerShape(vDp(24f))
             }
-            val hDp = if (el.shapeType == BoardShapeType.DIVIDER) 4.dp else (el.heightPct * 180f * el.scale).dp
+            val hDp = if (el.shapeType == BoardShapeType.DIVIDER) vDp(8f) else vDp(720f * el.heightPct * el.scale)
             val glassBrush = if (config.background.glassEnabled) {
                 Brush.verticalGradient(
                     listOf(
@@ -802,13 +836,13 @@ private fun CanvasElementContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(hDp.coerceAtLeast(4.dp))
+                    .height(hDp.coerceAtLeast(2.dp))
                     .clip(shape)
                     .background(glassBrush)
                     .then(
                         if (el.borderWidthPx > 0f || config.background.glassEnabled) {
                             Modifier.border(
-                                width = (if (el.borderWidthPx > 0f) el.borderWidthPx * 0.45f else 1f).dp,
+                                width = if (el.borderWidthPx > 0f) vDp(el.borderWidthPx).coerceAtLeast(0.75.dp) else 1.dp,
                                 color = if (config.background.glassEnabled) Color.White.copy(alpha = 0.34f) else border,
                                 shape = shape,
                             )
@@ -819,15 +853,15 @@ private fun CanvasElementContent(
 
         BoardElementKind.WIDGET -> when (el.widgetKind) {
             BoardWidgetKind.QR_CODE -> {
-                val side = (68f * el.scale).coerceIn(36f, 118f).dp
+                val side = vDp(240f * (el.widthPct / 0.22f) * el.scale).coerceIn(28.dp, 220.dp)
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(vDp(20f).coerceAtLeast(4.dp)),
                     color = Color.White,
                     shadowElevation = 4.dp,
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(6.dp),
+                        modifier = Modifier.padding(vDp(14f).coerceAtLeast(3.dp)),
                     ) {
                         if (el.qrSize > 0 && el.qrMatrix.isNotBlank()) {
                             Canvas(modifier = Modifier.size(side)) {
@@ -847,18 +881,18 @@ private fun CanvasElementContent(
                             }
                         } else {
                             Box(Modifier.size(side).background(Color(0xFFE2E8F0)), contentAlignment = Alignment.Center) {
-                                Text("QR", fontFamily = JetBrainsMono, fontSize = 10.sp, color = Color.DarkGray)
+                                Text("QR", fontFamily = JetBrainsMono, fontSize = vSp(20f), color = Color.DarkGray)
                             }
                         }
                         if (el.text.isNotBlank()) {
                             Text(
                                 text = el.text,
                                 fontFamily = JetBrainsMono,
-                                fontSize = 8.sp,
+                                fontSize = vSp(18f * el.scale),
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF043730),
                                 maxLines = 1,
-                                modifier = Modifier.padding(top = 3.dp),
+                                modifier = Modifier.padding(top = vDp(10f)),
                             )
                         }
                     }
@@ -874,21 +908,26 @@ private fun CanvasElementContent(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = timeStr,
-                        fontFamily = resolveBoardFontFamily(el.fontFamily),
-                        fontWeight = resolveBoardFontWeight(el.fontWeight),
-                        fontSize = (el.fontSizeSp * scale * el.scale).coerceIn(12f, 44f).sp,
-                        color = textCol,
-                        textAlign = textAlign,
+                        style = TextStyle(
+                            fontFamily = resolveBoardFontFamily(el.fontFamily),
+                            fontWeight = resolveBoardFontWeight(el.fontWeight),
+                            fontSize = vSp(el.fontSizeSp * el.scale),
+                            lineHeight = vSp(el.fontSizeSp * el.scale * 1.05f),
+                            color = textCol,
+                            textAlign = textAlign,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                         maxLines = 1,
                     )
                     if (el.showDate) {
                         Text(
                             text = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(nowMs)).uppercase(Locale.US),
                             fontFamily = JetBrainsMono,
-                            fontSize = (18f * scale * el.scale).coerceIn(7f, 14f).sp,
+                            fontSize = vSp(24f * el.scale),
                             fontWeight = FontWeight.Bold,
                             color = muted,
                             maxLines = 1,
+                            modifier = Modifier.padding(top = vDp(6f)),
                         )
                     }
                 }
@@ -905,21 +944,315 @@ private fun CanvasElementContent(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = timerStr,
-                        fontFamily = resolveBoardFontFamily(el.fontFamily),
-                        fontWeight = resolveBoardFontWeight(el.fontWeight),
-                        fontSize = (el.fontSizeSp * scale * el.scale).coerceIn(14f, 46f).sp,
-                        color = timerAccent,
-                        textAlign = textAlign,
+                        style = TextStyle(
+                            fontFamily = resolveBoardFontFamily(el.fontFamily),
+                            fontWeight = resolveBoardFontWeight(el.fontWeight),
+                            fontSize = vSp(el.fontSizeSp * el.scale),
+                            lineHeight = vSp(el.fontSizeSp * el.scale * 1.04f),
+                            color = timerAccent,
+                            textAlign = textAlign,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                         maxLines = 1,
                     )
                     if (config.timerMode == BoardTimerMode.COUNTDOWN_TO_TIME) {
                         Text(
                             text = "UNTIL ${config.formattedTargetTime(nowMs).uppercase(Locale.US)}",
                             fontFamily = JetBrainsMono,
-                            fontSize = (16f * scale).coerceAtLeast(7f).sp,
+                            fontSize = vSp(22f * el.scale),
                             fontWeight = FontWeight.Bold,
                             color = muted,
                             maxLines = 1,
+                            modifier = Modifier.padding(top = vDp(6f)),
+                        )
+                    }
+                }
+            }
+            BoardWidgetKind.EMBED_LINK -> {
+                val safeUrl = remember(el.embedUrl) { BoardEmbedHelper.toEmbedUrl(el.embedUrl) }
+                val provider = remember(safeUrl) {
+                    if (safeUrl.isBlank()) "EMBED READY" else BoardEmbedHelper.detectProvider(safeUrl)
+                }
+                val domain = remember(safeUrl) { BoardEmbedHelper.extractDomain(safeUrl) }
+                val isLight = config.theme == com.example.model.BoardTheme.MINIMAL_LIGHT || config.invertedColors
+                val cardBg = if (isLight) Color.White.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.09f)
+                val cardBorder = if (isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.24f)
+                val cardH = vDp(720f * el.heightPct * el.scale).coerceAtLeast(68.dp)
+                val radius = vDp(20f).coerceAtLeast(8.dp)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(cardH)
+                        .clip(RoundedCornerShape(radius))
+                        .background(cardBg)
+                        .border(1.dp, cardBorder, RoundedCornerShape(radius)),
+                ) {
+                    if (el.showEmbedChrome) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isLight) Color.Black.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.28f))
+                                .padding(horizontal = vDp(16f).coerceAtLeast(6.dp), vertical = vDp(10f).coerceAtLeast(4.dp)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(vDp(10f).coerceAtLeast(4.dp)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(vDp(10f).coerceAtLeast(4.dp))
+                                    .clip(CircleShape)
+                                    .background(accent),
+                            )
+                            Text(
+                                text = el.embedLabel.ifBlank { if (safeUrl.isBlank()) "Live Embed Frame" else provider },
+                                fontFamily = resolveBoardFontFamily(el.fontFamily),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = vSp(17f),
+                                color = textCol,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (domain.isNotBlank()) {
+                                Text(
+                                    text = domain,
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = vSp(13f),
+                                    color = muted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(vDp(16f).coerceAtLeast(6.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(vDp(8f).coerceAtLeast(3.dp)),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = accent.copy(alpha = if (isLight) 0.16f else 0.22f),
+                            ) {
+                                Text(
+                                    text = provider,
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = vSp(14f),
+                                    color = if (isLight) Color(0xFF043730) else accent,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(
+                                        horizontal = vDp(12f).coerceAtLeast(5.dp),
+                                        vertical = vDp(4f).coerceAtLeast(2.dp),
+                                    ),
+                                )
+                            }
+                            Text(
+                                text = if (safeUrl.isBlank()) {
+                                    "Paste a Slides, OneDrive, or web link"
+                                } else {
+                                    "Live embed active on TV receiver"
+                                },
+                                fontFamily = resolveBoardFontFamily(el.fontFamily),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = vSp(22f),
+                                color = textCol,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (safeUrl.isNotBlank()) {
+                                Text(
+                                    text = safeUrl,
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = vSp(13f),
+                                    color = muted,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            BoardWidgetKind.INFO_CARD -> {
+                val isLight = config.theme == com.example.model.BoardTheme.MINIMAL_LIGHT || config.invertedColors
+                val parts = remember(el.text) {
+                    val raw = el.text.ifBlank { "LABEL\nKey Info\nShort supporting detail" }
+                    val lines = raw.split('\n', '|').map { it.trim() }.filter { it.isNotEmpty() }
+                    lines
+                }
+                val kicker = parts.getOrNull(0).orEmpty()
+                val value = parts.getOrNull(1).orEmpty()
+                val note = parts.getOrNull(2).orEmpty()
+                val radius = vDp(22f).coerceAtLeast(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(radius))
+                        .background(if (isLight) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, if (isLight) Color.Black.copy(alpha = 0.12f) else accent.copy(alpha = 0.35f), RoundedCornerShape(radius))
+                        .padding(horizontal = vDp(26f).coerceAtLeast(10.dp), vertical = vDp(20f).coerceAtLeast(8.dp)),
+                    horizontalAlignment = when (el.alignment) {
+                        BoardAlignment.LEFT -> Alignment.Start
+                        BoardAlignment.RIGHT -> Alignment.End
+                        BoardAlignment.CENTER -> Alignment.CenterHorizontally
+                    },
+                    verticalArrangement = Arrangement.spacedBy(vDp(6f).coerceAtLeast(2.dp)),
+                ) {
+                    if (kicker.isNotBlank()) {
+                        Text(
+                            text = kicker.uppercase(Locale.US),
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = vSp(15f * el.scale),
+                            color = if (isLight) Color(0xFF043730) else accent,
+                            maxLines = 1,
+                        )
+                    }
+                    if (value.isNotBlank()) {
+                        Text(
+                            text = value,
+                            fontFamily = resolveBoardFontFamily(el.fontFamily),
+                            fontWeight = resolveBoardFontWeight(el.fontWeight),
+                            fontSize = vSp(el.fontSizeSp * el.scale),
+                            color = textCol,
+                            textAlign = textAlign,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (note.isNotBlank()) {
+                        Text(
+                            text = note,
+                            fontFamily = resolveBoardFontFamily(el.fontFamily),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = vSp(19f * el.scale),
+                            color = muted,
+                            textAlign = textAlign,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            BoardWidgetKind.AGENDA -> {
+                val isLight = config.theme == com.example.model.BoardTheme.MINIMAL_LIGHT || config.invertedColors
+                val rows = remember(el.text) {
+                    el.text.split('\n')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .take(6)
+                        .map { line ->
+                            val idx = line.indexOf('|')
+                            if (idx > 0) line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+                            else "•" to line
+                        }
+                }
+                val radius = vDp(22f).coerceAtLeast(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(radius))
+                        .background(if (isLight) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.09f))
+                        .border(1.dp, if (isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.22f), RoundedCornerShape(radius))
+                        .padding(horizontal = vDp(26f).coerceAtLeast(10.dp), vertical = vDp(18f).coerceAtLeast(8.dp)),
+                    verticalArrangement = Arrangement.spacedBy(vDp(10f).coerceAtLeast(4.dp)),
+                ) {
+                    rows.forEachIndexed { idx, (time, title) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(vDp(14f).coerceAtLeast(6.dp)),
+                        ) {
+                            Text(
+                                text = time,
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = vSp(el.fontSizeSp * 0.85f * el.scale),
+                                color = if (isLight) Color(0xFF043730) else accent,
+                                maxLines = 1,
+                                modifier = Modifier.width(vDp(92f).coerceAtLeast(32.dp)),
+                            )
+                            Text(
+                                text = title,
+                                fontFamily = resolveBoardFontFamily(el.fontFamily),
+                                fontWeight = resolveBoardFontWeight(el.fontWeight),
+                                fontSize = vSp(el.fontSizeSp * el.scale),
+                                color = textCol,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (idx < rows.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.10f)),
+                            )
+                        }
+                    }
+                }
+            }
+            BoardWidgetKind.PROGRESS -> {
+                val isLight = config.theme == com.example.model.BoardTheme.MINIMAL_LIGHT || config.invertedColors
+                val pct = el.progressPct.coerceIn(0, 100)
+                val radius = vDp(20f).coerceAtLeast(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(radius))
+                        .background(if (isLight) Color.White.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.09f))
+                        .border(1.dp, if (isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.22f), RoundedCornerShape(radius))
+                        .padding(horizontal = vDp(24f).coerceAtLeast(10.dp), vertical = vDp(16f).coerceAtLeast(7.dp)),
+                    verticalArrangement = Arrangement.spacedBy(vDp(10f).coerceAtLeast(4.dp)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = el.text.ifBlank { "Progress" },
+                            fontFamily = resolveBoardFontFamily(el.fontFamily),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = vSp(22f * el.scale),
+                            color = textCol,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(vDp(12f).coerceAtLeast(4.dp)))
+                        Text(
+                            text = "$pct%",
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Black,
+                            fontSize = vSp(22f * el.scale),
+                            color = if (isLight) Color(0xFF043730) else accent,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(vDp(16f).coerceAtLeast(6.dp))
+                            .clip(CircleShape)
+                            .background(if (isLight) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.16f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(pct / 100f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(accent),
                         )
                     }
                 }
@@ -927,18 +1260,18 @@ private fun CanvasElementContent(
         }
 
         BoardElementKind.TEXT -> {
-            val pillShape = if (el.pillRadiusDp >= 80f) CircleShape else RoundedCornerShape((el.pillRadiusDp * 0.45f).dp)
+            val pillShape = if (el.pillRadiusDp >= 80f) CircleShape else RoundedCornerShape(vDp(el.pillRadiusDp))
             var autoFitFactor by remember(el.id, el.text, el.fontSizeSp, el.widthPct, el.scale, el.autoFit) {
                 mutableFloatStateOf(1f)
             }
             val effectiveRatio = if (el.autoFit) autoFitFactor else 1f
-            val baseFontSp = (el.fontSizeSp * scale * el.scale * effectiveRatio).coerceIn(6f, 44f)
-            val fontSp = baseFontSp.sp
+            val virtualFontPx = el.fontSizeSp * el.scale * effectiveRatio
+            val fontSp = vSp(virtualFontPx)
             val shadowObj = if (el.shadowEnabled) {
                 Shadow(
                     color = parseBoardHex(el.shadowColorHex, Color.Black).copy(alpha = 0.72f),
-                    offset = Offset(0f, 3f),
-                    blurRadius = (el.shadowBlurPx * 0.4f).coerceAtLeast(2f),
+                    offset = Offset(0f, 6f * scale),
+                    blurRadius = (el.shadowBlurPx * scale).coerceAtLeast(1f),
                 )
             } else null
 
@@ -946,11 +1279,12 @@ private fun CanvasElementContent(
                 fontFamily = resolveBoardFontFamily(el.fontFamily),
                 fontWeight = resolveBoardFontWeight(el.fontWeight),
                 fontSize = fontSp,
-                letterSpacing = (el.fontSizeSp * scale * el.scale * effectiveRatio * el.letterSpacingEm).sp,
-                lineHeight = fontSp * el.lineHeightMult.coerceIn(0.9f, 2.0f),
+                letterSpacing = with(density) { (virtualFontPx * el.letterSpacingEm * scale).toSp() },
+                lineHeight = vSp(virtualFontPx * el.lineHeightMult.coerceIn(0.85f, 2.2f)),
                 color = textCol,
                 textAlign = textAlign,
                 shadow = shadowObj,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
             )
 
             val displayedText = if (el.openAnimation == BoardOpenAnimation.TYPEWRITER && openProgress < 0.999f) {
@@ -971,7 +1305,7 @@ private fun CanvasElementContent(
                         .clip(pillShape)
                         .background(parseBoardHex(el.pillColorHex, accent).copy(alpha = el.pillOpacity.coerceIn(0f, 1f)))
                         .border(0.85.dp, glassPillBorder, pillShape)
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                        .padding(horizontal = vDp(24f * el.scale), vertical = vDp(10f * el.scale))
                 } else Modifier,
             ) {
                 if (el.outlineEnabled) {
@@ -981,7 +1315,7 @@ private fun CanvasElementContent(
                             color = parseBoardHex(el.outlineColorHex, Color(0xFF02100D)),
                             shadow = null,
                             drawStyle = Stroke(
-                                width = (el.outlineWidthPx * 1.15f * scale * 2f).coerceIn(1.5f, 6f),
+                                width = (el.outlineWidthPx * 2f * el.scale * scale).coerceAtLeast(1f),
                                 join = StrokeJoin.Round,
                             ),
                         ),

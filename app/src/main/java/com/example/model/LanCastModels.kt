@@ -303,6 +303,7 @@ data class ExtractedMedia(
     val sizeBytes: Long? = null,
     val thumbnailUrl: String? = null,
     val candidates: List<StreamCandidate> = emptyList(),
+    val extractionSource: String = "",
 ) {
     val effectiveUrl: String
         get() = if (useProxy) proxyUrl else streamUrl
@@ -391,6 +392,29 @@ data class LiveTelemetry(
         get() = "http://$localIp:$serverPort/api/frame.jpg"
 }
 
+enum class CloudCastPhase(val label: String) {
+    DISCONNECTED("Offline"),
+    REGISTERING("Registering"),
+    WAITING("Waiting"),
+    FETCHING_TURN("Fetching ICE"),
+    CONNECTING("Connecting"),
+    LIVE("Live"),
+    ERROR("Error"),
+}
+
+data class CloudCastUiState(
+    val pairingCode: String = "",
+    val hostPeerId: String = "",
+    val targetCodeInput: String = "",
+    val phase: CloudCastPhase = CloudCastPhase.DISCONNECTED,
+    val statusText: String = "Connecting to PeerJS Cloud...",
+    val routeLabel: String = "Standby",
+    val activeRemotePeerId: String? = null,
+    val turnReady: Boolean = false,
+    val incomingStreamActive: Boolean = false,
+    val errorMessage: String? = null,
+)
+
 data class BroadcastUiState(
     val activeMode: AppMode = AppMode.SCREENSTREAM,
     val status: StreamStatus = StreamStatus.IDLE,
@@ -441,4 +465,13 @@ data class BroadcastUiState(
     val ytDlpVersion: String = "",
     val ytDlpLastUpdateMs: Long = 0L,
     val ytDlpUpdating: Boolean = false,
+    val extractionOverlayVisible: Boolean = false,
+    val extractionNonce: Long = 0L,
+    val extractionTargetUrl: String = "",
+    val extractionStageText: String = "",
+    val extractionIsDirectUrl: Boolean = false,
+    val extractionCompleted: Boolean = false,
+    val extractionCookieCount: Int = 0,
+    val extractionHitsCount: Int = 0,
+    val cloudCast: CloudCastUiState = CloudCastUiState(),
 )

@@ -306,6 +306,8 @@ ${paletteRootCss(palette)}
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       overflow: hidden;
       user-select: none;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
     }
     #stage {
       position: relative;
@@ -492,13 +494,54 @@ ${BoardReceiverAssets.BOARD_CSS}
       align-items: center;
       justify-content: space-between;
       z-index: 20;
-      transition: opacity 0.45s ease;
+      transition: opacity 0.4s ease, transform 0.4s ease, visibility 0.4s ease;
       gap: 8px;
       flex-wrap: wrap;
-    }
-    body.ui-idle #hud, body.ui-idle #titleToast {
-      opacity: 0 !important;
       pointer-events: none;
+    }
+    #hud > * { pointer-events: auto; }
+    body.ui-idle #hud {
+      opacity: 0;
+      transform: translateY(-10px);
+      visibility: hidden;
+      pointer-events: none;
+    }
+    body.ui-idle #hud > * {
+      pointer-events: none;
+    }
+    body.ui-idle #titleToast {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .hud-zoom-group {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .hud-zoom-group .hud-btn {
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      padding: 7px 10px;
+      min-width: 30px;
+    }
+    .hud-zoom-group .hud-zoom-label {
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      padding: 7px 8px;
+      min-width: 48px;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+    }
+    .hud-zoom-group.active {
+      border-color: var(--accent);
+    }
+    .hud-zoom-group.active .hud-zoom-label {
+      color: var(--accent);
     }
     .hud-pill {
       display: inline-flex;
@@ -630,6 +673,11 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         <button class="hud-btn" id="audioToggleBtn" type="button">Tap for Audio</button>
         <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">Guard Off</button>
         <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Cover / Stretch (Z)">Fit</button>
+        <div class="hud-zoom-group" id="zoomGroup" role="group" aria-label="Zoom controls">
+          <button class="hud-btn" id="zoomOutBtn" type="button" title="Zoom out (-)" aria-label="Zoom out">−</button>
+          <button class="hud-btn hud-zoom-label" id="zoomResetBtn" type="button" title="Reset zoom (0)" aria-label="Reset zoom to 100%">100%</button>
+          <button class="hud-btn" id="zoomInBtn" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        </div>
         <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">PiP</button>
         <button class="hud-btn" id="snapBtn" type="button" title="Save snapshot frame">Snap</button>
         <button class="hud-btn" id="fsBtn" type="button">Fullscreen</button>
@@ -882,6 +930,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       pinGate.style.display = 'none';
       pinErr.textContent = '';
       if (currentMode === 'IDLE') standby.style.display = 'flex';
+      showHudTemporarily();
     }
 
     async function submitPin() {
@@ -915,20 +964,74 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     pinBtn.addEventListener('click', submitPin);
     pinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPin(); });
 
-    function showHudTemporarily() {
-      const hud = document.getElementById('hud');
-      document.body.classList.remove('ui-idle');
-      hud.style.opacity = '1';
-      if (hudTimer) clearTimeout(hudTimer);
-      if (currentMode !== 'IDLE' && pinGate.style.display === 'none') {
+    const hudEl = document.getElementById('hud');
+    let hudInteracting = false;
+    let lastPointerType = 'mouse';
+    let lastMoveX = -1;
+    let lastMoveY = -1;
+    function isPinGateHidden() {
+      if (!pinGate) return true;
+      return window.getComputedStyle(pinGate).display === 'none';
+    }
+    function scheduleHudFade() {
+      if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
+      if (currentMode !== 'IDLE' && isPinGateHidden() && !hudInteracting) {
         hudTimer = setTimeout(() => {
-          document.body.classList.add('ui-idle');
-        }, 3500);
+          if (!hudInteracting && currentMode !== 'IDLE' && isPinGateHidden()) {
+            document.body.classList.add('ui-idle');
+          }
+        }, 3000);
       }
     }
-    document.addEventListener('mousemove', showHudTemporarily);
+    function showHudTemporarily() {
+      document.body.classList.remove('ui-idle');
+      scheduleHudFade();
+    }
+    function isFocusVisible(el) {
+      if (!el || !el.matches) return false;
+      try { return el.matches(':focus-visible'); } catch (err) { return false; }
+    }
+    function onHudPointerMove(e) {
+      if (e && e.pointerType) lastPointerType = e.pointerType;
+      const x = (e && typeof e.clientX === 'number') ? e.clientX : -1;
+      const y = (e && typeof e.clientY === 'number') ? e.clientY : -1;
+      if (lastMoveX >= 0 && lastMoveY >= 0 && Math.abs(x - lastMoveX) < 4 && Math.abs(y - lastMoveY) < 4) {
+        return;
+      }
+      lastMoveX = x;
+      lastMoveY = y;
+      showHudTemporarily();
+    }
+    if (hudEl) {
+      hudEl.addEventListener('mouseenter', () => {
+        if (lastPointerType === 'touch') return;
+        hudInteracting = true;
+        if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
+      });
+      hudEl.addEventListener('mouseleave', () => { hudInteracting = false; scheduleHudFade(); });
+      hudEl.addEventListener('focusin', (e) => {
+        if (!isFocusVisible(e.target)) return;
+        hudInteracting = true;
+        if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
+      });
+      hudEl.addEventListener('focusout', () => { hudInteracting = false; scheduleHudFade(); });
+      hudEl.addEventListener('click', (e) => {
+        if (e.detail > 0 && e.target && e.target.closest) {
+          const btn = e.target.closest('button');
+          if (btn && btn.blur) btn.blur();
+        }
+        hudInteracting = false;
+        showHudTemporarily();
+      });
+    }
+    document.addEventListener('pointerdown', (e) => {
+      if (e && e.pointerType) lastPointerType = e.pointerType;
+    }, { passive: true });
+    document.addEventListener('pointermove', onHudPointerMove, { passive: true });
+    document.addEventListener('mousemove', onHudPointerMove, { passive: true });
     document.addEventListener('keydown', showHudTemporarily);
     document.addEventListener('touchstart', () => {
+      lastPointerType = 'touch';
       showHudTemporarily();
       if (audioEnabled && audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     }, { passive: true });
@@ -1038,6 +1141,65 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       showBanner('Display mode: ' + FIT_LABELS[fitIdx]);
       setTimeout(() => showBanner(''), 1400);
     });
+
+    // --- Receiver Zoom Controls (applies cleanly to Boards, Video, Images & Mirror) ---
+    const ZOOM_STEPS = [0.5, 0.65, 0.75, 0.85, 1.0, 1.15, 1.25, 1.4, 1.5, 1.75, 2.0, 2.25, 2.5];
+    const ZOOM_KEY = 'lancast_rx_zoom_v1';
+    window._lcReceiverZoom = (() => {
+      try {
+        const saved = parseFloat(localStorage.getItem(ZOOM_KEY) || '1');
+        if (!isNaN(saved) && saved >= 0.5 && saved <= 2.5) return saved;
+      } catch (e) {}
+      return 1.0;
+    })();
+    const zoomGroup = document.getElementById('zoomGroup');
+    const zoomOutBtn = document.getElementById('zoomOutBtn');
+    const zoomResetBtn = document.getElementById('zoomResetBtn');
+    const zoomInBtn = document.getElementById('zoomInBtn');
+
+    function updateReceiverZoomUi() {
+      const rxZ = Number(window._lcReceiverZoom || 1);
+      const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
+      const displayZ = isBoard ? getBoardEffectiveZoom() : rxZ;
+      if (zoomResetBtn) zoomResetBtn.textContent = Math.round(displayZ * 100) + '%';
+      if (zoomGroup) zoomGroup.classList.toggle('active', Math.abs(displayZ - 1.0) > 0.01);
+      if (zoomOutBtn) zoomOutBtn.disabled = rxZ <= ZOOM_STEPS[0] + 0.001;
+      if (zoomInBtn) zoomInBtn.disabled = rxZ >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001;
+    }
+    function applyReceiverZoom(nextZ, announce) {
+      const clamped = Math.max(0.5, Math.min(2.5, Number(nextZ) || 1));
+      window._lcReceiverZoom = clamped;
+      try { localStorage.setItem(ZOOM_KEY, clamped.toFixed(2)); } catch (e) {}
+      const scaleCss = Math.abs(clamped - 1.0) < 0.005 ? '' : ('scale(' + clamped.toFixed(3) + ')');
+      [rtcVideo, screenFeed, castVideo, castImage].forEach((el) => {
+        if (!el) return;
+        el.style.transformOrigin = 'center center';
+        el.style.transform = scaleCss;
+      });
+      if (typeof applyBoardLayerTransform === 'function') applyBoardLayerTransform(false);
+      updateReceiverZoomUi();
+      if (announce) {
+        const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
+        const pct = Math.round((isBoard ? getBoardEffectiveZoom() : clamped) * 100);
+        showBanner('Zoom: ' + pct + '%');
+        setTimeout(() => showBanner(''), 1200);
+      }
+    }
+    function stepReceiverZoom(dir) {
+      const cur = Number(window._lcReceiverZoom || 1);
+      let idx = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < ZOOM_STEPS.length; i++) {
+        const d = Math.abs(ZOOM_STEPS[i] - cur);
+        if (d < bestDiff) { bestDiff = d; idx = i; }
+      }
+      const nextIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, idx + dir));
+      applyReceiverZoom(ZOOM_STEPS[nextIdx], true);
+    }
+    if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => stepReceiverZoom(-1));
+    if (zoomInBtn) zoomInBtn.addEventListener('click', () => stepReceiverZoom(1));
+    if (zoomResetBtn) zoomResetBtn.addEventListener('click', () => applyReceiverZoom(1.0, true));
+    applyReceiverZoom(window._lcReceiverZoom, false);
     pipBtn.addEventListener('click', async () => {
       try {
         if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
@@ -1079,6 +1241,9 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       if (k === 'f') fsBtn.click();
       else if (k === 'm') audioToggleBtn.click();
       else if (k === 'z') fitBtn.click();
+      else if (k === '+' || k === '=') stepReceiverZoom(1);
+      else if (k === '-' || k === '_') stepReceiverZoom(-1);
+      else if (k === '0') applyReceiverZoom(1.0, true);
       else if (k === 'p' && pipBtn.style.display !== 'none') pipBtn.click();
       else if (k === ' ' && currentMode === 'CASTING' && (currentCastKind === 'VIDEO' || currentCastKind === 'AUDIO')) {
         e.preventDefault();
@@ -1893,6 +2058,7 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         statusBadge.className = 'hud-pill live';
         updateHudMeta(d.actualFps, Number(d.bitrateMbps || 0));
       } else if (isCasting) {
+        const modeChanged = currentMode !== 'CASTING';
         currentMode = 'CASTING';
         stopWebRtc();
         stopOffloadLoop();
@@ -1923,7 +2089,8 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         statusLabel.textContent = castKind === 'VIDEO' ? 'CASTING' : castKind;
         statusBadge.className = 'hud-pill casting';
         updateHudMeta();
-        showHudTemporarily();
+        updateReceiverZoomUi();
+        if (modeChanged) showHudTemporarily();
       } else {
         if (currentMode !== 'IDLE') {
           currentMode = 'IDLE';

@@ -29,11 +29,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.BoardConfig
+import com.example.model.BoardEmbedHelper
 import com.example.model.BoardTimerMode
 import com.example.model.CastMediaKind
 import com.example.model.CastPlaybackState
@@ -173,6 +178,156 @@ fun LocalFilesPickerCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun CloudPresentationsCard(
+    onOpenGoogleDrive: () -> Unit,
+    onOpenOneDrive: () -> Unit,
+    onEmbedPresentationLink: (url: String, label: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    var shareUrl by remember { mutableStateOf("") }
+    var deckLabel by remember { mutableStateOf("") }
+    var urlError by remember { mutableStateOf<String?>(null) }
+
+    val normalizedPreview = remember(shareUrl) {
+        if (shareUrl.isBlank()) "" else BoardEmbedHelper.toEmbedUrl(shareUrl)
+    }
+    val detectedProvider = remember(normalizedPreview) {
+        if (normalizedPreview.isBlank()) null else BoardEmbedHelper.detectProvider(normalizedPreview)
+    }
+
+    StudioCard(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_link),
+                contentDescription = null,
+                tint = cs.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = "Cloud Presentations",
+                style = MaterialTheme.typography.titleLarge,
+                color = cs.onSurface,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Open slides and PDFs from Google Drive or Microsoft OneDrive using Android's file picker — or paste a share link to embed directly on the Board.",
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MediaTileButton(
+                title = "Google Drive",
+                subtitle = "PDF · Slides · PPTX",
+                iconRes = R.drawable.ic_description,
+                onClick = onOpenGoogleDrive,
+                testTag = "cast_connect_gdrive_button",
+                modifier = Modifier.weight(1f),
+            )
+            MediaTileButton(
+                title = "OneDrive",
+                subtitle = "PowerPoint · PDF",
+                iconRes = R.drawable.ic_description,
+                onClick = onOpenOneDrive,
+                testTag = "cast_connect_onedrive_button",
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            text = "EMBED SHARE LINK ON BOARD",
+            style = MaterialTheme.typography.labelSmall,
+            color = cs.primary,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = shareUrl,
+            onValueChange = {
+                shareUrl = it
+                urlError = null
+            },
+            label = { Text("Google Slides, OneDrive, or web link") },
+            placeholder = { Text("https://docs.google.com/presentation/d/…") },
+            singleLine = true,
+            isError = urlError != null,
+            supportingText = when {
+                urlError != null -> {
+                    { Text(urlError.orEmpty()) }
+                }
+                detectedProvider != null -> {
+                    { Text("Detected: $detectedProvider · auto-formatted for TV embed") }
+                }
+                else -> null
+            },
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cast_cloud_embed_url_input"),
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = deckLabel,
+            onValueChange = { deckLabel = it.take(40) },
+            label = { Text("Deck Title (optional)") },
+            placeholder = { Text("Q4 Product Review") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cast_cloud_embed_label_input"),
+        )
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = {
+                val safe = BoardEmbedHelper.toEmbedUrl(shareUrl)
+                if (safe.isBlank()) {
+                    urlError = "Enter a valid http:// or https:// share link"
+                } else {
+                    urlError = null
+                    onEmbedPresentationLink(safe, deckLabel.trim())
+                    shareUrl = ""
+                    deckLabel = ""
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("cast_cloud_embed_open_button"),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_tv),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Embed on Board", maxLines = 1)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Drive and OneDrive files open through Android's built-in storage provider with no extra login required. Share links must allow viewing on the receiver screen.",
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant.copy(alpha = 0.85f),
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+        )
     }
 }
 

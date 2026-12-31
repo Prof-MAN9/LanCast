@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
 import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -191,6 +192,7 @@ class YtDlpExtractor(private val appContext: Context) {
     suspend fun extract(
         sourceUrl: String,
         localBaseUrl: String,
+        browserContext: BrowserExtractionContext? = null,
         buildProxyUrl: (
             localBase: String,
             target: String,
@@ -211,49 +213,108 @@ class YtDlpExtractor(private val appContext: Context) {
             }
 
             val isYt = YouTubeClientHeaders.isYouTubeUrl(sourceUrl)
-            // Single consolidated fast pass first (`ios,android_vr,web_safari` yields HD HLS + HD DASH A/V + 360p muxed in one boot).
-            // Only fall back to a second pass (`tv,android,mweb`) if pass 1 returned zero playable formats or no HD stream due to error.
-            val attempts: List<Pair<String, String?>> = if (isYt) {
-                listOf(
-                    "yt:ios+vr+safari" to "youtube:player_client=ios,android_vr,web_safari",
-                    "yt:tv+android+mweb" to "youtube:player_client=tv,android,mweb",
+            val cookieFile = browserContext?.cookiesFilePath?.takeIf { it.isNotBlank() && File(it).isFile && File(it).length() > 0L }
+            val hasCookies = cookieFile != null
+
+            data class AttemptPlan(
+                val label: String,
+                val extractorArgs: String?,
+                val includeCookies: Boolean,
+                val sourceLabel: String,
+            )
+
+            // Single-pass consolidated client queries (never split `-g` video/audio calls).
+            // IMPORTANT: yt-dlp skips `android_vr`/`ios` when --cookies is passed, so when browser cookies
+            // are available on YouTube we query cookie-respecting web clients first and fall back to a
+            // clean cookieless `ios,android_vr` pass if pass 1 fails or only yields <= 480p.
+            val attempts: List<AttemptPlan> = when {
+                isYt && hasCookies -> listOf(
+                    AttemptPlan(
+                        label = "yt:cookies+safari+mweb+web",
+                        extractorArgs = "youtube:player_client=web_safari,mweb,web",
+                        includeCookies = true,
+                        sourceLabel = "yt-dlp + cookies",
+                    ),
+                    AttemptPlan(
+                        label = "yt:cookieless+ios+vr",
+                        extractorArgs = "youtube:player_client=ios,android_vr",
+                        includeCookies = false,
+                        sourceLabel = "yt-dlp (cookieless)",
+                    ),
                 )
-            } else {
-                listOf("default" to null)
+                isYt -> listOf(
+                    AttemptPlan(
+                        label = "yt:ios+vr+safari",
+                        extractorArgs = "youtube:player_client=ios,android_vr,web_safari",
+                        includeCookies = false,
+                        sourceLabel = "yt-dlp",
+                    ),
+                    AttemptPlan(
+                        label = "yt:tv+android+mweb",
+                        extractorArgs = "youtube:player_client=tv,android,mweb",
+                        includeCookies = false,
+                        sourceLabel = "yt-dlp",
+                    ),
+                )
+                else -> listOf(
+                    AttemptPlan(
+                        label = "default",
+                        extractorArgs = null,
+                        includeCookies = hasCookies,
+                        sourceLabel = if (hasCookies) "yt-dlp + cookies" else "yt-dlp",
+                    ),
+                )
             }
 
             DiagnosticLogger.logApp(
                 "INFO",
                 "YTDLP",
-                "Resolving URL: $sourceUrl (isYouTube=$isYt, ver=${readInstalledVersion()})",
+                "Resolving URL: $sourceUrl (isYouTube=$isYt, cookies=$hasCookies, scriptCands=${browserContext?.scriptCandidates?.size ?: 0}, netCands=${browserContext?.networkCandidates?.size ?: 0}, ver=${readInstalledVersion()})",
             )
 
             var lastErrorMsg = ""
-            var bestTitle = "Cast Video"
-            var bestThumbnail: String? = null
+            var bestTitle = browserContext?.capturedTitle?.takeIf { it.isNotBlank() } ?: "Cast Video"
+            var bestThumbnail: String? = browserContext?.capturedThumbnail?.takeIf { it.startsWith("http", true) }
             val collected = mutableListOf<RawFmt>()
             val verifiedPlayable = mutableListOf<RawFmt>()
             val probedKeys = mutableSetOf<String>()
-            val seenUrls = linkedSetOf<String>()
+            val ytSeenUrls = linkedSetOf<String>()
+            val sourceByUrl = hashMapOf<String, String>()
 
-            for ((attemptIdx, pair) in attempts.withIndex()) {
+            // Keep browser candidates separate so they never shadow richer yt-dlp metadata via seenUrls.
+            val browserSeeded = seedBrowserCandidates(browserContext, linkedSetOf())
+            browserSeeded.forEach { sourceByUrl.putIfAbsent(it.url, "Browser script") }
+
+            for ((attemptIdx, plan) in attempts.withIndex()) {
                 currentCoroutineContext().ensureActive()
-                val (label, extractorArgs) = pair
                 val attemptResult = execMutex.withLock {
                     currentCoroutineContext().ensureActive()
                     runSingleAttempt(
                         sourceUrl = sourceUrl,
-                        attemptLabel = label,
-                        extractorArgs = extractorArgs,
-                        seenUrls = seenUrls,
+                        attemptLabel = plan.label,
+                        extractorArgs = plan.extractorArgs,
+                        browserContext = browserContext,
+                        includeCookies = plan.includeCookies,
+                        seenUrls = ytSeenUrls,
                     )
                 }
                 if (attemptResult.title.isNotBlank()) bestTitle = attemptResult.title
                 if (bestThumbnail == null && attemptResult.thumbnail != null) bestThumbnail = attemptResult.thumbnail
-                if (attemptResult.formats.isNotEmpty()) {
-                    collected.addAll(attemptResult.formats)
-                    // Probe top distinct candidates in parallel (max 4, tight timeouts) so verification takes <4s total.
-                    val toProbe = attemptResult.formats
+                attemptResult.formats.forEach { sourceByUrl[it.url] = plan.sourceLabel }
+
+                val ytUrlsThisPass = attemptResult.formats.mapTo(hashSetOf()) { it.url }
+                val missingBrowserCands = if (attemptIdx == 0 && browserSeeded.isNotEmpty()) {
+                    browserSeeded.filterNot { it.url in ytUrlsThisPass || it.url in ytSeenUrls }
+                } else {
+                    emptyList()
+                }
+                val mergedBatch = attemptResult.formats + missingBrowserCands
+
+                if (mergedBatch.isNotEmpty()) {
+                    val enriched = enrichWithBrowserContext(mergedBatch, browserContext)
+                    collected.addAll(enriched)
+                    // Probe top distinct candidates in parallel (max 4 per pass, tight timeouts)
+                    val toProbe = enriched
                         .sortedByDescending { it.score }
                         .filter { probedKeys.add("${it.url}|${it.audioUrl.orEmpty()}") }
                         .take(4)
@@ -277,16 +338,34 @@ class YtDlpExtractor(private val appContext: Context) {
                         }
                     }
 
-                    val hasVerifiedHdWithAudio = verifiedPlayable.any { it.hasAudio && it.height >= 720 }
-                    val cleanComplete = attemptIdx == 0 &&
+                    val hasVerifiedHdWithAudio = verifiedPlayable.any { rf ->
+                        rf.hasAudio && rf.height >= 720 && (!isYt || !rf.id.startsWith("web-"))
+                    }
+                    // On YouTube, never stop early at <= 480p or on a browser-only guess: let the fallback pass try for real HD!
+                    val nonYtCleanComplete = !isYt &&
+                        attemptIdx == 0 &&
                         verifiedPlayable.any { it.hasAudio } &&
                         attemptResult.errorSummary == null
-                    if (hasVerifiedHdWithAudio || cleanComplete) {
+                    if (hasVerifiedHdWithAudio || nonYtCleanComplete) {
                         break
                     }
                 }
                 if (!attemptResult.errorSummary.isNullOrBlank()) {
                     lastErrorMsg = attemptResult.errorSummary
+                }
+            }
+
+            // If yt-dlp passes yielded nothing usable, still try any unprobed browser-captured candidates
+            if (collected.isEmpty() && browserSeeded.isNotEmpty()) {
+                val enrichedSeeded = enrichWithBrowserContext(browserSeeded, browserContext)
+                collected.addAll(enrichedSeeded)
+                val probeResults = coroutineScope {
+                    enrichedSeeded.take(4).map { rf ->
+                        async(Dispatchers.IO) { rf to probeCandidate(rf) }
+                    }.awaitAll()
+                }
+                probeResults.forEach { (rf, probe) ->
+                    if (probe.ok) verifiedPlayable.add(rf)
                 }
             }
 
@@ -334,10 +413,11 @@ class YtDlpExtractor(private val appContext: Context) {
             val mimeType = YouTubeClientHeaders.mimeTypeForFormat(best.format, best.isHls)
             val totalElapsed = System.currentTimeMillis() - totalStart
 
+            val winningSource = sourceByUrl[best.url] ?: if (hasCookies) "yt-dlp + cookies" else "yt-dlp"
             DiagnosticLogger.logApp(
                 if (anyVerified) "OK" else "WARN",
                 "YTDLP",
-                "Resolved \"$bestTitle\" -> ${best.label} [id=${best.id}, verified=$anyVerified, paired=${best.audioUrl != null}] in ${totalElapsed}ms (${candidates.size} source${if (candidates.size == 1) "" else "s"})",
+                "Resolved \"$bestTitle\" via $winningSource -> ${best.label} [id=${best.id}, verified=$anyVerified, paired=${best.audioUrl != null}] in ${totalElapsed}ms (${candidates.size} source${if (candidates.size == 1) "" else "s"})",
             )
 
             return@withContext Result.success(
@@ -367,10 +447,102 @@ class YtDlpExtractor(private val appContext: Context) {
                     sizeBytes = best.sizeBytes,
                     thumbnailUrl = bestThumbnail,
                     candidates = candidates,
+                    extractionSource = winningSource,
                 ),
             )
         } finally {
             pendingUserExtracts.decrementAndGet()
+        }
+    }
+
+    private fun seedBrowserCandidates(
+        ctx: BrowserExtractionContext?,
+        seenUrls: MutableSet<String>,
+    ): List<RawFmt> {
+        if (ctx == null) return emptyList()
+        val combined = ctx.scriptCandidates + ctx.networkCandidates
+        if (combined.isEmpty()) return emptyList()
+        val seeded = mutableListOf<RawFmt>()
+        combined.forEachIndexed { idx, c ->
+            if (!seenUrls.add(c.url)) return@forEachIndexed
+            val h = if (c.height > 0) c.height else if (c.isHls) 720 else 360
+            val baseScore = when {
+                c.hasAudio && !c.isHls && c.audioUrl == null && h >= 720 -> 290_000 + h * 100
+                c.isHls && h >= 720 -> 270_000 + h * 100
+                c.hasAudio && c.audioUrl != null && h >= 720 -> 230_000 + h * 100
+                c.hasAudio && !c.isHls -> 150_000 + h * 100
+                c.isHls -> 135_000 + h * 100
+                c.hasAudio -> 95_000 + h * 100
+                else -> 8_000 + h * 10
+            }
+            seeded.add(
+                RawFmt(
+                    id = "web-${idx + 1}",
+                    url = c.url,
+                    label = c.label,
+                    format = c.format,
+                    isHls = c.isHls,
+                    height = c.height,
+                    referer = c.refererUrl ?: ctx.refererUrl,
+                    userAgent = c.userAgent ?: ctx.userAgent,
+                    httpHeaders = c.httpHeaders,
+                    audioUrl = c.audioUrl,
+                    audioHeaders = c.audioHeaders,
+                    hasAudio = c.hasAudio,
+                    sizeBytes = null,
+                    score = baseScore,
+                ),
+            )
+        }
+        return seeded
+    }
+
+    private fun enrichWithBrowserContext(
+        formats: List<RawFmt>,
+        ctx: BrowserExtractionContext?,
+    ): List<RawFmt> {
+        if (ctx == null) return formats
+        val cookieHeader = ctx.cookieHeader?.takeIf { it.isNotBlank() }
+        val uaFallback = ctx.userAgent?.takeIf { it.isNotBlank() }
+        val refFallback = ctx.refererUrl?.takeIf { it.isNotBlank() }
+        return formats.map { rf ->
+            val merged = linkedMapOf<String, String>()
+            merged.putAll(rf.httpHeaders)
+            if (cookieHeader != null &&
+                !YouTubeClientHeaders.isGoogleVideoUrl(rf.url) &&
+                ProxyHeaderStore.headerIgnoreCase(merged, "Cookie") == null
+            ) {
+                merged["Cookie"] = cookieHeader
+            }
+            if (uaFallback != null && ProxyHeaderStore.headerIgnoreCase(merged, "User-Agent") == null) {
+                merged["User-Agent"] = YouTubeClientHeaders.detectClientUserAgent(rf.url) ?: uaFallback
+            }
+            if (refFallback != null &&
+                !YouTubeClientHeaders.isGoogleVideoUrl(rf.url) &&
+                ProxyHeaderStore.headerIgnoreCase(merged, "Referer") == null
+            ) {
+                merged["Referer"] = refFallback
+            }
+            val clean = ProxyHeaderStore.sanitizeHeaders(merged, rf.url)
+            val cleanAudio = if (!rf.audioUrl.isNullOrBlank()) {
+                val aMerged = linkedMapOf<String, String>()
+                aMerged.putAll(rf.audioHeaders)
+                if (cookieHeader != null &&
+                    !YouTubeClientHeaders.isGoogleVideoUrl(rf.audioUrl) &&
+                    ProxyHeaderStore.headerIgnoreCase(aMerged, "Cookie") == null
+                ) {
+                    aMerged["Cookie"] = cookieHeader
+                }
+                ProxyHeaderStore.sanitizeHeaders(aMerged, rf.audioUrl)
+            } else {
+                rf.audioHeaders
+            }
+            rf.copy(
+                referer = ProxyHeaderStore.headerIgnoreCase(clean, "Referer") ?: rf.referer,
+                userAgent = ProxyHeaderStore.headerIgnoreCase(clean, "User-Agent") ?: rf.userAgent,
+                httpHeaders = clean,
+                audioHeaders = cleanAudio,
+            )
         }
     }
 
@@ -468,24 +640,19 @@ class YtDlpExtractor(private val appContext: Context) {
         sourceUrl: String,
         attemptLabel: String,
         extractorArgs: String?,
+        browserContext: BrowserExtractionContext?,
+        includeCookies: Boolean,
         seenUrls: MutableSet<String>,
     ): AttemptResult {
         val t0 = System.currentTimeMillis()
         return try {
-            val req = YoutubeDLRequest(sourceUrl).apply {
-                addOption("--no-playlist")
-                addOption("--dump-single-json")
-                addOption("--skip-download")
-                addOption("--ignore-no-formats-error")
-                addOption("--no-check-certificates")
-                addOption("--socket-timeout", "8")
-                if (DiagnosticLogger.isEnabled) {
-                    addOption("--verbose")
-                }
-                if (!extractorArgs.isNullOrBlank()) {
-                    addOption("--extractor-args", extractorArgs)
-                }
-            }
+            val req = buildYtDlpRequest(
+                sourceUrl = sourceUrl,
+                extractorArgs = extractorArgs,
+                browserContext = browserContext,
+                verbose = DiagnosticLogger.isEnabled,
+                includeCookies = includeCookies,
+            )
             val response = YoutubeDL.getInstance().execute(req)
             val execMs = System.currentTimeMillis() - t0
             logStderrHighlights(attemptLabel, response.err, response.exitCode, execMs)
@@ -509,7 +676,7 @@ class YtDlpExtractor(private val appContext: Context) {
                 title = parsed.title,
                 thumbnail = parsed.thumbnail,
                 formats = parsed.formats,
-                errorSummary = if (parsed.formats.isEmpty()) extractInterestingStderr(response.err) else null,
+                errorSummary = if (parsed.formats.isEmpty() || maxH <= 360) extractInterestingStderr(response.err) else null,
             )
         } catch (e: Exception) {
             val execMs = System.currentTimeMillis() - t0
@@ -528,6 +695,43 @@ class YtDlpExtractor(private val appContext: Context) {
     )
 
     internal companion object {
+        internal fun buildYtDlpRequest(
+            sourceUrl: String,
+            extractorArgs: String?,
+            browserContext: BrowserExtractionContext?,
+            verbose: Boolean,
+            includeCookies: Boolean = true,
+        ): YoutubeDLRequest = YoutubeDLRequest(sourceUrl).apply {
+            addOption("--no-playlist")
+            addOption("--dump-single-json")
+            addOption("--skip-download")
+            addOption("--ignore-no-formats-error")
+            addOption("--no-check-certificates")
+            addOption("--socket-timeout", "8")
+            addOption("--extractor-retries", "1")
+            val cookiePath = if (includeCookies) {
+                browserContext?.cookiesFilePath?.takeIf {
+                    it.isNotBlank() && File(it).isFile && File(it).length() > 0L
+                }
+            } else null
+            if (cookiePath != null) {
+                addOption("--cookies", cookiePath)
+            }
+            val ua = browserContext?.userAgent?.takeIf { it.isNotBlank() }
+            if (ua != null) {
+                addOption("--user-agent", ua)
+            }
+            val ref = browserContext?.refererUrl?.takeIf { it.isNotBlank() }
+            if (ref != null && !YouTubeClientHeaders.isYouTubeUrl(sourceUrl)) {
+                addOption("--referer", ref)
+            }
+            if (verbose) {
+                addOption("--verbose")
+            }
+            if (!extractorArgs.isNullOrBlank()) {
+                addOption("--extractor-args", extractorArgs)
+            }
+        }
         internal fun readCappedBytes(stream: InputStream?, maxBytes: Int): ByteArray {
             if (stream == null || maxBytes <= 0) return ByteArray(0)
             val buf = ByteArray(maxBytes)

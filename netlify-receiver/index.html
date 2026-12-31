@@ -6,22 +6,200 @@
   <title>LanCast Receiver</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E" />
-  <meta name="theme-color" content="#043730" />
+  <meta name="theme-color" content="#070b14" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  <script>
+    (function () {
+      try {
+        var r = document.documentElement;
+        var savedTheme = localStorage.getItem('lancast_nf_theme');
+        var osDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var theme = (savedTheme === 'light' || savedTheme === 'dark') ? savedTheme : (osDark ? 'dark' : 'light');
+        r.dataset.theme = theme;
+        r.style.colorScheme = theme;
+
+        var savedAccent = localStorage.getItem('lancast_nf_accent');
+        var validAccents = { blue: 1, purple: 1, green: 1, orange: 1 };
+        var accent = validAccents[savedAccent] ? savedAccent : 'green';
+        r.dataset.accent = accent;
+
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#070b14' : '#f8fafc');
+      } catch (e) {}
+    })();
+  </script>
   <style>
+    /* --- 4-Accent Light & Dark Theme System --- */
     :root {
-      --bg: #051612;
-      --surface: rgba(7, 41, 33, 0.93);
-      --surface-solid: #072921;
-      --surface2: #041B16;
-      --border: rgba(1, 225, 164, 0.28);
-      --accent: #01E1A4;
-      --accent2: #019D75;
-      --blue: #38BDF8;
-      --red: #FF2D55;
-      --text: #ECFFF9;
-      --muted: #7DC8B4;
-      --err: #FF94A4;
+      color-scheme: light;
+      --bg: #f8fafc;
+      --bg-glow: #d1fae5;
+      --bg-deep: #e2e8f0;
+      --surface: rgba(255, 255, 255, 0.90);
+      --surface-solid: #ffffff;
+      --surface2: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.14);
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --text: #0f172a;
+      --muted: #475569;
+      --on-accent: #ffffff;
+      --blue: #2563eb;
+      --red: #dc2626;
+      --err: #be123c;
+      --warn: #92400e;
+      --warn-bg: rgba(217, 119, 6, 0.10);
+      --warn-border: rgba(217, 119, 6, 0.38);
+      --shadow: 0 20px 52px rgba(15, 23, 42, 0.14);
+      --shadow-soft: 0 8px 24px rgba(15, 23, 42, 0.10);
+      --board-backdrop: #e2e8f0;
+      --pdf-bg: #ffffff;
+      /* Default accent: green (light) */
+      --a: #059669;
+      --a2: #0d9488;
+      --a-rgb: 5, 150, 105;
+      /* Derived aliases */
+      --accent: var(--a);
+      --accent2: var(--a2);
+      --accent-soft: rgba(var(--a-rgb), 0.14);
+      --accent-border: rgba(var(--a-rgb), 0.42);
+      --shadow-accent: 0 10px 26px rgba(var(--a-rgb), 0.28);
+      --focus-ring: var(--a);
     }
+
+    /* Light accent overrides */
+    :root[data-accent="blue"] {
+      --a: #0891b2;
+      --a2: #2563eb;
+      --a-rgb: 8, 145, 178;
+      --bg-glow: #e0f2fe;
+    }
+    :root[data-accent="purple"] {
+      --a: #7c3aed;
+      --a2: #c026d3;
+      --a-rgb: 124, 58, 237;
+      --bg-glow: #f3e8ff;
+    }
+    :root[data-accent="green"] {
+      --a: #059669;
+      --a2: #0d9488;
+      --a-rgb: 5, 150, 105;
+      --bg-glow: #d1fae5;
+    }
+    :root[data-accent="orange"] {
+      --a: #ea580c;
+      --a2: #d97706;
+      --a-rgb: 234, 88, 12;
+      --bg-glow: #ffedd5;
+    }
+
+    /* Dark mode via OS preference (when user hasn't forced light) */
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #070b14;
+        --bg-glow: #0a332b;
+        --bg-deep: #03060c;
+        --surface: rgba(15, 23, 42, 0.88);
+        --surface-solid: #0f172a;
+        --surface2: #0a101d;
+        --border: rgba(255, 255, 255, 0.16);
+        --border-subtle: rgba(255, 255, 255, 0.10);
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --on-accent: #041016;
+        --blue: #60a5fa;
+        --red: #fb7185;
+        --err: #fda4af;
+        --warn: #fde68a;
+        --warn-bg: rgba(251, 191, 36, 0.12);
+        --warn-border: rgba(251, 191, 36, 0.40);
+        --shadow: 0 24px 60px rgba(0, 0, 0, 0.58);
+        --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.42);
+        --board-backdrop: #02060e;
+        --pdf-bg: #111827;
+        --a: #34d399;
+        --a2: #2dd4bf;
+        --a-rgb: 52, 211, 153;
+      }
+      :root:not([data-theme="light"])[data-accent="blue"] {
+        --a: #22d3ee;
+        --a2: #60a5fa;
+        --a-rgb: 34, 211, 238;
+        --bg-glow: #0c2e42;
+      }
+      :root:not([data-theme="light"])[data-accent="purple"] {
+        --a: #a78bfa;
+        --a2: #e879f9;
+        --a-rgb: 167, 139, 250;
+        --bg-glow: #281748;
+      }
+      :root:not([data-theme="light"])[data-accent="green"] {
+        --a: #34d399;
+        --a2: #2dd4bf;
+        --a-rgb: 52, 211, 153;
+        --bg-glow: #0a332b;
+      }
+      :root:not([data-theme="light"])[data-accent="orange"] {
+        --a: #fb923c;
+        --a2: #fbbf24;
+        --a-rgb: 251, 146, 60;
+        --bg-glow: #3b1d0c;
+      }
+    }
+
+    /* Explicit dark mode override */
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #070b14;
+      --bg-glow: #0a332b;
+      --bg-deep: #03060c;
+      --surface: rgba(15, 23, 42, 0.88);
+      --surface-solid: #0f172a;
+      --surface2: #0a101d;
+      --border: rgba(255, 255, 255, 0.16);
+      --border-subtle: rgba(255, 255, 255, 0.10);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --on-accent: #041016;
+      --blue: #60a5fa;
+      --red: #fb7185;
+      --err: #fda4af;
+      --warn: #fde68a;
+      --warn-bg: rgba(251, 191, 36, 0.12);
+      --warn-border: rgba(251, 191, 36, 0.40);
+      --shadow: 0 24px 60px rgba(0, 0, 0, 0.58);
+      --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.42);
+      --board-backdrop: #02060e;
+      --pdf-bg: #111827;
+      --a: #34d399;
+      --a2: #2dd4bf;
+      --a-rgb: 52, 211, 153;
+    }
+    :root[data-theme="dark"][data-accent="blue"] {
+      --a: #22d3ee;
+      --a2: #60a5fa;
+      --a-rgb: 34, 211, 238;
+      --bg-glow: #0c2e42;
+    }
+    :root[data-theme="dark"][data-accent="purple"] {
+      --a: #a78bfa;
+      --a2: #e879f9;
+      --a-rgb: 167, 139, 250;
+      --bg-glow: #281748;
+    }
+    :root[data-theme="dark"][data-accent="green"] {
+      --a: #34d399;
+      --a2: #2dd4bf;
+      --a-rgb: 52, 211, 153;
+      --bg-glow: #0a332b;
+    }
+    :root[data-theme="dark"][data-accent="orange"] {
+      --a: #fb923c;
+      --a2: #fbbf24;
+      --a-rgb: 251, 146, 60;
+      --bg-glow: #3b1d0c;
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%; height: 100%;
@@ -30,6 +208,9 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       overflow: hidden;
       user-select: none;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+      transition: background-color 0.22s ease, color 0.22s ease;
     }
     #stage {
       position: relative;
@@ -38,7 +219,8 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: radial-gradient(circle at 50% 35%, #074033 0%, #051612 58%, #020806 100%);
+      background: radial-gradient(circle at 50% 35%, var(--bg-glow) 0%, var(--bg) 58%, var(--bg-deep) 100%);
+      transition: background 0.28s ease;
     }
     #rtcVideo, #screenFeed, #offloadCanvas, #castVideo {
       position: absolute;
@@ -74,17 +256,18 @@
       border-radius: 26px;
       background: var(--surface);
       border: 1px solid var(--border);
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      box-shadow: var(--shadow);
       text-align: center;
       user-select: text;
+      transition: background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
     }
     .audio-disc {
       width: 78px;
       height: 78px;
       border-radius: 22px;
-      background: #043730;
-      border: 1.5px solid rgba(1, 225, 164, 0.65);
-      box-shadow: 0 10px 30px rgba(1, 225, 164, 0.22);
+      background: var(--accent-soft);
+      border: 1.5px solid var(--accent-border);
+      box-shadow: var(--shadow-accent);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -131,14 +314,18 @@
       display: none;
       align-items: center;
       justify-content: center;
-      background: #020806;
+      background: var(--board-backdrop);
       overflow: hidden;
-      user-select: text;
+      user-select: none;
+      -webkit-user-select: none;
       --b-scale: 1;
-      --b-accent: #01E1A4;
+      --b-zoom: 1;
+      --b-accent: var(--a);
       --b-text: #ECFFF9;
       --b-muted: #8BE0C8;
       --b-speed: 1;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
     }
     #boardStage {
       position: relative;
@@ -292,6 +479,10 @@
       position: absolute;
       inset: 0;
       z-index: 5;
+      transform-origin: center center;
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #boardLayersWrap.burnin-shifting {
       transition: transform 1.6s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .b-layer {
@@ -407,6 +598,192 @@
       text-align: center;
       max-width: 100%;
     }
+    .b-embed-card {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      border-radius: calc(20px * var(--b-scale));
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      backdrop-filter: blur(calc(16px * var(--b-scale)));
+      -webkit-backdrop-filter: blur(calc(16px * var(--b-scale)));
+      box-shadow: 0 calc(18px * var(--b-scale)) calc(48px * var(--b-scale)) rgba(0, 0, 0, 0.36);
+      box-sizing: border-box;
+    }
+    #boardStage.light-theme .b-embed-card {
+      background: rgba(255, 255, 255, 0.88);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+    .b-embed-bar {
+      display: flex;
+      align-items: center;
+      gap: calc(10px * var(--b-scale));
+      padding: calc(10px * var(--b-scale)) calc(16px * var(--b-scale));
+      background: rgba(0, 0, 0, 0.30);
+      font-size: calc(16px * var(--b-scale));
+      flex-shrink: 0;
+    }
+    #boardStage.light-theme .b-embed-bar {
+      background: rgba(15, 23, 42, 0.06);
+    }
+    .b-embed-dot {
+      width: calc(10px * var(--b-scale));
+      height: calc(10px * var(--b-scale));
+      border-radius: 50%;
+      background: var(--b-accent);
+      flex-shrink: 0;
+    }
+    .b-embed-title {
+      font-weight: 700;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: left;
+    }
+    .b-embed-domain {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: calc(13px * var(--b-scale));
+      opacity: 0.72;
+      white-space: nowrap;
+    }
+    .b-embed-frame-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      background: rgba(0, 0, 0, 0.18);
+    }
+    .b-embed-frame {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      background: #0f172a;
+    }
+    .b-embed-empty {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: calc(10px * var(--b-scale));
+      padding: calc(20px * var(--b-scale));
+      text-align: center;
+    }
+    .b-embed-badge {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: calc(14px * var(--b-scale));
+      font-weight: 800;
+      padding: calc(4px * var(--b-scale)) calc(12px * var(--b-scale));
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.14);
+      color: var(--b-accent);
+      letter-spacing: 0.08em;
+    }
+    .b-info-card, .b-agenda-card, .b-progress-card {
+      width: 100%;
+      box-sizing: border-box;
+      border-radius: calc(22px * var(--b-scale));
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(calc(16px * var(--b-scale)));
+      -webkit-backdrop-filter: blur(calc(16px * var(--b-scale)));
+      padding: calc(20px * var(--b-scale)) calc(26px * var(--b-scale));
+      box-shadow: 0 calc(14px * var(--b-scale)) calc(38px * var(--b-scale)) rgba(0, 0, 0, 0.28);
+    }
+    #boardStage.light-theme .b-info-card,
+    #boardStage.light-theme .b-agenda-card,
+    #boardStage.light-theme .b-progress-card {
+      background: rgba(255, 255, 255, 0.80);
+      border-color: rgba(15, 23, 42, 0.12);
+    }
+    .b-info-kicker {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      font-size: calc(15px * var(--b-scale));
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--b-accent);
+      margin-bottom: calc(6px * var(--b-scale));
+    }
+    .b-info-value {
+      font-weight: 800;
+      line-height: 1.1;
+      margin-bottom: calc(4px * var(--b-scale));
+    }
+    .b-info-note {
+      font-size: calc(19px * var(--b-scale));
+      opacity: 0.78;
+      line-height: 1.3;
+    }
+    .b-agenda-row {
+      display: flex;
+      align-items: center;
+      gap: calc(16px * var(--b-scale));
+      padding: calc(11px * var(--b-scale)) 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      text-align: left;
+    }
+    #boardStage.light-theme .b-agenda-row {
+      border-bottom-color: rgba(15, 23, 42, 0.10);
+    }
+    .b-agenda-row:last-child {
+      border-bottom: 0;
+    }
+    .b-agenda-time {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      color: var(--b-accent);
+      min-width: calc(96px * var(--b-scale));
+      flex-shrink: 0;
+    }
+    .b-agenda-title {
+      font-weight: 600;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .b-progress-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: calc(12px * var(--b-scale));
+      margin-bottom: calc(12px * var(--b-scale));
+    }
+    .b-progress-label {
+      font-weight: 700;
+      font-size: calc(22px * var(--b-scale));
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .b-progress-pct {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 900;
+      font-size: calc(22px * var(--b-scale));
+      color: var(--b-accent);
+      flex-shrink: 0;
+    }
+    .b-progress-track {
+      width: 100%;
+      height: calc(16px * var(--b-scale));
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+    }
+    #boardStage.light-theme .b-progress-track {
+      background: rgba(15, 23, 42, 0.12);
+    }
+    .b-progress-fill {
+      height: 100%;
+      border-radius: 9999px;
+      background: var(--b-accent);
+      transition: width 0.35s ease;
+    }
     .b-timer-sub {
       font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: calc(22px * var(--b-scale));
@@ -470,7 +847,7 @@
       width: 100%;
       height: 100%;
       border: none;
-      background: #fff;
+      background: var(--pdf-bg);
       display: none;
     }
     #castPdfOpen {
@@ -508,7 +885,8 @@
       border: 1px solid var(--border);
       border-radius: 24px;
       user-select: text;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      box-shadow: var(--shadow);
+      transition: background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
     }
     .mark {
       width: 64px;
@@ -555,8 +933,8 @@
       transition: background 0.16s ease, color 0.16s ease;
     }
     .tab-btn.active {
-      background: linear-gradient(135deg, #01E1A4 0%, #00C490 100%);
-      color: #02261E;
+      background: linear-gradient(135deg, var(--a) 0%, var(--a2) 100%);
+      color: var(--on-accent);
     }
     .pane {
       width: 100%;
@@ -624,11 +1002,12 @@
       padding: 12px 14px;
       border-radius: 999px;
       border: none;
-      background: linear-gradient(135deg, #01E1A4 0%, #00C490 100%);
-      color: #02261E;
+      background: linear-gradient(135deg, var(--a) 0%, var(--a2) 100%);
+      color: var(--on-accent);
       font-size: 14.5px;
       font-weight: 800;
       cursor: pointer;
+      transition: opacity 0.16s ease, transform 0.16s ease, box-shadow 0.2s ease;
     }
     .primary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .ghost-btn {
@@ -651,7 +1030,7 @@
       text-align: center;
     }
     .msg.err { color: var(--err); }
-    .msg.warn { color: #ffd48a; }
+    .msg.warn { color: var(--warn); }
     .msg.info { color: var(--accent); }
     .recents {
       margin-top: 10px;
@@ -688,13 +1067,90 @@
       margin-top: 8px;
       padding: 8px 11px;
       border-radius: 12px;
-      border: 1px solid rgba(255, 212, 138, 0.45);
-      background: rgba(255, 212, 138, 0.08);
-      color: #ffd48a;
+      border: 1px solid var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn);
       font-size: 11.5px;
       line-height: 1.4;
     }
     .https-note.show { display: block; }
+    .cloud-card {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .cloud-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .cloud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 700;
+      max-width: 100%;
+    }
+    .cloud-pill.live {
+      background: linear-gradient(135deg, var(--a) 0%, var(--a2) 100%);
+      color: var(--on-accent);
+      border-color: transparent;
+    }
+    .cloud-pill.warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn);
+    }
+    .cloud-pill.err {
+      color: var(--err);
+      border-color: var(--err);
+      background: transparent;
+    }
+    .cloud-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .cloud-code-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cloud-code-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: var(--accent);
+      line-height: 1.1;
+      user-select: all;
+    }
+    .cloud-peer-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 3px;
+      word-break: break-all;
+    }
+    .cloud-sep {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 12px 0;
+    }
     body.ui-idle { cursor: none; }
     #hud {
       position: fixed;
@@ -703,15 +1159,54 @@
       align-items: center;
       justify-content: space-between;
       z-index: 25;
-      transition: opacity 0.45s ease;
+      transition: opacity 0.4s ease, transform 0.4s ease, visibility 0.4s ease;
       gap: 8px;
       flex-wrap: wrap;
       pointer-events: none;
     }
     #hud > * { pointer-events: auto; }
-    body.ui-idle #hud, body.ui-idle #hud > *, body.ui-idle #titleToast {
-      opacity: 0 !important;
-      pointer-events: none !important;
+    body.ui-idle #hud {
+      opacity: 0;
+      transform: translateY(-10px);
+      visibility: hidden;
+      pointer-events: none;
+    }
+    body.ui-idle #hud > * {
+      pointer-events: none;
+    }
+    body.ui-idle #titleToast {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .hud-zoom-group {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .hud-zoom-group .hud-btn {
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      padding: 7px 10px;
+      min-width: 30px;
+    }
+    .hud-zoom-group .hud-zoom-label {
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      padding: 7px 8px;
+      min-width: 48px;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+    }
+    .hud-zoom-group.active {
+      border-color: var(--accent);
+    }
+    .hud-zoom-group.active .hud-zoom-label {
+      color: var(--accent);
     }
     .hud-pill {
       display: inline-flex;
@@ -738,10 +1233,73 @@
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border);
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+    .hud-btn:hover {
+      border-color: var(--accent-border);
     }
     .hud-btn.active {
       border-color: var(--accent);
       color: var(--accent);
+    }
+    .sw-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      transition: background-color 0.18s ease, border-color 0.18s ease;
+    }
+    .sw-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      padding: 0;
+      cursor: pointer;
+      background: linear-gradient(135deg, var(--sw-a) 0%, var(--sw-a2) 100%);
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+    .sw-btn[data-swatch="blue"]   { --sw-a: #0891b2; --sw-a2: #2563eb; }
+    .sw-btn[data-swatch="purple"] { --sw-a: #7c3aed; --sw-a2: #c026d3; }
+    .sw-btn[data-swatch="green"]  { --sw-a: #059669; --sw-a2: #0d9488; }
+    .sw-btn[data-swatch="orange"] { --sw-a: #ea580c; --sw-a2: #d97706; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .sw-btn[data-swatch="blue"]   { --sw-a: #22d3ee; --sw-a2: #60a5fa; }
+      :root:not([data-theme="light"]) .sw-btn[data-swatch="purple"] { --sw-a: #a78bfa; --sw-a2: #e879f9; }
+      :root:not([data-theme="light"]) .sw-btn[data-swatch="green"]  { --sw-a: #34d399; --sw-a2: #2dd4bf; }
+      :root:not([data-theme="light"]) .sw-btn[data-swatch="orange"] { --sw-a: #fb923c; --sw-a2: #fbbf24; }
+    }
+    :root[data-theme="dark"] .sw-btn[data-swatch="blue"]   { --sw-a: #22d3ee; --sw-a2: #60a5fa; }
+    :root[data-theme="dark"] .sw-btn[data-swatch="purple"] { --sw-a: #a78bfa; --sw-a2: #e879f9; }
+    :root[data-theme="dark"] .sw-btn[data-swatch="green"]  { --sw-a: #34d399; --sw-a2: #2dd4bf; }
+    :root[data-theme="dark"] .sw-btn[data-swatch="orange"] { --sw-a: #fb923c; --sw-a2: #fbbf24; }
+    .sw-btn:hover { transform: scale(1.12); }
+    .sw-btn[aria-pressed="true"] {
+      border-color: var(--surface-solid);
+      box-shadow: 0 0 0 2px var(--a);
+      transform: scale(1.06);
+    }
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .hud-btn:focus-visible,
+    .sw-btn:focus-visible,
+    .primary-btn:focus-visible,
+    .ghost-btn:focus-visible,
+    .tab-btn:focus-visible,
+    .chip:focus-visible,
+    .mini-link:focus-visible,
+    input.text-in:focus-visible,
+    textarea.text-in:focus-visible,
+    select.text-in:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
     }
     #banner {
       position: fixed;
@@ -769,11 +1327,11 @@
       display: none;
       padding: 13px 24px;
       border-radius: 999px;
-      background: linear-gradient(135deg, #01E1A4 0%, #00C490 100%);
-      color: #02261E;
+      background: linear-gradient(135deg, var(--a) 0%, var(--a2) 100%);
+      color: var(--on-accent);
       font-size: 14px;
       font-weight: 800;
-      box-shadow: 0 10px 26px rgba(1, 225, 164, 0.3);
+      box-shadow: var(--shadow-accent);
       cursor: pointer;
       border: none;
     }
@@ -804,11 +1362,22 @@
       text-decoration: underline;
       margin-top: 8px;
     }
+    @media (prefers-reduced-motion: reduce) {
+      html, body, #stage, #pairGate, #castAudioPanel,
+      .hud-btn, .hud-pill, .hud-zoom-group, .sw-group, .sw-btn,
+      .primary-btn, .tab-btn, #hud, #titleToast, #boardProgressBar, .b-progress-fill {
+        transition: none !important;
+      }
+      #castAudioPanel.playing .audio-eq span,
+      .b-urgent {
+        animation: none !important;
+      }
+    }
   </style>
 </head>
 <body>
   <div id="stage">
-    <video id="rtcVideo" playsinline autoplay muted></video>
+    <video id="rtcVideo" playsinline autoplay></video>
     <img id="screenFeed" alt="Screen stream" />
     <canvas id="offloadCanvas"></canvas>
     <video id="castVideo" playsinline autoplay muted controls></video>
@@ -816,7 +1385,7 @@
     <img id="castImage" alt="Cast photo" />
     <div id="castAudioPanel">
       <div class="audio-disc">
-        <svg width="36" height="36" viewBox="0 0 24 24" fill="#01E1A4">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor" style="color:var(--a);">
           <path d="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z"/>
         </svg>
       </div>
@@ -843,9 +1412,9 @@
       <div class="mark">
         <svg width="64" height="64" viewBox="0 0 100 100" aria-label="LanCast">
           <g transform="translate(50 50) scale(1.22) translate(-50 -50)">
-            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/>
-            <circle cx="65" cy="41" r="6.6" fill="#01E1A4"/>
-            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="var(--a)" stroke-width="6.6"/>
+            <circle cx="65" cy="41" r="6.6" fill="var(--a)"/>
+            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="var(--a2)" stroke-width="6.4" stroke-linecap="round"/>
           </g>
         </svg>
       </div>
@@ -857,18 +1426,58 @@
       <div class="mark">
         <svg width="64" height="64" viewBox="0 0 100 100" aria-label="LanCast">
           <g transform="translate(50 50) scale(1.22) translate(-50 -50)">
-            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="#01E1A4" stroke-width="6.6"/>
-            <circle cx="65" cy="41" r="6.6" fill="#01E1A4"/>
-            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="#019D75" stroke-width="6.4" stroke-linecap="round"/>
+            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="var(--a)" stroke-width="6.6"/>
+            <circle cx="65" cy="41" r="6.6" fill="var(--a)"/>
+            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="var(--a2)" stroke-width="6.4" stroke-linecap="round"/>
           </g>
         </svg>
       </div>
       <h1>Lan<span>Cast</span> Receiver</h1>
-      <p class="sub" id="pairSub">Enter the 6-digit Pairing Code shown in LanCast to connect directly over WebSocket.</p>
+      <p class="sub" id="pairSub">Stream screen &amp; internal audio across any network via WebRTC + TURN, or connect over local Wi-Fi.</p>
 
-      <div id="paneSync" class="pane">
+      <div class="tabs" role="tablist" aria-label="Connection mode">
+        <button id="tabCloudBtn" class="tab-btn active" type="button" role="tab" aria-selected="true">Cloud Cast (WebRTC)</button>
+        <button id="tabLanBtn" class="tab-btn" type="button" role="tab" aria-selected="false">Local Wi-Fi (WS)</button>
+      </div>
+
+      <div id="paneCloud" class="pane">
+        <div class="cloud-card">
+          <div class="cloud-top">
+            <span style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:var(--muted);text-transform:uppercase;">Your Receiver Code</span>
+            <span id="cloudStatusPill" class="cloud-pill">
+              <span class="cloud-dot"></span>
+              <span id="cloudStatusText">Initializing...</span>
+            </span>
+          </div>
+          <div class="cloud-code-row">
+            <div>
+              <div id="cloudCodeDisplay" class="cloud-code-val">------</div>
+              <div id="cloudPeerIdText" class="cloud-peer-id">profman9cast-......</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button id="cloudCopyBtn" class="ghost-btn" type="button" aria-label="Copy 6-digit pairing code">Copy</button>
+              <button id="cloudRefreshBtn" class="ghost-btn" type="button" aria-label="Generate new pairing code">New</button>
+            </div>
+          </div>
+        </div>
+
+        <hr class="cloud-sep" />
+
+        <label class="field-lbl" for="cloudTargetInput">
+          <span>Two-Way · Enter Remote 6-Digit Code</span>
+          <span id="cloudRoutePill" class="preview-pill">TURN + P2P</span>
+        </label>
+        <input id="cloudTargetInput" class="text-in sync-in" type="text" inputmode="numeric" maxlength="7" placeholder="849 201" autocomplete="off" spellcheck="false" />
+        <div class="btn-row">
+          <button id="cloudDialBtn" class="primary-btn" type="button">Watch Remote</button>
+          <button id="cloudShareBtn" class="ghost-btn" type="button">Share Screen</button>
+        </div>
+        <div id="cloudMsg" class="msg"></div>
+      </div>
+
+      <div id="paneSync" class="pane" style="display:none;">
         <label class="field-lbl" for="syncInput">
-          <span>6-Digit Pairing Code</span>
+          <span>6-Digit LAN Pairing Code</span>
           <span id="decodedPreview" class="preview-pill"></span>
         </label>
         <input id="syncInput" class="text-in sync-in" type="text" inputmode="numeric" maxlength="7" placeholder="000 000" autocomplete="off" spellcheck="false" />
@@ -899,19 +1508,33 @@
         <span id="statusLabel">IDLE</span>
         <span id="metaText" style="color:var(--muted);font-family:ui-monospace,monospace;"></span>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center;">
         <button class="hud-btn" id="audioToggleBtn" type="button">Tap for Audio</button>
         <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">Guard Off</button>
         <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Crop / Fill (Z)">Fit</button>
+        <div class="hud-zoom-group" id="zoomGroup" role="group" aria-label="Zoom controls">
+          <button class="hud-btn" id="zoomOutBtn" type="button" title="Zoom out (-)" aria-label="Zoom out">−</button>
+          <button class="hud-btn hud-zoom-label" id="zoomResetBtn" type="button" title="Reset zoom (0)" aria-label="Reset zoom to 100%">100%</button>
+          <button class="hud-btn" id="zoomInBtn" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        </div>
         <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">PiP</button>
-        <button class="hud-btn" id="colorPresetBtn" type="button" title="Choose a color theme preset">Theme</button>
+        <div class="sw-group" id="sw" role="group" aria-label="Accent color">
+          <button class="sw-btn" type="button" data-swatch="blue" aria-label="Blue accent" aria-pressed="false" title="Blue"></button>
+          <button class="sw-btn" type="button" data-swatch="purple" aria-label="Purple accent" aria-pressed="false" title="Purple"></button>
+          <button class="sw-btn" type="button" data-swatch="green" aria-label="Green accent" aria-pressed="true" title="Green"></button>
+          <button class="sw-btn" type="button" data-swatch="orange" aria-label="Orange accent" aria-pressed="false" title="Orange"></button>
+        </div>
+        <button class="hud-btn theme-btn" id="theme" type="button" aria-label="Toggle light and dark theme" aria-pressed="false" title="Toggle light / dark mode">
+          <span id="themeIcon" aria-hidden="true">☾</span>
+          <span id="themeLabel">Dark</span>
+        </button>
         <button class="hud-btn" id="pairBtn" type="button">Pair</button>
         <button class="hud-btn" id="fsBtn" type="button">Fullscreen</button>
       </div>
     </div>
 
     <div id="banner"></div>
-    <button id="unmuteOverlay" type="button">Tap to Enable Stereo Audio</button>
+    <button id="unmuteOverlay" type="button">Click to Unmute Audio</button>
     <div id="titleToast"></div>
   </div>
 
@@ -1220,6 +1843,7 @@
         if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
         if (ws) { try { ws.close(); } catch (e) {} ws = null; }
         wsConnectedOnce = false;
+        if (typeof closeCloudCall === 'function') closeCloudCall();
         stopWebRtc();
         stopOffloadLoop();
         stopAudioHttpFallback();
@@ -1244,6 +1868,7 @@
         statusBadge.className = 'hud-pill';
         updateHudMeta();
         showMsg($('syncMsg'), 'Disconnected.', 'info');
+        showMsg($('cloudMsg'), '', '');
         showPairGate();
       }
       disconnectBtn.onclick = disconnectSession;
@@ -1259,9 +1884,10 @@
       function hidePairGate() {
         pairGate.style.display = 'none';
         if (currentMode === 'IDLE' && sessionMode !== 'NONE') standby.style.display = 'flex';
+        showHudTemporarily();
       }
       pairBtn.onclick = () => {
-        if (pairGate.style.display === 'none') showPairGate();
+        if (isPairGateHidden()) showPairGate();
         else if (sessionMode !== 'NONE') hidePairGate();
       };
       closePairBtn.onclick = hidePairGate;
@@ -1341,20 +1967,74 @@
         if (!('wakeLock' in navigator)) return;
         try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
       }
-      function showHudTemporarily() {
-        const hud = $('hud');
-        document.body.classList.remove('ui-idle');
-        hud.style.opacity = '1';
-        if (hudTimer) clearTimeout(hudTimer);
-        if (currentMode !== 'IDLE' && pairGate.style.display === 'none') {
+      const hudEl = $('hud');
+      let hudInteracting = false;
+      let lastPointerType = 'mouse';
+      let lastMoveX = -1;
+      let lastMoveY = -1;
+      function isPairGateHidden() {
+        if (!pairGate) return true;
+        return window.getComputedStyle(pairGate).display === 'none';
+      }
+      function scheduleHudFade() {
+        if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
+        if (currentMode !== 'IDLE' && isPairGateHidden() && !hudInteracting) {
           hudTimer = setTimeout(() => {
-            document.body.classList.add('ui-idle');
-          }, 3500);
+            if (!hudInteracting && currentMode !== 'IDLE' && isPairGateHidden()) {
+              document.body.classList.add('ui-idle');
+            }
+          }, 3000);
         }
       }
-      document.addEventListener('mousemove', showHudTemporarily);
+      function showHudTemporarily() {
+        document.body.classList.remove('ui-idle');
+        scheduleHudFade();
+      }
+      function isFocusVisible(el) {
+        if (!el || !el.matches) return false;
+        try { return el.matches(':focus-visible'); } catch (err) { return false; }
+      }
+      function onHudPointerMove(e) {
+        if (e && e.pointerType) lastPointerType = e.pointerType;
+        const x = (e && typeof e.clientX === 'number') ? e.clientX : -1;
+        const y = (e && typeof e.clientY === 'number') ? e.clientY : -1;
+        if (lastMoveX >= 0 && lastMoveY >= 0 && Math.abs(x - lastMoveX) < 4 && Math.abs(y - lastMoveY) < 4) {
+          return;
+        }
+        lastMoveX = x;
+        lastMoveY = y;
+        showHudTemporarily();
+      }
+      if (hudEl) {
+        hudEl.addEventListener('mouseenter', () => {
+          if (lastPointerType === 'touch') return;
+          hudInteracting = true;
+          if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
+        });
+        hudEl.addEventListener('mouseleave', () => { hudInteracting = false; scheduleHudFade(); });
+        hudEl.addEventListener('focusin', (e) => {
+          if (!isFocusVisible(e.target)) return;
+          hudInteracting = true;
+          if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
+        });
+        hudEl.addEventListener('focusout', () => { hudInteracting = false; scheduleHudFade(); });
+        hudEl.addEventListener('click', (e) => {
+          if (e.detail > 0 && e.target && e.target.closest) {
+            const btn = e.target.closest('button');
+            if (btn && btn.blur) btn.blur();
+          }
+          hudInteracting = false;
+          showHudTemporarily();
+        });
+      }
+      document.addEventListener('pointerdown', (e) => {
+        if (e && e.pointerType) lastPointerType = e.pointerType;
+      }, { passive: true });
+      document.addEventListener('pointermove', onHudPointerMove, { passive: true });
+      document.addEventListener('mousemove', onHudPointerMove, { passive: true });
       document.addEventListener('keydown', showHudTemporarily);
       document.addEventListener('touchstart', () => {
+        lastPointerType = 'touch';
         showHudTemporarily();
         if (audioEnabled && audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       }, { passive: true });
@@ -1408,6 +2088,14 @@
 
       function unlockAudio() {
         audioEnabled = true;
+        if (sessionMode === 'P2P') {
+          rtcVideo.muted = false;
+          rtcVideo.play().catch(() => {});
+          audioToggleBtn.textContent = 'Audio On';
+          audioToggleBtn.classList.add('active');
+          unmuteOverlay.style.display = 'none';
+          return;
+        }
         ensureAudioGraph(audioSampleRate, false);
         castVideo.muted = hasPairedAudio();
         castVideoAudio.muted = false;
@@ -1433,6 +2121,11 @@
         else {
           audioEnabled = false;
           stopAudioHttpFallback();
+          if (sessionMode === 'P2P') {
+            rtcVideo.muted = true;
+            unmuteOverlay.textContent = 'Click to Unmute Audio';
+            unmuteOverlay.style.display = 'block';
+          }
           castVideo.muted = true;
           castVideoAudio.muted = true;
           castAudio.muted = true;
@@ -1460,6 +2153,65 @@
         showBanner('Display mode: ' + FIT_LABELS[fitIdx]);
         setTimeout(() => showBanner(''), 1400);
       };
+
+      // --- Receiver Zoom Controls (applies cleanly to Boards, Video, Images & Mirror) ---
+      const ZOOM_STEPS = [0.5, 0.65, 0.75, 0.85, 1.0, 1.15, 1.25, 1.4, 1.5, 1.75, 2.0, 2.25, 2.5];
+      const ZOOM_KEY = 'lancast_rx_zoom_v1';
+      window._lcReceiverZoom = (() => {
+        try {
+          const saved = parseFloat(localStorage.getItem(ZOOM_KEY) || '1');
+          if (!isNaN(saved) && saved >= 0.5 && saved <= 2.5) return saved;
+        } catch (e) {}
+        return 1.0;
+      })();
+      const zoomGroup = $('zoomGroup');
+      const zoomOutBtn = $('zoomOutBtn');
+      const zoomResetBtn = $('zoomResetBtn');
+      const zoomInBtn = $('zoomInBtn');
+
+      function updateReceiverZoomUi() {
+        const rxZ = Number(window._lcReceiverZoom || 1);
+        const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
+        const displayZ = isBoard ? getBoardEffectiveZoom() : rxZ;
+        if (zoomResetBtn) zoomResetBtn.textContent = Math.round(displayZ * 100) + '%';
+        if (zoomGroup) zoomGroup.classList.toggle('active', Math.abs(displayZ - 1.0) > 0.01);
+        if (zoomOutBtn) zoomOutBtn.disabled = rxZ <= ZOOM_STEPS[0] + 0.001;
+        if (zoomInBtn) zoomInBtn.disabled = rxZ >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001;
+      }
+      function applyReceiverZoom(nextZ, announce) {
+        const clamped = Math.max(0.5, Math.min(2.5, Number(nextZ) || 1));
+        window._lcReceiverZoom = clamped;
+        try { localStorage.setItem(ZOOM_KEY, clamped.toFixed(2)); } catch (e) {}
+        const scaleCss = Math.abs(clamped - 1.0) < 0.005 ? '' : ('scale(' + clamped.toFixed(3) + ')');
+        [rtcVideo, screenFeed, castVideo, castImage].forEach((el) => {
+          if (!el) return;
+          el.style.transformOrigin = 'center center';
+          el.style.transform = scaleCss;
+        });
+        if (typeof applyBoardLayerTransform === 'function') applyBoardLayerTransform(false);
+        updateReceiverZoomUi();
+        if (announce) {
+          const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
+          const pct = Math.round((isBoard ? getBoardEffectiveZoom() : clamped) * 100);
+          showBanner('Zoom: ' + pct + '%');
+          setTimeout(() => showBanner(''), 1200);
+        }
+      }
+      function stepReceiverZoom(dir) {
+        const cur = Number(window._lcReceiverZoom || 1);
+        let idx = 0;
+        let bestDiff = Infinity;
+        for (let i = 0; i < ZOOM_STEPS.length; i++) {
+          const d = Math.abs(ZOOM_STEPS[i] - cur);
+          if (d < bestDiff) { bestDiff = d; idx = i; }
+        }
+        const nextIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, idx + dir));
+        applyReceiverZoom(ZOOM_STEPS[nextIdx], true);
+      }
+      if (zoomOutBtn) zoomOutBtn.onclick = () => stepReceiverZoom(-1);
+      if (zoomInBtn) zoomInBtn.onclick = () => stepReceiverZoom(1);
+      if (zoomResetBtn) zoomResetBtn.onclick = () => applyReceiverZoom(1.0, true);
+      applyReceiverZoom(window._lcReceiverZoom, false);
       $('pipBtn').onclick = async () => {
         try {
           if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
@@ -2031,8 +2783,28 @@
       let boardGrainPatternUrl = null;
       let boardResizeBound = false;
       let receiverBurnInOverride = null;
+      let boardBurnInOffsetX = 0;
+      let boardBurnInOffsetY = 0;
 
       function identityUrl(u) { return u || ''; }
+
+      function getBoardEffectiveZoom() {
+        const cfgZoom = activeBoardConfig ? Number(activeBoardConfig.zoomScale || 1) : 1;
+        const rxZoom = Number(window._lcReceiverZoom || 1);
+        const safeCfg = (isNaN(cfgZoom) || cfgZoom <= 0) ? 1 : cfgZoom;
+        const safeRx = (isNaN(rxZoom) || rxZoom <= 0) ? 1 : rxZoom;
+        return Math.max(0.5, Math.min(2.5, safeCfg * safeRx));
+      }
+
+      function applyBoardLayerTransform(isBurnInStep) {
+        const wrap = document.getElementById('boardLayersWrap');
+        const root = document.getElementById('castTextBoard');
+        const z = getBoardEffectiveZoom();
+        if (root) root.style.setProperty('--b-zoom', z.toFixed(3));
+        if (!wrap) return;
+        wrap.classList.toggle('burnin-shifting', !!isBurnInStep);
+        wrap.style.transform = 'translate(' + boardBurnInOffsetX + 'px, ' + boardBurnInOffsetY + 'px) scale(' + z.toFixed(3) + ')';
+      }
 
       function isBurnInGuardActive() {
         if (receiverBurnInOverride !== null) return !!receiverBurnInOverride;
@@ -2041,7 +2813,6 @@
 
       function applyBurnInTimer() {
         if (boardBurnInTimer) { clearInterval(boardBurnInTimer); boardBurnInTimer = null; }
-        const wrap = document.getElementById('boardLayersWrap');
         const btn = document.getElementById('burnInBtn');
         const active = isBurnInGuardActive();
         if (btn) {
@@ -2049,14 +2820,19 @@
           btn.textContent = active ? 'Guard On' : 'Guard Off';
         }
         if (!active) {
-          if (wrap) wrap.style.transform = 'translate(0px, 0px)';
+          boardBurnInOffsetX = 0;
+          boardBurnInOffsetY = 0;
+          applyBoardLayerTransform(false);
           return;
         }
         const orbit = [[0,0], [3,2], [-2,3], [-3,-2], [2,-3]];
         let step = 0;
+        applyBoardLayerTransform(false);
         boardBurnInTimer = setInterval(() => {
           step = (step + 1) % orbit.length;
-          if (wrap) wrap.style.transform = 'translate(' + orbit[step][0] + 'px, ' + orbit[step][1] + 'px)';
+          boardBurnInOffsetX = orbit[step][0];
+          boardBurnInOffsetY = orbit[step][1];
+          applyBoardLayerTransform(true);
         }, 60000);
       }
 
@@ -2118,8 +2894,13 @@
         if (boardTickTimer) { clearInterval(boardTickTimer); boardTickTimer = null; }
         if (boardBurnInTimer) { clearInterval(boardBurnInTimer); boardBurnInTimer = null; }
         while (boardTypeTimers.length) { clearInterval(boardTypeTimers.pop()); }
+        boardBurnInOffsetX = 0;
+        boardBurnInOffsetY = 0;
         const wrap = document.getElementById('boardLayersWrap');
-        if (wrap) wrap.style.transform = 'translate(0px, 0px)';
+        if (wrap) {
+          wrap.classList.remove('burnin-shifting');
+          wrap.style.transform = 'translate(0px, 0px) scale(1)';
+        }
         const btn = document.getElementById('burnInBtn');
         if (btn) btn.style.display = 'none';
       }
@@ -2149,6 +2930,25 @@
         stage.classList.toggle('safe-margin', disp === 'SAFE_MARGIN');
         const scale = Math.max(0.2, w / 1280);
         root.style.setProperty('--b-scale', scale.toFixed(4));
+        applyBoardLayerTransform(false);
+        refitBoardText();
+      }
+
+      function refitBoardText() {
+        const stage = document.getElementById('boardStage');
+        if (!stage) return;
+        const maxH = (stage.clientHeight || 720) * 0.44;
+        stage.querySelectorAll('.b-text-box[data-autofit="1"]').forEach((box) => {
+          const layer = box.closest('.b-layer');
+          const base = Number(box.dataset.baseFont || 44);
+          box.style.fontSize = 'calc(' + base + 'px * var(--b-scale))';
+          if (!layer) return;
+          let mult = 1.0;
+          while (mult > 0.42 && (box.scrollWidth > layer.clientWidth + 2 || box.scrollHeight > maxH)) {
+            mult *= 0.88;
+            box.style.fontSize = 'calc(' + (base * mult).toFixed(1) + 'px * var(--b-scale))';
+          }
+        });
       }
 
       function upgradeLegacyToV2(c, fallbackTitle, fallbackBody) {
@@ -2501,6 +3301,145 @@
               loopWrap.appendChild(sEl);
               layer.appendChild(loopWrap);
               timerNodes.push({ el: tEl, baseColor: el.textColorHex || accent });
+            } else if (wk === 'EMBED_LINK') {
+              layer.style.height = ((el.heightPct || 0.68) * 100) + '%';
+              loopWrap.style.height = '100%';
+              const card = document.createElement('div');
+              card.className = 'b-embed-card';
+              const rawUrl = String(el.embedUrl || '').trim();
+              const isSafe = /^https?:\/\//i.test(rawUrl);
+              let domainTxt = '';
+              if (isSafe) {
+                try { domainTxt = new URL(rawUrl).hostname.replace(/^www\./i, ''); } catch (_) {}
+              }
+              if (el.showEmbedChrome !== false) {
+                const bar = document.createElement('div');
+                bar.className = 'b-embed-bar';
+                bar.style.color = el.textColorHex || textCol;
+                const dot = document.createElement('span');
+                dot.className = 'b-embed-dot';
+                const titleSpan = document.createElement('span');
+                titleSpan.className = 'b-embed-title';
+                titleSpan.textContent = el.embedLabel || domainTxt || 'Live Embed';
+                bar.appendChild(dot);
+                bar.appendChild(titleSpan);
+                if (domainTxt) {
+                  const domSpan = document.createElement('span');
+                  domSpan.className = 'b-embed-domain';
+                  domSpan.textContent = domainTxt;
+                  bar.appendChild(domSpan);
+                }
+                card.appendChild(bar);
+              }
+              const wrap = document.createElement('div');
+              wrap.className = 'b-embed-frame-wrap';
+              if (isSafe) {
+                const iframe = document.createElement('iframe');
+                iframe.className = 'b-embed-frame';
+                iframe.src = rawUrl;
+                iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
+                iframe.setAttribute('allowfullscreen', 'true');
+                iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+                iframe.setAttribute('loading', 'lazy');
+                wrap.appendChild(iframe);
+              } else {
+                const empty = document.createElement('div');
+                empty.className = 'b-embed-empty';
+                const badge = document.createElement('div');
+                badge.className = 'b-embed-badge';
+                badge.textContent = 'EMBED READY';
+                const msg = document.createElement('div');
+                msg.style.fontWeight = '700';
+                msg.style.fontSize = 'calc(22px * var(--b-scale))';
+                msg.style.color = el.textColorHex || textCol;
+                msg.textContent = 'Paste a Google Slides, OneDrive, or YouTube link';
+                empty.appendChild(badge);
+                empty.appendChild(msg);
+                wrap.appendChild(empty);
+              }
+              card.appendChild(wrap);
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            } else if (wk === 'INFO_CARD') {
+              const parts = String(el.text || 'LABEL\nKey Info\nShort supporting note')
+                .split(/\n|\|/).map((s) => s.trim()).filter(Boolean);
+              const card = document.createElement('div');
+              card.className = 'b-info-card';
+              card.style.color = el.textColorHex || textCol;
+              if (parts[0]) {
+                const k = document.createElement('div');
+                k.className = 'b-info-kicker';
+                k.textContent = parts[0];
+                card.appendChild(k);
+              }
+              if (parts[1]) {
+                const v = document.createElement('div');
+                v.className = 'b-info-value';
+                v.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
+                v.style.fontSize = 'calc(' + (el.fontSizeSp || 34) + 'px * var(--b-scale))';
+                v.textContent = parts[1];
+                card.appendChild(v);
+              }
+              if (parts[2]) {
+                const n = document.createElement('div');
+                n.className = 'b-info-note';
+                n.style.color = mutedCol;
+                n.textContent = parts[2];
+                card.appendChild(n);
+              }
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            } else if (wk === 'AGENDA') {
+              const rows = String(el.text || '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 6);
+              const card = document.createElement('div');
+              card.className = 'b-agenda-card';
+              card.style.color = el.textColorHex || textCol;
+              rows.forEach((line) => {
+                const idx = line.indexOf('|');
+                const tTxt = idx > 0 ? line.slice(0, idx).trim() : '•';
+                const lTxt = idx > 0 ? line.slice(idx + 1).trim() : line;
+                const row = document.createElement('div');
+                row.className = 'b-agenda-row';
+                const tEl = document.createElement('div');
+                tEl.className = 'b-agenda-time';
+                tEl.style.fontSize = 'calc(' + ((el.fontSizeSp || 24) * 0.85) + 'px * var(--b-scale))';
+                tEl.textContent = tTxt;
+                const lEl = document.createElement('div');
+                lEl.className = 'b-agenda-title';
+                lEl.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
+                lEl.style.fontSize = 'calc(' + (el.fontSizeSp || 24) + 'px * var(--b-scale))';
+                lEl.textContent = lTxt;
+                row.appendChild(tEl);
+                row.appendChild(lEl);
+                card.appendChild(row);
+              });
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            } else if (wk === 'PROGRESS') {
+              const pct = Math.max(0, Math.min(100, Number(el.progressPct != null ? el.progressPct : 65)));
+              const card = document.createElement('div');
+              card.className = 'b-progress-card';
+              card.style.color = el.textColorHex || textCol;
+              const head = document.createElement('div');
+              head.className = 'b-progress-head';
+              const lbl = document.createElement('div');
+              lbl.className = 'b-progress-label';
+              lbl.textContent = el.text || 'Progress';
+              const pctEl = document.createElement('div');
+              pctEl.className = 'b-progress-pct';
+              pctEl.textContent = Math.round(pct) + '%';
+              head.appendChild(lbl);
+              head.appendChild(pctEl);
+              const track = document.createElement('div');
+              track.className = 'b-progress-track';
+              const fill = document.createElement('div');
+              fill.className = 'b-progress-fill';
+              fill.style.width = pct + '%';
+              track.appendChild(fill);
+              card.appendChild(head);
+              card.appendChild(track);
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
             }
             layersWrap.appendChild(layer);
           } else {
@@ -2567,6 +3506,8 @@
             layer.appendChild(loopWrap);
             layersWrap.appendChild(layer);
             if (el.autoFit && loopAnim !== 'MARQUEE' && openAnim !== 'TYPEWRITER') {
+              box.dataset.autofit = '1';
+              box.dataset.baseFont = String(el.fontSizeSp || 44);
               const maxH = (stage.clientHeight || 720) * 0.44;
               let mult = 1.0;
               while (mult > 0.42 && (box.scrollWidth > layer.clientWidth + 2 || box.scrollHeight > maxH)) {
@@ -2653,6 +3594,8 @@
         const burnBtn = document.getElementById('burnInBtn');
         if (burnBtn) burnBtn.style.display = 'inline-block';
         applyBurnInTimer();
+        applyBoardLayerTransform(false);
+        if (typeof updateReceiverZoomUi === 'function') updateReceiverZoomUi();
       }
 
       function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl) {
@@ -2761,6 +3704,7 @@
           statusBadge.className = 'hud-pill live';
           updateHudMeta(d.actualFps, Number(d.bitrateMbps || 0));
         } else if (isCasting) {
+          const modeChanged = currentMode !== 'CASTING';
           currentMode = 'CASTING';
           stopWebRtc(); stopOffloadLoop(); stopAudioHttpFallback();
           screenFeed.style.display = 'none'; screenFeed.removeAttribute('src');
@@ -2784,7 +3728,8 @@
           statusLabel.textContent = castKind === 'VIDEO' ? 'CASTING' : castKind;
           statusBadge.className = 'hud-pill casting';
           updateHudMeta();
-          showHudTemporarily();
+          updateReceiverZoomUi();
+          if (modeChanged) showHudTemporarily();
         } else {
           if (currentMode !== 'IDLE') {
             currentMode = 'IDLE'; currentCastUrl = ''; currentCastKey = ''; currentCastProxyUrl = ''; currentCastDirectUrl = '';
@@ -2792,7 +3737,7 @@
             screenFeed.style.display = 'none'; screenFeed.removeAttribute('src');
             hideAllCastMedia(false);
             unmuteOverlay.style.display = 'none'; titleToast.style.display = 'none';
-            if (pairGate.style.display === 'none') standby.style.display = 'flex';
+            if (isPairGateHidden()) standby.style.display = 'flex';
             showHudTemporarily();
           }
           statusLabel.textContent = 'IDLE';
@@ -2940,8 +3885,11 @@
         if (k === 'f') fsBtn.click();
         else if (k === 'm') audioToggleBtn.click();
         else if (k === 'z') $('fitBtn').click();
+        else if (k === '+' || k === '=') stepReceiverZoom(1);
+        else if (k === '-' || k === '_') stepReceiverZoom(-1);
+        else if (k === '0') applyReceiverZoom(1.0, true);
         else if (k === 'p' && $('pipBtn').style.display !== 'none') $('pipBtn').click();
-        else if (k === 'escape' && sessionMode !== 'NONE' && pairGate.style.display !== 'none') hidePairGate();
+        else if (k === 'escape' && sessionMode !== 'NONE' && !isPairGateHidden()) hidePairGate();
         else if ((k === 'enter' || k === ' ') && unmuteOverlay.style.display !== 'none') { e.preventDefault(); unlockAudio(); }
         else if (k === ' ' && currentMode === 'CASTING' && (currentCastKind === 'VIDEO' || currentCastKind === 'AUDIO')) {
           e.preventDefault();
@@ -2950,57 +3898,488 @@
         }
       });
 
-      // --- Optional Manual Color Presets (Netlify stays independent of phone M3 theme) ---
-      const COLOR_PRESETS = [
-        { name: 'Emerald', bg: '#051612', glow: '#074033', surface: 'rgba(7,41,33,0.93)', solid: '#072921', s2: '#041B16', accent: '#01E1A4', accent2: '#019D75', text: '#ECFFF9', muted: '#7DC8B4', border: 'rgba(1,225,164,0.28)' },
-        { name: 'Ocean', bg: '#040D1B', glow: '#0C2F5C', surface: 'rgba(10,27,54,0.93)', solid: '#0A1B36', s2: '#061226', accent: '#38BDF8', accent2: '#0284C7', text: '#F0F9FF', muted: '#93C5FD', border: 'rgba(56,189,248,0.28)' },
-        { name: 'Lavender', bg: '#0E0A1D', glow: '#2C1E5C', surface: 'rgba(26,18,52,0.93)', solid: '#1A1234', s2: '#120C26', accent: '#A78BFA', accent2: '#7C3AED', text: '#F5F3FF', muted: '#C4B5FD', border: 'rgba(167,139,250,0.30)' },
-        { name: 'Sunset', bg: '#160908', glow: '#4F1B12', surface: 'rgba(38,16,13,0.93)', solid: '#26100D', s2: '#1B0A08', accent: '#FF8A4C', accent2: '#EA580C', text: '#FFF7ED', muted: '#FDBA74', border: 'rgba(255,138,76,0.30)' },
-        { name: 'Rose', bg: '#150711', glow: '#4D1134', surface: 'rgba(36,12,28,0.93)', solid: '#240C1C', s2: '#1A0814', accent: '#FB7185', accent2: '#E11D48', text: '#FFF1F2', muted: '#FDA4AF', border: 'rgba(251,113,133,0.30)' },
-        { name: 'Amber', bg: '#120D03', glow: '#453108', surface: 'rgba(34,25,6,0.93)', solid: '#221906', s2: '#171104', accent: '#FACC15', accent2: '#CA8A04', text: '#FEFCE8', muted: '#FDE047', border: 'rgba(250,204,21,0.28)' },
-      ];
-      let presetIdx = 0;
-      try {
-        const saved = localStorage.getItem('lancast_nf_color_preset');
-        const found = COLOR_PRESETS.findIndex((p) => p.name === saved);
-        if (found >= 0) presetIdx = found;
-      } catch (e) {}
-      function applyColorPreset(idx, save) {
-        const p = COLOR_PRESETS[idx] || COLOR_PRESETS[0];
-        const r = document.documentElement.style;
-        r.setProperty('--bg', p.bg);
-        r.setProperty('--surface', p.surface);
-        r.setProperty('--surface-solid', p.solid);
-        r.setProperty('--surface2', p.s2);
-        r.setProperty('--accent', p.accent);
-        r.setProperty('--accent2', p.accent2);
-        r.setProperty('--text', p.text);
-        r.setProperty('--muted', p.muted);
-        r.setProperty('--border', p.border);
-        const stg = $('stage');
-        if (stg) stg.style.background = 'radial-gradient(circle at 50% 35%, ' + p.glow + ' 0%, ' + p.bg + ' 58%, ' + p.bg + ' 100%)';
-        const btn = $('colorPresetBtn');
-        if (btn) btn.textContent = p.name;
-        if (save) {
-          try { localStorage.setItem('lancast_nf_color_preset', p.name); } catch (e) {}
+      // --- Cross-Network PeerJS Cloud + Dynamic Metered TURN Signaling ---
+      const PEER_PREFIX = 'profman9cast-';
+      const FALLBACK_STUN = { urls: 'stun:stun.l.google.com:19302' };
+      const _xd = (m, arr) => arr.map((v, i) => String.fromCharCode((v ^ ((m + i * 17) & 0xff)) & 0xff)).join('');
+      function _buildIceEndpoint() {
+        const ep = _xd(74, [34,47,24,13,253,165,159,238,162,145,155,99,123,70,86,112,116,6,25,249,251,221,165,181,204,159,109,99,67,24])
+          + _xd(99, [2,4,236,185,209,137,230,174,158,142,99,49,76,50,52,6,22,234,225,207,214,164,170,213,154,124,116,101,90,41,92]);
+        const tk = _xd(47, [89,52,24,15,48,176,202,240,130,153,181,167,164,116,124,102,124,27,3,48,236,211,192,233,160])
+          + _xd(119, [13,229,169,207,202,165,184,158,203,99,73,109,39,54,52,56,228,170,203,192,185,152,221]);
+        return ep + tk;
+      }
+
+      let cloudCode = '';
+      let cloudPeer = null;
+      let cloudActiveCall = null;
+      let cloudLocalStream = null;
+      let cloudRouteLabel = 'P2P';
+      let cloudPeerJsPromise = null;
+
+      function ensurePeerJsLoaded() {
+        if (window.Peer) return Promise.resolve(window.Peer);
+        if (cloudPeerJsPromise) return cloudPeerJsPromise;
+        cloudPeerJsPromise = new Promise((resolve, reject) => {
+          const checkWait = setTimeout(() => {
+            if (window.Peer) { resolve(window.Peer); return; }
+            const s = document.createElement('script');
+            s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+            s.async = true;
+            s.onload = () => (window.Peer ? resolve(window.Peer) : reject(new Error('PeerJS missing')));
+            s.onerror = () => { cloudPeerJsPromise = null; reject(new Error('Failed to load PeerJS SDK')); };
+            document.head.appendChild(s);
+          }, 900);
+          const poll = setInterval(() => {
+            if (window.Peer) {
+              clearInterval(poll);
+              clearTimeout(checkWait);
+              resolve(window.Peer);
+            }
+          }, 60);
+        });
+        return cloudPeerJsPromise;
+      }
+
+      async function fetchDynamicIceServers() {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 3000) : null;
+        try {
+          const res = await fetch(_buildIceEndpoint(), {
+            method: 'GET',
+            cache: 'no-store',
+            signal: ctrl ? ctrl.signal : undefined,
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const arr = await res.json();
+          if (!Array.isArray(arr) || !arr.length) throw new Error('Empty ICE list');
+          const hasStun = arr.some((s) => {
+            const u = Array.isArray(s && s.urls) ? s.urls.join(',') : String((s && s.urls) || '');
+            return u.toLowerCase().includes('stun:');
+          });
+          return hasStun ? arr : [FALLBACK_STUN, ...arr];
+        } catch (e) {
+          return [FALLBACK_STUN];
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       }
-      if (presetIdx > 0) applyColorPreset(presetIdx, false);
-      const colorPresetBtn = $('colorPresetBtn');
-      if (colorPresetBtn) {
-        colorPresetBtn.addEventListener('click', () => {
-          presetIdx = (presetIdx + 1) % COLOR_PRESETS.length;
-          applyColorPreset(presetIdx, true);
+
+      function generateCloudCode() {
+        try {
+          const buf = new Uint32Array(1);
+          crypto.getRandomValues(buf);
+          return String(100000 + (buf[0] % 900000));
+        } catch (_) {
+          return String(100000 + Math.floor(Math.random() * 900000));
+        }
+      }
+
+      function setCloudStatus(text, tone) {
+        const pill = $('cloudStatusPill');
+        const txt = $('cloudStatusText');
+        if (txt) txt.textContent = text;
+        if (pill) {
+          pill.className = 'cloud-pill' + (tone ? (' ' + tone) : '');
+        }
+      }
+
+      function closeCloudCall() {
+        if (cloudActiveCall) {
+          try { cloudActiveCall.close(); } catch (_) {}
+          cloudActiveCall = null;
+        }
+        if (cloudLocalStream) {
+          cloudLocalStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+          cloudLocalStream = null;
+        }
+        if (sessionMode === 'P2P') {
+          rtcVideo.srcObject = null;
+          rtcVideo.style.display = 'none';
+          unmuteOverlay.style.display = 'none';
+        }
+      }
+
+      async function attachCloudMediaStream(stream) {
+        currentMode = 'LIVE';
+        sessionMode = 'P2P';
+        activeTransport = 'WEBRTC';
+        stopOffloadLoop();
+        hideAllCastMedia(false);
+        screenFeed.style.display = 'none';
+        standby.style.display = 'none';
+        hidePairGate();
+        requestWakeLock();
+
+        rtcVideo.srcObject = stream;
+        rtcVideo.style.display = 'block';
+        rtcVideo.muted = false;
+        audioEnabled = true;
+        unmuteOverlay.style.display = 'none';
+        audioToggleBtn.textContent = 'Audio On';
+        audioToggleBtn.classList.add('active');
+
+        statusLabel.textContent = 'LIVE · ' + cloudRouteLabel;
+        statusBadge.className = 'hud-pill live';
+        updateHudMeta();
+        showHudTemporarily();
+
+        try {
+          await rtcVideo.play();
+        } catch (err) {
+          rtcVideo.muted = true;
+          audioEnabled = false;
+          audioToggleBtn.textContent = 'Click to Unmute';
+          audioToggleBtn.classList.remove('active');
+          unmuteOverlay.textContent = 'Click to Unmute Audio';
+          unmuteOverlay.style.display = 'block';
+          rtcVideo.play().catch(() => {});
+        }
+      }
+
+      function monitorCloudPeerConnection(call) {
+        const pc = call && call.peerConnection;
+        if (!pc) return;
+        const inspectRoute = async () => {
+          try {
+            const stats = await pc.getStats();
+            let selId = null;
+            stats.forEach((r) => {
+              if (r.type === 'transport' && r.selectedCandidatePairId) selId = r.selectedCandidatePairId;
+            });
+            let pair = selId ? stats.get(selId) : null;
+            if (!pair) {
+              stats.forEach((r) => {
+                if (!pair && r.type === 'candidate-pair' && (r.nominated || r.state === 'succeeded')) pair = r;
+              });
+            }
+            if (pair) {
+              const lc = stats.get(pair.localCandidateId);
+              const rc = stats.get(pair.remoteCandidateId);
+              const isRelay = (lc && lc.candidateType === 'relay') || (rc && rc.candidateType === 'relay');
+              cloudRouteLabel = isRelay ? 'TURN Relay' : 'P2P';
+              setCloudStatus('Live · ' + cloudRouteLabel, 'live');
+              if (currentMode === 'LIVE' && sessionMode === 'P2P') {
+                statusLabel.textContent = 'LIVE · ' + cloudRouteLabel;
+              }
+            }
+          } catch (_) {}
+        };
+        pc.addEventListener('iceconnectionstatechange', () => {
+          const st = pc.iceConnectionState;
+          if (st === 'connected' || st === 'completed') {
+            inspectRoute();
+          } else if (st === 'checking') {
+            setCloudStatus('Connecting via P2P/Relay...', 'warn');
+          } else if (st === 'failed' || st === 'closed' || st === 'disconnected') {
+            if (cloudActiveCall === call) {
+              setCloudStatus('Waiting for device...', '');
+              showBanner('PeerJS connection ended');
+              setTimeout(() => showBanner(''), 2000);
+              disconnectSession();
+            }
+          }
         });
       }
 
-      // --- Deep-Link Bootstrap (?code=, ?pin=, ?auto=1) ---
+      function wireIncomingCloudCall(call) {
+        closeCloudCall();
+        cloudActiveCall = call;
+        cloudRouteLabel = 'P2P';
+        setCloudStatus('Connecting via P2P/Relay...', 'warn');
+        showMsg($('cloudMsg'), 'Incoming WebRTC stream from ' + (call.peer || 'remote') + '...', 'info');
+        monitorCloudPeerConnection(call);
+
+        call.on('stream', (remoteStream) => {
+          if (cloudActiveCall !== call) return;
+          setCloudStatus('Live', 'live');
+          showMsg($('cloudMsg'), 'Live stream connected.', 'info');
+          attachCloudMediaStream(remoteStream);
+        });
+        call.on('close', () => {
+          if (cloudActiveCall === call) {
+            closeCloudCall();
+            setCloudStatus('Waiting for device...', '');
+            if (sessionMode === 'P2P') disconnectSession();
+          }
+        });
+        call.on('error', (err) => {
+          showMsg($('cloudMsg'), 'Call error: ' + (err && err.message ? err.message : err), 'err');
+          setCloudStatus('Waiting for device...', '');
+        });
+      }
+
+      async function initCloudReceiver(forceNewCode) {
+        if (!forceNewCode && cloudPeer && !cloudPeer.destroyed && cloudCode) return;
+        if (cloudPeer) { try { cloudPeer.destroy(); } catch (_) {} cloudPeer = null; }
+        cloudCode = generateCloudCode();
+        $('cloudCodeDisplay').textContent = formatSixDigits(cloudCode);
+        const peerId = PEER_PREFIX + cloudCode;
+        $('cloudPeerIdText').textContent = peerId;
+        setCloudStatus('Fetching ICE servers...', 'warn');
+
+        try {
+          const [PeerCtor, iceServers] = await Promise.all([ensurePeerJsLoaded(), fetchDynamicIceServers()]);
+          const hasTurn = iceServers.some((s) => String((s && s.urls) || '').toLowerCase().includes('turn'));
+          $('cloudRoutePill').textContent = hasTurn ? 'Metered TURN Ready' : 'STUN Fallback';
+
+          const peer = new PeerCtor(peerId, {
+            host: '0.peerjs.com',
+            port: 443,
+            path: '/',
+            secure: true,
+            config: {
+              iceServers,
+              iceTransportPolicy: 'all',
+            },
+          });
+          cloudPeer = peer;
+
+          peer.on('open', (id) => {
+            if (cloudPeer !== peer) return;
+            setCloudStatus('Waiting for device...', '');
+            showMsg($('cloudMsg'), 'Ready. Enter ' + formatSixDigits(cloudCode) + ' in Android LanCast.', 'info');
+          });
+          peer.on('call', (call) => {
+            if (cloudPeer !== peer) return;
+            wireIncomingCloudCall(call);
+            try {
+              call.answer();
+            } catch (e) {
+              showMsg($('cloudMsg'), 'Failed to answer call: ' + (e && e.message ? e.message : e), 'err');
+            }
+          });
+          peer.on('error', (err) => {
+            if (cloudPeer !== peer) return;
+            const kind = (err && err.type) || '';
+            if (kind === 'unavailable-id') {
+              initCloudReceiver(true);
+              return;
+            }
+            setCloudStatus('Signaling error', 'err');
+            showMsg($('cloudMsg'), (err && err.message) ? err.message : 'PeerJS connection error', 'err');
+          });
+          peer.on('disconnected', () => {
+            if (cloudPeer === peer && !peer.destroyed) {
+              setCloudStatus('Reconnecting...', 'warn');
+              try { peer.reconnect(); } catch (_) {}
+            }
+          });
+        } catch (e) {
+          setCloudStatus('Offline', 'err');
+          showMsg($('cloudMsg'), 'PeerJS init failed: ' + (e && e.message ? e.message : e), 'err');
+        }
+      }
+
+      function createSilentViewerMediaStream() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 4;
+        canvas.height = 4;
+        const ctx = canvas.getContext('2d');
+        if (ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 4, 4); }
+        const vTrack = canvas.captureStream(1).getVideoTracks()[0];
+        let aTrack = null;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            const ac = new AC();
+            const dst = ac.createMediaStreamDestination();
+            aTrack = dst.stream.getAudioTracks()[0] || null;
+          }
+        } catch (_) {}
+        return aTrack ? new MediaStream([vTrack, aTrack]) : new MediaStream([vTrack]);
+      }
+
+      async function dialRemotePeerTwoWay(asSenderScreen) {
+        const digits = ($('cloudTargetInput').value || '').replace(/\D/g, '').slice(0, 6);
+        if (digits.length !== 6) {
+          showMsg($('cloudMsg'), 'Enter a valid 6-digit code.', 'err');
+          return;
+        }
+        const targetId = PEER_PREFIX + digits;
+        await initCloudReceiver(false);
+        if (!cloudPeer || cloudPeer.destroyed) {
+          showMsg($('cloudMsg'), 'PeerJS signaling is not ready yet.', 'err');
+          return;
+        }
+
+        try {
+          closeCloudCall();
+          let outgoingStream;
+          if (asSenderScreen) {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+              showMsg($('cloudMsg'), 'Screen sharing requires a desktop browser with getDisplayMedia.', 'err');
+              return;
+            }
+            outgoingStream = await navigator.mediaDevices.getDisplayMedia({
+              video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 60 } },
+              audio: true,
+            });
+          } else {
+            outgoingStream = createSilentViewerMediaStream();
+          }
+          cloudLocalStream = outgoingStream;
+          setCloudStatus('Connecting via P2P/Relay...', 'warn');
+          showMsg($('cloudMsg'), (asSenderScreen ? 'Sharing screen to ' : 'Dialing ') + targetId + '...', 'info');
+
+          const call = cloudPeer.call(targetId, outgoingStream, {
+            metadata: { role: asSenderScreen ? 'sender' : 'viewer' },
+          });
+          if (!call) {
+            showMsg($('cloudMsg'), 'Could not place PeerJS call.', 'err');
+            closeCloudCall();
+            return;
+          }
+          cloudActiveCall = call;
+          monitorCloudPeerConnection(call);
+          if (!asSenderScreen) {
+            call.on('stream', (remoteStream) => {
+              if (cloudActiveCall !== call) return;
+              setCloudStatus('Live', 'live');
+              attachCloudMediaStream(remoteStream);
+            });
+          } else {
+            sessionMode = 'P2P';
+            currentMode = 'LIVE';
+            statusLabel.textContent = 'SHARING';
+            statusBadge.className = 'hud-pill live';
+            outgoingStream.getVideoTracks().forEach((vt) => {
+              vt.onended = () => disconnectSession();
+            });
+            hidePairGate();
+          }
+          call.on('close', () => {
+            if (cloudActiveCall === call) disconnectSession();
+          });
+          call.on('error', (err) => {
+            showMsg($('cloudMsg'), 'PeerJS call error: ' + (err && err.message ? err.message : err), 'err');
+            setCloudStatus('Waiting for device...', '');
+          });
+        } catch (e) {
+          showMsg($('cloudMsg'), 'Cancelled or failed: ' + (e && e.message ? e.message : e), 'err');
+          setCloudStatus('Waiting for device...', '');
+        }
+      }
+
+      function switchPairTab(tab) {
+        const isCloud = tab === 'cloud';
+        $('tabCloudBtn').classList.toggle('active', isCloud);
+        $('tabCloudBtn').setAttribute('aria-selected', String(isCloud));
+        $('tabLanBtn').classList.toggle('active', !isCloud);
+        $('tabLanBtn').setAttribute('aria-selected', String(!isCloud));
+        $('paneCloud').style.display = isCloud ? 'block' : 'none';
+        $('paneSync').style.display = isCloud ? 'none' : 'block';
+      }
+      $('tabCloudBtn').onclick = () => switchPairTab('cloud');
+      $('tabLanBtn').onclick = () => switchPairTab('lan');
+      $('cloudCopyBtn').onclick = async () => {
+        if (!cloudCode) return;
+        const ok = await safeCopy(cloudCode);
+        showMsg($('cloudMsg'), ok ? ('Copied ' + cloudCode + '!') : ('Code: ' + cloudCode), 'info');
+      };
+      $('cloudRefreshBtn').onclick = () => initCloudReceiver(true);
+      $('cloudTargetInput').addEventListener('input', () => {
+        $('cloudTargetInput').value = formatSixDigits($('cloudTargetInput').value);
+      });
+      $('cloudDialBtn').onclick = () => dialRemotePeerTwoWay(false);
+      $('cloudShareBtn').onclick = () => dialRemotePeerTwoWay(true);
+
+      // --- 4-Accent Light & Dark Theme Controls (independent of phone M3 theme) ---
+      const THEME_KEY = 'lancast_nf_theme';
+      const ACCENT_KEY = 'lancast_nf_accent';
+      const VALID_ACCENTS = ['blue', 'purple', 'green', 'orange'];
+      const themeBtn = $('theme');
+      const themeIcon = $('themeIcon');
+      const themeLabel = $('themeLabel');
+      const swContainer = $('sw');
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+      const darkMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+      function getActiveTheme() {
+        const dt = document.documentElement.dataset.theme;
+        if (dt === 'light' || dt === 'dark') return dt;
+        return (darkMedia && darkMedia.matches) ? 'dark' : 'light';
+      }
+
+      function syncThemeUi(theme) {
+        const isDark = theme === 'dark';
+        if (themeBtn) {
+          themeBtn.setAttribute('aria-pressed', String(isDark));
+          themeBtn.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+        }
+        if (themeIcon) themeIcon.textContent = isDark ? '☀' : '☾';
+        if (themeLabel) themeLabel.textContent = isDark ? 'Light' : 'Dark';
+        if (metaThemeColor) metaThemeColor.setAttribute('content', isDark ? '#070b14' : '#f8fafc');
+      }
+
+      function setTheme(theme, persist) {
+        const next = theme === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        document.documentElement.style.colorScheme = next;
+        syncThemeUi(next);
+        if (persist) {
+          try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+        }
+      }
+
+      function syncAccentUi(accent) {
+        if (!swContainer) return;
+        swContainer.querySelectorAll('[data-swatch]').forEach((btn) => {
+          const match = btn.getAttribute('data-swatch') === accent;
+          btn.setAttribute('aria-pressed', String(match));
+        });
+      }
+
+      function setAccent(accent, persist) {
+        const next = VALID_ACCENTS.includes(accent) ? accent : 'green';
+        document.documentElement.dataset.accent = next;
+        syncAccentUi(next);
+        if (persist) {
+          try { localStorage.setItem(ACCENT_KEY, next); } catch (e) {}
+        }
+      }
+
+      // Sync controls with state initialized by the pre-paint <head> script
+      syncThemeUi(getActiveTheme());
+      syncAccentUi(document.documentElement.dataset.accent || 'green');
+
+      if (themeBtn) {
+        themeBtn.addEventListener('click', () => {
+          setTheme(getActiveTheme() === 'dark' ? 'light' : 'dark', true);
+        });
+      }
+      if (swContainer) {
+        swContainer.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-swatch]');
+          if (!btn) return;
+          setAccent(btn.getAttribute('data-swatch'), true);
+        });
+      }
+      if (darkMedia && typeof darkMedia.addEventListener === 'function') {
+        darkMedia.addEventListener('change', (e) => {
+          try {
+            const explicit = localStorage.getItem(THEME_KEY);
+            if (explicit === 'light' || explicit === 'dark') return;
+          } catch (_) {}
+          setTheme(e.matches ? 'dark' : 'light', false);
+        });
+      }
+
+      // --- Deep-Link Bootstrap (?cloud=, ?code=, ?pin=, ?auto=1) ---
       const qs = new URLSearchParams(location.search);
       if (qs.get('pin')) $('pinInput').value = qs.get('pin').slice(0, 6);
       if (qs.get('code')) {
+        switchPairTab('lan');
         $('syncInput').value = formatSixDigits(qs.get('code'));
         updateSyncPreview();
         if (qs.get('auto') === '1') setTimeout(connectLan, 180);
+      } else {
+        switchPairTab('cloud');
+        initCloudReceiver(false).then(() => {
+          if (qs.get('cloud')) {
+            $('cloudTargetInput').value = formatSixDigits(qs.get('cloud'));
+          }
+        });
       }
     })();
   </script>

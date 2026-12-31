@@ -4,11 +4,20 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,8 +27,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -37,14 +47,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +67,9 @@ import com.example.model.BoardElementKind
 import com.example.model.BoardPreset
 import com.example.model.ConnectedClientInfo
 import com.example.ui.theme.JetBrainsMono
-import kotlinx.coroutines.launch
-import java.util.Locale
+import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BoardStudioCard(
     localIp: String,
@@ -69,8 +78,6 @@ fun BoardStudioCard(
     connectedClients: List<ConnectedClientInfo>,
     draft: BoardConfig,
     customPresets: List<BoardPreset>,
-    slideQueue: List<BoardPreset>,
-    activeSlideIndex: Int,
     isBoardLive: Boolean,
     liveBoardConfigJson: String,
     boardInstantSync: Boolean,
@@ -83,20 +90,13 @@ fun BoardStudioCard(
     onDuplicatePreset: (BoardPreset) -> Unit,
     onDeletePreset: (String) -> Unit,
     onAdjustBoardTimer: (String) -> Unit,
-    onAddSlide: (String, BoardConfig) -> Unit,
-    onRemoveSlide: (String) -> Unit,
-    onMoveSlide: (Int, Int) -> Unit,
-    onPlaySlideAt: (Int) -> Unit,
-    onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
 
-    // Open directly to the visual Showcase Presets Gallery so users immediately see full potential!
     var selectedTab by remember { mutableStateOf(BoardEditorTab.PRESETS) }
-    var replayTrigger by remember { mutableStateOf(0) }
+    var replayTrigger by remember { mutableIntStateOf(0) }
+    var layersExpanded by remember { mutableStateOf(false) }
 
     val builtIns = remember(localIp, serverPort, syncCode) {
         BoardPreset.builtInPresets(localIp, serverPort, syncCode)
@@ -137,32 +137,8 @@ fun BoardStudioCard(
         if (uri != null) onPickBackgroundImage(uri)
     }
 
-    val pngExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val res = BoardExporter.exportPng(context, draft, uri, bgImageFullUrl)
-                onMessage(
-                    if (res.isSuccess) "Exported PNG snapshot (1920px)."
-                    else "PNG export failed: ${res.exceptionOrNull()?.message ?: "unknown"}",
-                )
-            }
-        }
-    }
-
-    val htmlExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val res = BoardExporter.exportHtml(context, draft, uri, bgImageFullUrl)
-                onMessage(
-                    if (res.isSuccess) "Exported offline HTML board snapshot."
-                    else "HTML export failed: ${res.exceptionOrNull()?.message ?: "unknown"}",
-                )
-            }
-        }
-    }
-
     StudioCard(modifier = modifier) {
-        // 1. Live Controller Header — clean two-line layout so nothing truncates on phones
+        // 1. Compact Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -183,7 +159,6 @@ fun BoardStudioCard(
                 modifier = Modifier.weight(1f),
             )
 
-            // Material You themed LIVE vs DRAFT pill
             val badgeBg = when {
                 isBoardLive && hasUnpushedEdits -> cs.tertiaryContainer
                 isBoardLive -> cs.primaryContainer
@@ -245,7 +220,7 @@ fun BoardStudioCard(
         }
 
         val receiverSummary = if (connectedClients.isEmpty()) {
-            "No receiver paired yet · Open /watch on your TV or browser"
+            "No receiver connected · Open /watch on your TV or browser"
         } else {
             val primary = connectedClients.first()
             val extra = connectedClients.size - 1
@@ -256,12 +231,13 @@ fun BoardStudioCard(
             fontFamily = JetBrainsMono,
             fontSize = 11.sp,
             color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
 
         Spacer(Modifier.height(10.dp))
 
-        // 2. Interactive Virtual Canvas (16:9 / 21:9 / 4:3 with true center-aligned layers)
+        // 2. Interactive Live Preview
         BoardCanvasPreview(
             config = draft,
             bgImageUrl = bgImageFullUrl,
@@ -270,140 +246,230 @@ fun BoardStudioCard(
             replayTrigger = replayTrigger,
         )
 
-        Spacer(Modifier.height(2.dp))
-        Row(
+        Spacer(Modifier.height(8.dp))
+
+        // 3. Unified Compact Action Bar: Replay | Screen Zoom | Layers ▾
+        val zoomSteps = remember { listOf(0.50f, 0.65f, 0.75f, 0.85f, 1.0f, 1.15f, 1.25f, 1.40f, 1.50f, 1.75f, 2.0f, 2.25f, 2.5f) }
+        val currentZoom = draft.zoomScale.coerceIn(0.5f, 2.5f)
+        val currentZoomPct = (currentZoom * 100f).toInt()
+        val isZoomed = abs(currentZoom - 1f) > 0.01f
+        fun stepZoom(dir: Int) {
+            val nearestIdx = zoomSteps.indices.minByOrNull { abs(zoomSteps[it] - currentZoom) } ?: 4
+            val next = zoomSteps[(nearestIdx + dir).coerceIn(0, zoomSteps.lastIndex)]
+            onUpdateDraft(draft.copy(zoomScale = next))
+        }
+
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = "Tap · Drag · Pinch to resize",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = { replayTrigger++ },
-                contentPadding = PaddingValues(horizontal = 10.dp),
+            Surface(
+                shape = CircleShape,
+                color = cs.surfaceContainerHigh,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable { replayTrigger++ }
                     .testTag("board_replay_open_anim_button"),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("Replay Intro", fontSize = 12.sp, maxLines = 1)
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // 3. Multi-Element Layer Switcher & Phone-Friendly Z-Order Bar
-        Text("ON SCREEN", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-        Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            draft.elements.forEach { el ->
-                val isSel = el.id == draft.selectedElementId
-                val label = when {
-                    el.name.isNotBlank() -> el.name
-                    el.kind == BoardElementKind.TEXT -> el.text.take(12).ifBlank { "Text" }
-                    else -> el.kind.name.lowercase().replaceFirstChar { it.uppercase() }
-                }
-                FilterChip(
-                    selected = isSel,
-                    onClick = { onUpdateDraft(draft.copy(selectedElementId = el.id)) },
-                    label = {
-                        Text(
-                            text = if (el.visible) label else "$label (hidden)",
-                            maxLines = 1,
-                            fontSize = 12.sp,
-                        )
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("board_layer_chip_${el.id}"),
-                )
-            }
-        }
-
-        val selectedEl = draft.selectedElement()
-        if (selectedEl != null) {
-            val selIdx = draft.elements.indexOfFirst { it.id == selectedEl.id }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Selected: ${selectedEl.name}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    IconButton(
-                        onClick = { onUpdateDraft(draft.moveLayer(selectedEl.id, -1)) },
-                        enabled = selIdx > 0,
-                        modifier = Modifier.testTag("board_layer_down"),
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Replay intro animation",
+                        tint = cs.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text("Replay", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = cs.onSurface, maxLines = 1)
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = if (isZoomed) cs.primaryContainer else cs.surfaceContainerHigh,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = { stepZoom(-1) },
+                        enabled = currentZoom > zoomSteps.first() + 0.005f,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .widthIn(min = 48.dp)
+                            .testTag("board_zoom_out_button"),
                     ) {
-                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Send backward", modifier = Modifier.size(20.dp))
+                        Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
-                    IconButton(
-                        onClick = { onUpdateDraft(draft.moveLayer(selectedEl.id, 1)) },
-                        enabled = selIdx in 0 until draft.elements.lastIndex,
-                        modifier = Modifier.testTag("board_layer_up"),
+                    TextButton(
+                        onClick = { onUpdateDraft(draft.copy(zoomScale = 1f)) },
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("board_zoom_reset_button"),
                     ) {
-                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Bring forward", modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(
-                        onClick = { onUpdateDraft(draft.duplicateElement(selectedEl.id)) },
-                        modifier = Modifier.testTag("board_layer_duplicate"),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_copy),
-                            contentDescription = "Duplicate layer",
-                            modifier = Modifier.size(18.dp),
+                        Text(
+                            text = "$currentZoomPct%",
+                            fontFamily = JetBrainsMono,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isZoomed) cs.onPrimaryContainer else cs.onSurface,
+                            maxLines = 1,
                         )
                     }
                     TextButton(
-                        onClick = {
-                            onUpdateDraft(draft.updateElement(selectedEl.id) { it.copy(visible = !it.visible) })
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        onClick = { stepZoom(1) },
+                        enabled = currentZoom < zoomSteps.last() - 0.005f,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("board_layer_visibility"),
+                            .widthIn(min = 48.dp)
+                            .testTag("board_zoom_in_button"),
                     ) {
-                        Text(
-                            text = if (selectedEl.visible) "Hide" else "Show",
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                        )
+                        Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
-                    IconButton(
-                        onClick = { onUpdateDraft(draft.removeElement(selectedEl.id)) },
-                        enabled = draft.elements.size > 1,
-                        modifier = Modifier.testTag("board_layer_delete"),
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = if (layersExpanded) cs.secondaryContainer else cs.surfaceContainerHigh,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable { layersExpanded = !layersExpanded }
+                    .testTag("board_layers_toggle_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Layers (${draft.elements.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (layersExpanded) cs.onSecondaryContainer else cs.onSurface,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = if (layersExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (layersExpanded) "Hide layers" else "Show layers",
+                        tint = if (layersExpanded) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        // 4. Collapsible Layers Tray (keeps preview & Go Live close together on phones)
+        AnimatedVisibility(
+            visible = layersExpanded,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cs.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete layer", modifier = Modifier.size(18.dp))
+                        draft.elements.forEach { el ->
+                            val isSel = el.id == draft.selectedElementId
+                            val label = when {
+                                el.name.isNotBlank() -> el.name
+                                el.kind == BoardElementKind.TEXT -> el.text.take(12).ifBlank { "Text" }
+                                else -> el.kind.name.lowercase().replaceFirstChar { it.uppercase() }
+                            }
+                            FilterChip(
+                                selected = isSel,
+                                onClick = { onUpdateDraft(draft.copy(selectedElementId = el.id)) },
+                                label = {
+                                    Text(
+                                        text = if (el.visible) label else "$label (hidden)",
+                                        maxLines = 1,
+                                        fontSize = 12.sp,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("board_layer_chip_${el.id}"),
+                            )
+                        }
+                    }
+
+                    val selectedEl = draft.selectedElement()
+                    if (selectedEl != null) {
+                        val selIdx = draft.elements.indexOfFirst { it.id == selectedEl.id }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = selectedEl.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onUpdateDraft(draft.moveLayer(selectedEl.id, -1)) },
+                                    enabled = selIdx > 0,
+                                    modifier = Modifier.testTag("board_layer_down"),
+                                ) {
+                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Send backward", modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(
+                                    onClick = { onUpdateDraft(draft.moveLayer(selectedEl.id, 1)) },
+                                    enabled = selIdx in 0 until draft.elements.lastIndex,
+                                    modifier = Modifier.testTag("board_layer_up"),
+                                ) {
+                                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Bring forward", modifier = Modifier.size(20.dp))
+                                }
+                                IconButton(
+                                    onClick = { onUpdateDraft(draft.duplicateElement(selectedEl.id)) },
+                                    modifier = Modifier.testTag("board_layer_duplicate"),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_copy),
+                                        contentDescription = "Duplicate layer",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        onUpdateDraft(draft.updateElement(selectedEl.id) { it.copy(visible = !it.visible) })
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("board_layer_visibility"),
+                                ) {
+                                    Text(if (selectedEl.visible) "Hide" else "Show", fontSize = 12.sp, maxLines = 1)
+                                }
+                                IconButton(
+                                    onClick = { onUpdateDraft(draft.removeElement(selectedEl.id)) },
+                                    enabled = draft.elements.size > 1,
+                                    modifier = Modifier.testTag("board_layer_delete"),
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Delete layer", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -411,62 +477,63 @@ fun BoardStudioCard(
 
         Spacer(Modifier.height(10.dp))
 
-        // 4. Stacked Live Controls — spacious on narrow phone screens
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = cs.surfaceContainerHigh,
+        // 5. Primary Live Row: Go Live + compact Live Sync pill side-by-side
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            Button(
+                onClick = { onCastBoard(draft) },
+                enabled = draft.hasDisplayableContent(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .weight(1f)
+                    .heightIn(min = 50.dp)
+                    .testTag("cast_board_send_button"),
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text("Instant Sync", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                    Text(
-                        text = if (boardInstantSync) "Every edit pushes live to the screen automatically" else "Edit privately, then tap Push Live when ready",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = boardInstantSync,
-                    onCheckedChange = { onToggleInstantSync() },
-                    modifier = Modifier.testTag("board_instant_sync_switch"),
+                Icon(painterResource(R.drawable.ic_cast), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        isBoardLive && hasUnpushedEdits -> "Push Updates"
+                        isBoardLive -> "Re-Sync Screen"
+                        else -> "Go Live"
+                    },
+                    maxLines = 1,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-        }
 
-        Spacer(Modifier.height(8.dp))
-
-        Button(
-            onClick = { onCastBoard(draft) },
-            enabled = draft.hasDisplayableContent(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 50.dp)
-                .testTag("cast_board_send_button"),
-        ) {
-            Icon(painterResource(R.drawable.ic_cast), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = when {
-                    isBoardLive && hasUnpushedEdits -> "Push Updates Live"
-                    isBoardLive -> "Re-Sync Live Screen"
-                    else -> "Go Live on Screen"
-                },
-                maxLines = 1,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (boardInstantSync) cs.primaryContainer.copy(alpha = 0.7f) else cs.surfaceContainerHigh,
+                modifier = Modifier.heightIn(min = 50.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Live Sync",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (boardInstantSync) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Switch(
+                        checked = boardInstantSync,
+                        onCheckedChange = { onToggleInstantSync() },
+                        modifier = Modifier.testTag("board_instant_sync_switch"),
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
 
-        // 5. Phone-Friendly Scrollable Studio Drawer (opens on Presets Gallery!)
+        // 6. Clean 5-Tab Studio Drawer (Full editor, reorganized with progressive disclosure)
         BoardEditorDrawer(
             selectedTab = selectedTab,
             onSelectTab = { selectedTab = it },
@@ -474,8 +541,6 @@ fun BoardStudioCard(
             watchUrl = "http://$localIp:$serverPort/watch",
             builtInPresets = builtIns,
             customPresets = customPresets,
-            slideQueue = slideQueue,
-            activeSlideIndex = activeSlideIndex,
             isBoardLive = isBoardLive,
             liveTimerRunning = liveTimerRunning,
             onUpdateConfig = onUpdateDraft,
@@ -488,26 +553,6 @@ fun BoardStudioCard(
             onDuplicatePreset = onDuplicatePreset,
             onDeletePreset = onDeletePreset,
             onAdjustBoardTimer = onAdjustBoardTimer,
-            onAddSlide = onAddSlide,
-            onRemoveSlide = onRemoveSlide,
-            onMoveSlide = onMoveSlide,
-            onPlaySlideAt = onPlaySlideAt,
-            onExportPng = {
-                val slug = draft.title.ifBlank { "lancast-board" }
-                    .lowercase(Locale.US)
-                    .replace(Regex("[^a-z0-9]+"), "-")
-                    .trim('-')
-                    .ifBlank { "lancast-board" }
-                pngExportLauncher.launch("$slug.png")
-            },
-            onExportHtml = {
-                val slug = draft.title.ifBlank { "lancast-board" }
-                    .lowercase(Locale.US)
-                    .replace(Regex("[^a-z0-9]+"), "-")
-                    .trim('-')
-                    .ifBlank { "lancast-board" }
-                htmlExportLauncher.launch("$slug.html")
-            },
         )
     }
 }
