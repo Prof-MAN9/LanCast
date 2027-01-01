@@ -165,10 +165,51 @@ class PeerJsTurnTest {
         assertFalse(html.contains("getDisplayMedia"))
         assertFalse(html.contains("cloudShareBtn"))
 
-        // Verify applyReceiverZoom does not run before activeBoardConfig is initialized (TDZ guard)
-        assertTrue(html.indexOf("let activeBoardConfig = null;") < html.indexOf("applyReceiverZoom(window._lcReceiverZoom, false);"))
+        // Verify receiver zoom controls are removed per user request
+        assertFalse(html.contains("applyReceiverZoom"))
+        assertFalse(html.contains("zoomGroup"))
 
         val watchHtml = com.example.server.WatchWebAssets.buildWatchReceiverHtml(false)
-        assertTrue(watchHtml.indexOf("let activeBoardConfig = null;") < watchHtml.indexOf("applyReceiverZoom(window._lcReceiverZoom, false);"))
+        assertFalse(watchHtml.contains("applyReceiverZoom"))
+        assertFalse(watchHtml.contains("zoomGroup"))
+    }
+
+    @Test
+    fun webRtcHostEngine_tuneLowLatencySdpMergesFmtpWithoutDuplicatesAndSafeRelease() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val engine = com.example.webrtc.WebRtcHostEngine(
+            appContext = ctx,
+            onSignalIce = { _, _ -> },
+            onSignalAnswer = { _, _ -> },
+            onPeerStateChanged = { _, _ -> },
+            onLog = { _, _ -> },
+        )
+        engine.targetBitrateMbps = 6.0f
+
+        val sampleSdp = listOf(
+            "v=0",
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+            "a=rtpmap:111 opus/48000/2",
+            "a=fmtp:111 minptime=10;useinbandfec=1",
+            "m=video 9 UDP/TLS/RTP/SAVPF 96 102",
+            "a=rtpmap:96 VP8/90000",
+            "a=rtpmap:102 H264/90000",
+            "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+        ).joinToString("\r\n") + "\r\n"
+
+        val tuned = engine.tuneLowLatencySdp(sampleSdp)
+        val lines = tuned.split("\r\n")
+        // Verify each payload type has strictly ONE a=fmtp line (no duplicates that trigger SetLocalDescription failures)
+        assertEquals(1, lines.count { it.startsWith("a=fmtp:111 ") })
+        assertEquals(1, lines.count { it.startsWith("a=fmtp:96 ") })
+        assertEquals(1, lines.count { it.startsWith("a=fmtp:102 ") })
+        assertTrue(lines.first { it.startsWith("a=fmtp:102 ") }.contains("profile-level-id=42001f;x-google-start-bitrate="))
+        assertTrue(lines.first { it.startsWith("a=fmtp:96 ") }.contains("x-google-max-bitrate=6000"))
+
+        engine.handleRemoteIce("p1", "candidate:1 1 udp 21222 1.2.3.4 5000 typ host", "0", 0)
+        engine.closePeer("p1")
+        engine.release()
+        assertFalse(engine.isAvailable())
     }
 }
+

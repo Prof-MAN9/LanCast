@@ -288,7 +288,7 @@ class BoardStudioTest {
         assertTrue("HUD must filter small pointer jitter", html.contains("lastMoveX"))
         assertTrue("HUD must ignore sticky mouseenter from touch", html.contains("lastPointerType === 'touch'"))
         assertTrue("HUD must allow clicks through empty bar space", html.contains("pointer-events: none;"))
-        assertTrue("Watch HTML must include zoom controls", html.contains("id=\"zoomOutBtn\"") && html.contains("id=\"zoomResetBtn\"") && html.contains("id=\"zoomInBtn\""))
+        assertFalse("Watch HTML must remove receiver zoom controls per user instruction", html.contains("id=\"zoomOutBtn\"") || html.contains("id=\"zoomInBtn\""))
         assertTrue("Watch HTML must normalize mobile text scaling", html.contains("text-size-adjust: 100%"))
         assertTrue("Watch HTML must include board effective zoom helper", html.contains("getBoardEffectiveZoom"))
         assertTrue("Watch HTML must include refitBoardText on resize", html.contains("refitBoardText()"))
@@ -296,7 +296,7 @@ class BoardStudioTest {
     }
 
     @Test
-    fun netlifyReceiver_hudAutoFadesNormalizesTextAndIncludesZoomControls() {
+    fun netlifyReceiver_hudAutoFadesNormalizesTextAndOmitsReceiverZoomControls() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val html = ctx.assets.open("netlify_receiver.html").bufferedReader().use { it.readText() }
         assertFalse("HUD must not force inline opacity = 1", html.contains("hud.style.opacity = '1'"))
@@ -307,7 +307,7 @@ class BoardStudioTest {
         assertTrue("HUD must release focus on pointer button click so bar fades", html.contains("e.detail > 0"))
         assertTrue("HUD must filter small pointer jitter", html.contains("lastMoveX"))
         assertTrue("HUD must ignore sticky mouseenter from touch", html.contains("lastPointerType === 'touch'"))
-        assertTrue("Netlify HTML must include zoom controls", html.contains("id=\"zoomOutBtn\"") && html.contains("id=\"zoomResetBtn\"") && html.contains("id=\"zoomInBtn\""))
+        assertFalse("Netlify HTML must remove receiver zoom controls per user instruction", html.contains("id=\"zoomOutBtn\"") || html.contains("id=\"zoomInBtn\""))
         assertTrue("Netlify HTML must normalize mobile text scaling", html.contains("text-size-adjust: 100%"))
         assertTrue("Netlify HTML must include board effective zoom helper", html.contains("getBoardEffectiveZoom"))
         assertTrue("Netlify HTML must include refitBoardText on resize", html.contains("refitBoardText()"))

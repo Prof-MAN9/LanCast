@@ -514,35 +514,6 @@ ${BoardReceiverAssets.BOARD_CSS}
       visibility: hidden;
       pointer-events: none;
     }
-    .hud-zoom-group {
-      display: inline-flex;
-      align-items: center;
-      border-radius: 999px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-      background: var(--surface);
-    }
-    .hud-zoom-group .hud-btn {
-      border: none;
-      border-radius: 0;
-      background: transparent;
-      padding: 7px 10px;
-      min-width: 30px;
-    }
-    .hud-zoom-group .hud-zoom-label {
-      font-family: ui-monospace, monospace;
-      font-size: 11px;
-      padding: 7px 8px;
-      min-width: 48px;
-      border-left: 1px solid var(--border);
-      border-right: 1px solid var(--border);
-    }
-    .hud-zoom-group.active {
-      border-color: var(--accent);
-    }
-    .hud-zoom-group.active .hud-zoom-label {
-      color: var(--accent);
-    }
     .hud-pill {
       display: inline-flex;
       align-items: center;
@@ -564,15 +535,41 @@ ${BoardReceiverAssets.BOARD_CSS}
       color: var(--text);
       font-size: 12px;
       font-weight: 700;
-      padding: 7px 12px;
+      padding: 7px 11px;
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border);
-      transition: border-color 0.15s ease, color 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 0;
+      transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, padding 0.15s ease, gap 0.15s ease;
+      white-space: nowrap;
     }
-    .hud-btn:hover, .hud-btn.active {
+    .hud-btn:hover, .hud-btn.active, .hud-btn:focus-visible {
       border-color: var(--accent);
       color: var(--accent);
+    }
+    .hud-btn .btn-ico {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+    .hud-btn .btn-lbl {
+      display: inline-block;
+      max-width: 0;
+      opacity: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      transition: max-width 0.22s cubic-bezier(0.2, 0, 0, 1), opacity 0.18s ease, margin 0.22s ease;
+      font-size: 11px;
+      pointer-events: none;
+    }
+    .hud-btn:hover .btn-lbl,
+    .hud-btn:focus-visible .btn-lbl,
+    .hud-btn.force-lbl .btn-lbl {
+      max-width: 110px;
+      opacity: 1;
+      margin-left: 6px;
     }
     #banner {
       position: fixed;
@@ -670,17 +667,30 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         <span id="metaText" style="color:var(--muted);font-family:ui-monospace,monospace;"></span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-        <button class="hud-btn" id="audioToggleBtn" type="button">Tap for Audio</button>
-        <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">Guard Off</button>
-        <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Cover / Stretch (Z)">Fit</button>
-        <div class="hud-zoom-group" id="zoomGroup" role="group" aria-label="Zoom controls">
-          <button class="hud-btn" id="zoomOutBtn" type="button" title="Zoom out (-)" aria-label="Zoom out">−</button>
-          <button class="hud-btn hud-zoom-label" id="zoomResetBtn" type="button" title="Reset zoom (0)" aria-label="Reset zoom to 100%">100%</button>
-          <button class="hud-btn" id="zoomInBtn" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
-        </div>
-        <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">PiP</button>
-        <button class="hud-btn" id="snapBtn" type="button" title="Save snapshot frame">Snap</button>
-        <button class="hud-btn" id="fsBtn" type="button">Fullscreen</button>
+        <button class="hud-btn" id="audioToggleBtn" type="button" aria-label="Audio" title="Toggle audio (M)">
+          <svg class="btn-ico" id="audioIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <span class="btn-lbl">Audio</span>
+        </button>
+        <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="btn-lbl">Guard</span>
+        </button>
+        <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Cover / Stretch (Z)">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>
+          <span class="btn-lbl">Fit</span>
+        </button>
+        <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1"/></svg>
+          <span class="btn-lbl">PiP</span>
+        </button>
+        <button class="hud-btn" id="snapBtn" type="button" title="Save snapshot frame">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <span class="btn-lbl">Snap</span>
+        </button>
+        <button class="hud-btn" id="fsBtn" type="button" title="Fullscreen (F)">
+          <svg class="btn-ico" id="fsIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          <span class="btn-lbl">Fullscreen</span>
+        </button>
       </div>
     </div>
 
@@ -1077,6 +1087,36 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       }
     }
 
+    function syncAudioBtnUi() {
+      if (!audioToggleBtn) return;
+      audioToggleBtn.classList.toggle('active', audioEnabled);
+      audioToggleBtn.setAttribute('aria-pressed', String(audioEnabled));
+      const lbl = audioToggleBtn.querySelector('.btn-lbl');
+      if (lbl) lbl.textContent = audioEnabled ? 'Mute' : 'Audio';
+      const ico = document.getElementById('audioIco');
+      if (ico) {
+        ico.innerHTML = audioEnabled
+          ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>'
+          : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>';
+      }
+    }
+
+    function syncFsBtn() {
+      if (!fsBtn) return;
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      fsBtn.setAttribute('aria-pressed', String(isFs));
+      const lbl = fsBtn.querySelector('.btn-lbl');
+      if (lbl) lbl.textContent = isFs ? 'Exit' : 'Fullscreen';
+      const ico = document.getElementById('fsIco');
+      if (ico) {
+        ico.innerHTML = isFs
+          ? '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
+          : '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>';
+      }
+    }
+    document.addEventListener('fullscreenchange', syncFsBtn);
+    document.addEventListener('webkitfullscreenchange', syncFsBtn);
+
     function unlockAudio() {
       audioEnabled = true;
       ensureAudioGraph(audioSampleRate, false);
@@ -1091,7 +1131,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         }
       }
       if (currentMode === 'CASTING' && currentCastKind === 'AUDIO' && castAudioPanel.style.display === 'flex') castAudio.play().catch(() => {});
-      audioToggleBtn.textContent = 'Audio On';
+      syncAudioBtnUi();
       unmuteOverlay.style.display = 'none';
       if (currentMode === 'LIVE' && (!ws || ws.readyState !== WebSocket.OPEN)) {
         startAudioHttpFallback();
@@ -1106,7 +1146,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         castVideo.muted = true;
         castVideoAudio.muted = true;
         castAudio.muted = true;
-        audioToggleBtn.textContent = 'Audio Off';
+        syncAudioBtnUi();
       }
     });
     fsBtn.addEventListener('click', () => {
@@ -1132,7 +1172,8 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     function applyFitMode() {
       const m = FIT_MODES[fitIdx];
       [rtcVideo, screenFeed, castVideo, castImage].forEach((el) => { el.style.objectFit = m; });
-      fitBtn.textContent = FIT_LABELS[fitIdx];
+      const lbl = fitBtn.querySelector('.btn-lbl');
+      if (lbl) lbl.textContent = FIT_LABELS[fitIdx];
       fitBtn.classList.toggle('active', fitIdx !== 0);
     }
     fitBtn.addEventListener('click', () => {
@@ -1142,63 +1183,6 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       setTimeout(() => showBanner(''), 1400);
     });
 
-    // --- Receiver Zoom Controls (applies cleanly to Boards, Video, Images & Mirror) ---
-    const ZOOM_STEPS = [0.5, 0.65, 0.75, 0.85, 1.0, 1.15, 1.25, 1.4, 1.5, 1.75, 2.0, 2.25, 2.5];
-    const ZOOM_KEY = 'lancast_rx_zoom_v1';
-    window._lcReceiverZoom = (() => {
-      try {
-        const saved = parseFloat(localStorage.getItem(ZOOM_KEY) || '1');
-        if (!isNaN(saved) && saved >= 0.5 && saved <= 2.5) return saved;
-      } catch (e) {}
-      return 1.0;
-    })();
-    const zoomGroup = document.getElementById('zoomGroup');
-    const zoomOutBtn = document.getElementById('zoomOutBtn');
-    const zoomResetBtn = document.getElementById('zoomResetBtn');
-    const zoomInBtn = document.getElementById('zoomInBtn');
-
-    function updateReceiverZoomUi() {
-      const rxZ = Number(window._lcReceiverZoom || 1);
-      const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
-      const displayZ = isBoard ? getBoardEffectiveZoom() : rxZ;
-      if (zoomResetBtn) zoomResetBtn.textContent = Math.round(displayZ * 100) + '%';
-      if (zoomGroup) zoomGroup.classList.toggle('active', Math.abs(displayZ - 1.0) > 0.01);
-      if (zoomOutBtn) zoomOutBtn.disabled = rxZ <= ZOOM_STEPS[0] + 0.001;
-      if (zoomInBtn) zoomInBtn.disabled = rxZ >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001;
-    }
-    function applyReceiverZoom(nextZ, announce) {
-      const clamped = Math.max(0.5, Math.min(2.5, Number(nextZ) || 1));
-      window._lcReceiverZoom = clamped;
-      try { localStorage.setItem(ZOOM_KEY, clamped.toFixed(2)); } catch (e) {}
-      const scaleCss = Math.abs(clamped - 1.0) < 0.005 ? '' : ('scale(' + clamped.toFixed(3) + ')');
-      [rtcVideo, screenFeed, castVideo, castImage].forEach((el) => {
-        if (!el) return;
-        el.style.transformOrigin = 'center center';
-        el.style.transform = scaleCss;
-      });
-      if (typeof applyBoardLayerTransform === 'function') applyBoardLayerTransform(false);
-      updateReceiverZoomUi();
-      if (announce) {
-        const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
-        const pct = Math.round((isBoard ? getBoardEffectiveZoom() : clamped) * 100);
-        showBanner('Zoom: ' + pct + '%');
-        setTimeout(() => showBanner(''), 1200);
-      }
-    }
-    function stepReceiverZoom(dir) {
-      const cur = Number(window._lcReceiverZoom || 1);
-      let idx = 0;
-      let bestDiff = Infinity;
-      for (let i = 0; i < ZOOM_STEPS.length; i++) {
-        const d = Math.abs(ZOOM_STEPS[i] - cur);
-        if (d < bestDiff) { bestDiff = d; idx = i; }
-      }
-      const nextIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, idx + dir));
-      applyReceiverZoom(ZOOM_STEPS[nextIdx], true);
-    }
-    if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => stepReceiverZoom(-1));
-    if (zoomInBtn) zoomInBtn.addEventListener('click', () => stepReceiverZoom(1));
-    if (zoomResetBtn) zoomResetBtn.addEventListener('click', () => applyReceiverZoom(1.0, true));
     pipBtn.addEventListener('click', async () => {
       try {
         if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
@@ -1240,9 +1224,6 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       if (k === 'f') fsBtn.click();
       else if (k === 'm') audioToggleBtn.click();
       else if (k === 'z') fitBtn.click();
-      else if (k === '+' || k === '=') stepReceiverZoom(1);
-      else if (k === '-' || k === '_') stepReceiverZoom(-1);
-      else if (k === '0') applyReceiverZoom(1.0, true);
       else if (k === 'p' && pipBtn.style.display !== 'none') pipBtn.click();
       else if (k === ' ' && currentMode === 'CASTING' && (currentCastKind === 'VIDEO' || currentCastKind === 'AUDIO')) {
         e.preventDefault();
@@ -2088,7 +2069,6 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         statusLabel.textContent = castKind === 'VIDEO' ? 'CASTING' : castKind;
         statusBadge.className = 'hud-pill casting';
         updateHudMeta();
-        updateReceiverZoomUi();
         if (modeChanged) showHudTemporarily();
       } else {
         if (currentMode !== 'IDLE') {
@@ -2287,8 +2267,6 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         }
       }, 3000);
     }
-
-    applyReceiverZoom(window._lcReceiverZoom, false);
 
     if (pinLocked && !sessionToken) {
       showPinGate('');

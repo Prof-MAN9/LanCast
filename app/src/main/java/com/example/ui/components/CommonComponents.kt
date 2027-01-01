@@ -732,9 +732,9 @@ fun QuickHelpModal(
                     step = "1",
                     title = "Pair Your Screen",
                     description = if (syncCode.isNotBlank()) {
-                        "On a TV, laptop, or tablet on the same Wi-Fi, open $watchUrl or type code $syncCode."
+                        "Open the receiver on any TV, laptop, or browser and enter code $syncCode (or open $watchUrl on the same Wi-Fi)."
                     } else {
-                        "Connect to Wi-Fi and open the /watch link or scan the QR code on any browser."
+                        "Connect to Wi-Fi or open the web receiver and enter your 6-digit pairing code."
                     },
                 )
                 Spacer(Modifier.height(10.dp))

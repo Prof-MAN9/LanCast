@@ -471,13 +471,7 @@ private fun ActiveModeContent(
                 onMicGainChange = { viewModel.setMicGain(it) },
                 onToggleSystemMute = { viewModel.toggleSystemMute() },
                 onToggleMicMute = { viewModel.toggleMicMute() },
-                onCloudTargetCodeChange = { viewModel.updateCloudTargetCode(it) },
-                onCastToCloudCode = { code ->
-                    val started = viewModel.castToCloudCode(code)
-                    if (!started) onStartMirror()
-                },
                 onDisconnectCloudCast = { viewModel.disconnectCloudCast() },
-                onRegenerateCloudCode = { viewModel.regenerateCloudCode() },
                 onReconnectCloudHost = { viewModel.reconnectCloudHost() },
             )
             AppMode.CASTOR -> CastorScreen(
@@ -623,40 +617,42 @@ private fun CloudIncomingVideoModal(
                     }
                 }
 
-                val rendererRef = remember { mutableStateOf<SurfaceViewRenderer?>(null) }
-                DisposableEffect(videoTrack, eglContext) {
-                    onDispose {
-                        val r = rendererRef.value
-                        if (r != null) {
-                            runCatching { videoTrack.removeSink(r) }
-                            runCatching { r.release() }
-                            rendererRef.value = null
+                androidx.compose.runtime.key(videoTrack, eglContext) {
+                    val rendererRef = remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+                    DisposableEffect(videoTrack, eglContext) {
+                        onDispose {
+                            val r = rendererRef.value
+                            if (r != null) {
+                                runCatching { videoTrack.removeSink(r) }
+                                runCatching { r.release() }
+                                rendererRef.value = null
+                            }
                         }
                     }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(cs.surfaceContainerLowest),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            SurfaceViewRenderer(ctx).apply {
-                                if (eglContext != null) {
-                                    init(eglContext, null)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(cs.surfaceContainerLowest),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                SurfaceViewRenderer(ctx).apply {
+                                    if (eglContext != null) {
+                                        runCatching { init(eglContext, null) }
+                                    }
+                                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                                    setEnableHardwareScaler(true)
+                                    runCatching { videoTrack.addSink(this) }
+                                    rendererRef.value = this
                                 }
-                                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-                                setEnableHardwareScaler(true)
-                                videoTrack.addSink(this)
-                                rendererRef.value = this
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }

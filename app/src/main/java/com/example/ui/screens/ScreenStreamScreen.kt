@@ -53,10 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.text.input.KeyboardType
 import com.example.R
 import com.example.model.BroadcastUiState
 import com.example.model.CloudCastPhase
@@ -66,8 +63,6 @@ import com.example.ui.components.StudioCard
 import com.example.ui.components.TelemetryStrip
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.JetBrainsMono
-import com.example.webrtc.PeerJsSignalingClient
-import java.util.Locale
 
 @Composable
 fun ScreenStreamScreen(
@@ -83,10 +78,7 @@ fun ScreenStreamScreen(
     onMicGainChange: (Float) -> Unit,
     onToggleSystemMute: () -> Unit,
     onToggleMicMute: () -> Unit,
-    onCloudTargetCodeChange: (String) -> Unit,
-    onCastToCloudCode: (String) -> Unit,
     onDisconnectCloudCast: () -> Unit,
-    onRegenerateCloudCode: () -> Unit,
     onReconnectCloudHost: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -126,7 +118,7 @@ fun ScreenStreamScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "1. Same Wi-Fi  ·  2. Open link, QR, or 6-digit code on TV/PC  ·  3. Tap Start Mirroring",
+                                text = "1. Open the LanCast receiver on your TV or browser  ·  2. Enter the 6-digit code below  ·  3. Tap Start Mirroring",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onPrimaryContainer.copy(alpha = 0.88f),
                             )
@@ -232,8 +224,31 @@ fun ScreenStreamScreen(
             }
         }
 
-        // 2. Connect a Screen & Live Session Stats Card
+        // 2. Unified Single-Code Connection & Session Stats Card
         item {
+            val cloud = state.cloudCast
+            val isLive = cloud.phase == CloudCastPhase.LIVE
+            val isCloudOffline = cloud.phase == CloudCastPhase.DISCONNECTED || cloud.phase == CloudCastPhase.ERROR
+            val cloudStatusLabel = when (cloud.phase) {
+                CloudCastPhase.LIVE -> "Live · ${cloud.routeLabel}"
+                CloudCastPhase.WAITING -> "Wi-Fi + Cloud Ready"
+                CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN -> "Connecting..."
+                CloudCastPhase.REGISTERING -> "Syncing..."
+                CloudCastPhase.ERROR, CloudCastPhase.DISCONNECTED -> "Wi-Fi Ready · Cloud Retry"
+            }
+            val badgeBg = when (cloud.phase) {
+                CloudCastPhase.LIVE -> cs.primaryContainer
+                CloudCastPhase.WAITING -> cs.secondaryContainer
+                CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN, CloudCastPhase.REGISTERING -> cs.tertiaryContainer
+                CloudCastPhase.ERROR, CloudCastPhase.DISCONNECTED -> cs.surfaceContainerHighest
+            }
+            val badgeFg = when (cloud.phase) {
+                CloudCastPhase.LIVE -> cs.onPrimaryContainer
+                CloudCastPhase.WAITING -> cs.onSecondaryContainer
+                CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN, CloudCastPhase.REGISTERING -> cs.onTertiaryContainer
+                CloudCastPhase.ERROR, CloudCastPhase.DISCONNECTED -> cs.onSurfaceVariant
+            }
+
             StudioCard {
                 AnimatedVisibility(
                     visible = state.isMirroring || state.telemetry.viewerCount > 0 || state.castPlayback.isActive,
@@ -245,11 +260,160 @@ fun ScreenStreamScreen(
                 }
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_language),
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Connect Receiver",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Surface(
+                            color = badgeBg,
+                            shape = MaterialTheme.shapes.small,
+                        ) {
+                            Text(
+                                text = cloudStatusLabel,
+                                fontFamily = JetBrainsMono,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = badgeFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                        if (isCloudOffline) {
+                            IconButton(
+                                onClick = onReconnectCloudHost,
+                                modifier = Modifier.testTag("cloud_refresh_code_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Reconnect cloud signaling",
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (state.telemetry.syncCode.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = cs.surfaceContainerHighest,
+                        onClick = {
+                            copyToClipboard(context, state.telemetry.syncCode)
+                            onCopyUrl("Copied Pairing Code ${state.telemetry.syncCode}")
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .testTag("copy_sync_code_pill"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text(
+                                    text = "PAIRING CODE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = state.telemetry.syncCode,
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 22.sp,
+                                    letterSpacing = 1.6.sp,
+                                    color = cs.primary,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val rtcCount = state.telemetry.webRtcViewers
+                                val pcCount = state.resilienceTelemetry.pcViewers
+                                val tvCount = state.resilienceTelemetry.tvViewers
+                                Text(
+                                    text = if (state.telemetry.viewerCount > 0) {
+                                        "RTC $rtcCount · PC $pcCount · TV $tvCount"
+                                    } else {
+                                        "Tap to copy"
+                                    },
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 11.sp,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_copy),
+                                    contentDescription = "Copy pairing code",
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isLive || cloud.activeRemotePeerId != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (isLive) "Connected via ${cloud.routeLabel}" else cloud.statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = onDisconnectCloudCast,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("cloud_disconnect_button"),
+                        ) {
+                            Text("Disconnect", maxLines = 1)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.medium)
                         .background(cs.surfaceContainerHigh)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -263,7 +427,7 @@ fun ScreenStreamScreen(
                         Text(
                             text = state.telemetry.watchUrl,
                             fontFamily = JetBrainsMono,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = cs.primary,
                             maxLines = 1,
@@ -296,58 +460,6 @@ fun ScreenStreamScreen(
                     }
                 }
 
-                if (state.telemetry.syncCode.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(cs.surfaceContainerHighest)
-                            .clickable {
-                                copyToClipboard(context, state.telemetry.syncCode)
-                                onCopyUrl("Copied Pairing Code ${state.telemetry.syncCode}")
-                            }
-                            .heightIn(min = 48.dp)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("copy_sync_code_pill"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "PAIRING CODE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                            Text(
-                                text = state.telemetry.syncCode,
-                                fontFamily = JetBrainsMono,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                letterSpacing = 1.sp,
-                                color = cs.primary,
-                            )
-                        }
-                        val rtcCount = state.telemetry.webRtcViewers
-                        val pcCount = state.resilienceTelemetry.pcViewers
-                        val tvCount = state.resilienceTelemetry.tvViewers
-                        Text(
-                            text = if (state.telemetry.viewerCount > 0) {
-                                "RTC $rtcCount · PC $pcCount · TV $tvCount"
-                            } else {
-                                "Tap to copy"
-                            },
-                            fontFamily = JetBrainsMono,
-                            fontSize = 10.sp,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
                 Spacer(Modifier.height(12.dp))
 
                 Row(
@@ -376,7 +488,7 @@ fun ScreenStreamScreen(
                     OutlinedButton(
                         onClick = {
                             val msg = if (state.telemetry.syncCode.isNotBlank()) {
-                                "Watch my LanCast stream on the same Wi-Fi:\n${state.telemetry.watchUrl}\nPairing code: ${state.telemetry.syncCode}"
+                                "Watch my LanCast stream:\n${state.telemetry.watchUrl}\nPairing code: ${state.telemetry.syncCode}"
                             } else {
                                 "Watch my LanCast stream: ${state.telemetry.watchUrl}"
                             }
@@ -429,208 +541,6 @@ fun ScreenStreamScreen(
                             modifier = Modifier.size(16.dp),
                         )
                     }
-                }
-            }
-        }
-
-        // 2b. Cross-Network Cloud Cast (PeerJS + Metered TURN Two-Way Pairing)
-        item {
-            val cloud = state.cloudCast
-            val isLive = cloud.phase == CloudCastPhase.LIVE
-            val isConnecting = cloud.phase == CloudCastPhase.CONNECTING ||
-                cloud.phase == CloudCastPhase.FETCHING_TURN ||
-                cloud.phase == CloudCastPhase.REGISTERING
-            val badgeBg = when (cloud.phase) {
-                CloudCastPhase.LIVE -> cs.primaryContainer
-                CloudCastPhase.WAITING -> cs.secondaryContainer
-                CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN, CloudCastPhase.REGISTERING -> cs.tertiaryContainer
-                CloudCastPhase.ERROR -> cs.errorContainer
-                CloudCastPhase.DISCONNECTED -> cs.surfaceContainerHighest
-            }
-            val badgeFg = when (cloud.phase) {
-                CloudCastPhase.LIVE -> cs.onPrimaryContainer
-                CloudCastPhase.WAITING -> cs.onSecondaryContainer
-                CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN, CloudCastPhase.REGISTERING -> cs.onTertiaryContainer
-                CloudCastPhase.ERROR -> cs.onErrorContainer
-                CloudCastPhase.DISCONNECTED -> cs.onSurfaceVariant
-            }
-
-            StudioCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_language),
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column {
-                            Text(
-                                text = "Cross-Network Cast",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = cs.onSurface,
-                            )
-                            Text(
-                                text = "PeerJS Cloud + Metered TURN",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Surface(
-                        color = badgeBg,
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text(
-                            text = if (isLive) "Live · ${cloud.routeLabel}" else cloud.statusText,
-                            fontFamily = JetBrainsMono,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = badgeFg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Android's own 6-digit PeerJS Receiver ID for two-way inbound connections
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = cs.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "YOUR 6-DIGIT CLOUD CODE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = PeerJsSignalingClient.formatDisplayCode(cloud.pairingCode.ifBlank { "------" }),
-                                fontFamily = JetBrainsMono,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.6.sp,
-                                color = cs.primary,
-                            )
-                            Text(
-                                text = cloud.hostPeerId.ifBlank { "${PeerJsSignalingClient.PEER_PREFIX}..." },
-                                fontFamily = JetBrainsMono,
-                                fontSize = 10.sp,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    if (cloud.pairingCode.isNotBlank()) {
-                                        copyToClipboard(context, cloud.pairingCode)
-                                        onCopyUrl("Copied Cloud Code ${cloud.pairingCode}")
-                                    }
-                                },
-                                modifier = Modifier.testTag("cloud_copy_code_button"),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_copy),
-                                    contentDescription = "Copy 6-digit cloud code",
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    if (cloud.phase == CloudCastPhase.DISCONNECTED || cloud.phase == CloudCastPhase.ERROR) {
-                                        onReconnectCloudHost()
-                                    } else {
-                                        onRegenerateCloudCode()
-                                    }
-                                },
-                                modifier = Modifier.testTag("cloud_refresh_code_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Refresh cloud pairing code",
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Outbound cast TO another receiver's 6-digit code
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = cloud.targetCodeInput,
-                        onValueChange = onCloudTargetCodeChange,
-                        label = { Text("Receiver 6-digit code") },
-                        placeholder = { Text("849201") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("cloud_target_code_input"),
-                    )
-                    if (isLive || isConnecting || cloud.activeRemotePeerId != null) {
-                        Button(
-                            onClick = onDisconnectCloudCast,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = cs.error,
-                                contentColor = cs.onError,
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 52.dp)
-                                .testTag("cloud_disconnect_button"),
-                        ) {
-                            Text("Stop", maxLines = 1)
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = { onCastToCloudCode(cloud.targetCodeInput) },
-                            enabled = cloud.targetCodeInput.length == 6,
-                            modifier = Modifier
-                                .heightIn(min = 52.dp)
-                                .testTag("cloud_cast_button"),
-                        ) {
-                            Text("Cast", maxLines = 1)
-                        }
-                    }
-                }
-
-                if (!cloud.errorMessage.isNullOrBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = cloud.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.error,
-                    )
                 }
             }
         }

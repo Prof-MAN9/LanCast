@@ -579,10 +579,8 @@ object BoardReceiverAssets {
 
     function getBoardEffectiveZoom() {
       const cfgZoom = activeBoardConfig ? Number(activeBoardConfig.zoomScale || 1) : 1;
-      const rxZoom = Number(window._lcReceiverZoom || 1);
       const safeCfg = (isNaN(cfgZoom) || cfgZoom <= 0) ? 1 : cfgZoom;
-      const safeRx = (isNaN(rxZoom) || rxZoom <= 0) ? 1 : rxZoom;
-      return Math.max(0.5, Math.min(2.5, safeCfg * safeRx));
+      return Math.max(0.5, Math.min(2.5, safeCfg));
     }
 
     function applyBoardLayerTransform(isBurnInStep) {
@@ -605,8 +603,14 @@ object BoardReceiverAssets {
       const btn = document.getElementById('burnInBtn');
       const active = isBurnInGuardActive();
       if (btn) {
+        const lblText = active ? 'Guard On' : 'Guard Off';
         btn.classList.toggle('active', active);
-        btn.textContent = active ? 'Guard On' : 'Guard Off';
+        btn.setAttribute('aria-pressed', String(active));
+        btn.setAttribute('aria-label', lblText);
+        btn.setAttribute('title', lblText + ' — shift static elements subtly to protect OLED screens');
+        const lblEl = btn.querySelector('.btn-lbl');
+        if (lblEl) lblEl.textContent = lblText;
+        else btn.textContent = lblText;
       }
       if (!active) {
         boardBurnInOffsetX = 0;
@@ -1381,10 +1385,9 @@ object BoardReceiverAssets {
       }
 
       const burnBtn = document.getElementById('burnInBtn');
-      if (burnBtn) burnBtn.style.display = 'inline-block';
+      if (burnBtn) burnBtn.style.display = 'inline-flex';
       applyBurnInTimer();
       applyBoardLayerTransform(false);
-      if (typeof updateReceiverZoomUi === 'function') updateReceiverZoomUi();
     }
     """.trimIndent()
 }

@@ -214,13 +214,18 @@
     }
     #stage {
       position: relative;
-      width: 100vw;
+      width: 100%;
       height: 100vh;
+      height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
+      padding: calc(68px + env(safe-area-inset-top, 0px)) max(18px, env(safe-area-inset-right, 0px)) max(22px, env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
       background: radial-gradient(circle at 50% 35%, var(--bg-glow) 0%, var(--bg) 58%, var(--bg-deep) 100%);
       transition: background 0.28s ease;
+    }
+    #stage.has-media {
+      background: #000;
     }
     #rtcVideo, #screenFeed, #offloadCanvas, #castVideo {
       position: absolute;
@@ -871,34 +876,37 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
+      justify-content: flex-start;
       text-align: center;
-      padding: 28px;
-      width: calc(100% - 28px);
-      max-width: 410px;
-      max-height: calc(100vh - 88px);
+      padding: clamp(22px, 4vw, 32px) clamp(18px, 4.5vw, 28px);
+      width: 100%;
+      max-width: 420px;
+      max-height: 100%;
       overflow-y: auto;
+      overscroll-behavior: contain;
     }
-    #standby { display: none; }
+    #standby { display: none; justify-content: center; max-width: 460px; }
     #pairGate {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 24px;
+      border-radius: 26px;
       user-select: text;
       box-shadow: var(--shadow);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
       transition: background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
     }
     .mark {
-      width: 64px;
-      height: 64px;
+      width: 58px;
+      height: 58px;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       flex-shrink: 0;
     }
     h1 {
-      font-size: 22px;
+      font-size: clamp(20px, 4vw, 24px);
       font-weight: 700;
       letter-spacing: -0.02em;
       margin-bottom: 6px;
@@ -906,35 +914,10 @@
     h1 span { color: var(--accent); }
     p.sub {
       color: var(--muted);
-      font-size: 13.5px;
-      line-height: 1.45;
-      margin-bottom: 14px;
-    }
-    .tabs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      width: 100%;
-      background: var(--surface2);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 4px;
-      margin-bottom: 14px;
-    }
-    .tab-btn {
-      border: none;
-      border-radius: 999px;
-      background: transparent;
-      color: var(--muted);
-      font-size: 12.5px;
-      font-weight: 700;
-      padding: 9px 10px;
-      cursor: pointer;
-      transition: background 0.16s ease, color 0.16s ease;
-    }
-    .tab-btn.active {
-      background: linear-gradient(135deg, var(--a) 0%, var(--a2) 100%);
-      color: var(--on-accent);
+      font-size: clamp(13px, 2.8vw, 14px);
+      line-height: 1.5;
+      margin-bottom: 18px;
+      max-width: 34ch;
     }
     .pane {
       width: 100%;
@@ -944,12 +927,13 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.06em;
       color: var(--muted);
       text-transform: uppercase;
-      margin: 8px 0 5px;
+      margin: 0 0 8px;
     }
     .preview-pill {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -957,75 +941,74 @@
       text-transform: none;
       letter-spacing: 0;
       font-size: 11px;
+      font-weight: 600;
     }
     .preview-pill.invalid { color: var(--err); }
-    input.text-in, textarea.text-in, select.text-in {
+    input.text-in {
       width: 100%;
+      min-height: 48px;
       padding: 12px 14px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
+      border-radius: 16px;
+      border: 1.5px solid var(--border);
       background: var(--surface2);
       color: var(--text);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 14px;
+      font-size: 15px;
       outline: none;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease;
     }
     input.sync-in {
-      font-size: 20px;
-      letter-spacing: 0.14em;
+      font-size: clamp(22px, 5vw, 26px);
+      font-weight: 700;
+      letter-spacing: 0.16em;
       text-align: center;
-      text-transform: uppercase;
+      padding: 14px 16px;
     }
     input.pin-in {
       font-size: 20px;
       letter-spacing: 0.32em;
       text-align: center;
+      margin-top: 2px;
     }
-    textarea.text-in {
-      font-size: 12px;
-      resize: vertical;
-      min-height: 70px;
-      line-height: 1.4;
-    }
-    input.text-in:focus, textarea.text-in:focus, select.text-in:focus {
+    input.text-in:focus {
       border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
     }
+    .pin-row {
+      margin-top: 12px;
+      display: none;
+    }
+    .pin-row.show { display: block; }
     .btn-row {
       display: flex;
-      gap: 8px;
-      margin-top: 12px;
+      gap: 10px;
+      margin-top: 14px;
       width: 100%;
     }
     .primary-btn {
       flex: 1;
       width: 100%;
-      padding: 12px 14px;
+      min-height: 48px;
+      padding: 13px 18px;
       border-radius: 999px;
       border: none;
       background: linear-gradient(135deg, var(--a) 0%, var(--a2) 100%);
       color: var(--on-accent);
-      font-size: 14.5px;
+      font-size: 15px;
       font-weight: 800;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       transition: opacity 0.16s ease, transform 0.16s ease, box-shadow 0.2s ease;
     }
     .primary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .ghost-btn {
-      padding: 11px 14px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface2);
-      color: var(--text);
-      font-size: 12.5px;
-      font-weight: 600;
-      cursor: pointer;
-      white-space: nowrap;
-    }
     .msg {
-      min-height: 18px;
-      margin-top: 8px;
-      font-size: 12px;
-      line-height: 1.4;
+      min-height: 20px;
+      margin-top: 12px;
+      font-size: 12.5px;
+      line-height: 1.45;
       color: var(--muted);
       text-align: center;
     }
@@ -1033,128 +1016,42 @@
     .msg.warn { color: var(--warn); }
     .msg.info { color: var(--accent); }
     .recents {
-      margin-top: 10px;
+      margin-top: 12px;
       display: none;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 8px;
       justify-content: center;
     }
     .recents.show { display: flex; }
     .chip {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 5px 10px;
+      gap: 8px;
+      min-height: 36px;
+      padding: 6px 12px;
       border-radius: 999px;
       border: 1px solid var(--border);
       background: var(--surface2);
       color: var(--text);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px;
+      font-size: 12px;
       cursor: pointer;
     }
     .chip-x {
       border: none;
       background: transparent;
       color: var(--muted);
-      font-size: 14px;
+      font-size: 15px;
       line-height: 1;
       cursor: pointer;
-      padding: 0 2px;
-    }
-    .https-note {
-      display: none;
-      margin-top: 8px;
-      padding: 8px 11px;
-      border-radius: 12px;
-      border: 1px solid var(--warn-border);
-      background: var(--warn-bg);
-      color: var(--warn);
-      font-size: 11.5px;
-      line-height: 1.4;
-    }
-    .https-note.show { display: block; }
-    .cloud-card {
-      background: var(--surface2);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 12px 14px;
-      margin-bottom: 10px;
-    }
-    .cloud-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 8px;
-    }
-    .cloud-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--accent-border);
-      background: var(--accent-soft);
-      color: var(--accent);
-      font-size: 11.5px;
-      font-weight: 700;
-      max-width: 100%;
-    }
-    .cloud-pill.live {
-      background: linear-gradient(135deg, var(--a) 0%, var(--a2) 100%);
-      color: var(--on-accent);
-      border-color: transparent;
-    }
-    .cloud-pill.warn {
-      background: var(--warn-bg);
-      border-color: var(--warn-border);
-      color: var(--warn);
-    }
-    .cloud-pill.err {
-      color: var(--err);
-      border-color: var(--err);
-      background: transparent;
-    }
-    .cloud-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: currentColor;
-      flex-shrink: 0;
-    }
-    .cloud-code-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .cloud-code-val {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 28px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
-      color: var(--accent);
-      line-height: 1.1;
-      user-select: all;
-    }
-    .cloud-peer-id {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 11px;
-      color: var(--muted);
-      margin-top: 3px;
-      word-break: break-all;
-    }
-    .cloud-sep {
-      border: none;
-      border-top: 1px solid var(--border);
-      margin: 12px 0;
+      padding: 2px 4px;
     }
     body.ui-idle { cursor: none; }
     #hud {
       position: fixed;
-      top: 14px; left: 14px; right: 14px;
+      top: max(12px, env(safe-area-inset-top, 0px));
+      left: max(12px, env(safe-area-inset-left, 0px));
+      right: max(12px, env(safe-area-inset-right, 0px));
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1165,6 +1062,13 @@
       pointer-events: none;
     }
     #hud > * { pointer-events: auto; }
+    .hud-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: center;
+    }
     body.ui-idle #hud {
       opacity: 0;
       transform: translateY(-10px);
@@ -1179,48 +1083,22 @@
       visibility: hidden;
       pointer-events: none;
     }
-    .hud-zoom-group {
-      display: inline-flex;
-      align-items: center;
-      border-radius: 999px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-      background: var(--surface);
-    }
-    .hud-zoom-group .hud-btn {
-      border: none;
-      border-radius: 0;
-      background: transparent;
-      padding: 7px 10px;
-      min-width: 30px;
-    }
-    .hud-zoom-group .hud-zoom-label {
-      font-family: ui-monospace, monospace;
-      font-size: 11px;
-      padding: 7px 8px;
-      min-width: 48px;
-      border-left: 1px solid var(--border);
-      border-right: 1px solid var(--border);
-    }
-    .hud-zoom-group.active {
-      border-color: var(--accent);
-    }
-    .hud-zoom-group.active .hud-zoom-label {
-      color: var(--accent);
-    }
     .hud-pill {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 7px 12px;
+      min-height: 36px;
+      padding: 6px 12px;
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border);
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.06em;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
     }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
     .live .dot { background: var(--red); }
     .casting .dot { background: var(--blue); }
     .reconnecting .dot { background: var(--accent); }
@@ -1229,11 +1107,45 @@
       color: var(--text);
       font-size: 12px;
       font-weight: 600;
-      padding: 7px 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 36px;
+      min-width: 36px;
+      padding: 0 9px;
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border);
-      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, padding 0.2s ease;
+    }
+    .hud-btn .btn-ico {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .hud-btn .btn-lbl {
+      display: inline-block;
+      max-width: 0;
+      opacity: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      margin-left: 0;
+      transition: max-width 0.22s ease, opacity 0.18s ease, margin-left 0.18s ease;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .hud-btn:hover .btn-lbl {
+        max-width: 150px;
+        opacity: 1;
+        margin-left: 6px;
+      }
+    }
+    .hud-btn:focus-visible .btn-lbl {
+      max-width: 150px;
+      opacity: 1;
+      margin-left: 6px;
     }
     .hud-btn:hover {
       border-color: var(--accent-border);
@@ -1242,19 +1154,28 @@
       border-color: var(--accent);
       color: var(--accent);
     }
+    .hud-btn.danger {
+      color: var(--err);
+    }
+    .hud-btn.danger:hover {
+      border-color: var(--err);
+    }
     .sw-group {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 8px;
+      height: 36px;
+      padding: 0 8px;
       border-radius: 999px;
       border: 1px solid var(--border);
       background: var(--surface);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       transition: background-color 0.18s ease, border-color 0.18s ease;
     }
     .sw-btn {
-      width: 22px;
-      height: 22px;
+      width: 20px;
+      height: 20px;
       border-radius: 50%;
       border: 2px solid transparent;
       padding: 0;
@@ -1283,27 +1204,18 @@
       box-shadow: 0 0 0 2px var(--a);
       transform: scale(1.06);
     }
-    .theme-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
     .hud-btn:focus-visible,
     .sw-btn:focus-visible,
     .primary-btn:focus-visible,
-    .ghost-btn:focus-visible,
-    .tab-btn:focus-visible,
     .chip:focus-visible,
     .mini-link:focus-visible,
-    input.text-in:focus-visible,
-    textarea.text-in:focus-visible,
-    select.text-in:focus-visible {
+    input.text-in:focus-visible {
       outline: 2px solid var(--focus-ring);
       outline-offset: 2px;
     }
     #banner {
       position: fixed;
-      top: 62px;
+      top: max(64px, calc(64px + env(safe-area-inset-top, 0px)));
       left: 50%;
       transform: translateX(-50%);
       z-index: 28;
@@ -1317,10 +1229,11 @@
       font-weight: 600;
       max-width: 90vw;
       text-align: center;
+      box-shadow: var(--shadow-soft);
     }
     #unmuteOverlay {
       position: fixed;
-      bottom: 28px;
+      bottom: max(24px, env(safe-area-inset-bottom, 0px));
       left: 50%;
       transform: translateX(-50%);
       z-index: 30;
@@ -1337,8 +1250,8 @@
     }
     #titleToast {
       position: fixed;
-      bottom: 20px;
-      left: 20px;
+      bottom: max(18px, env(safe-area-inset-bottom, 0px));
+      left: max(18px, env(safe-area-inset-left, 0px));
       z-index: 22;
       display: none;
       padding: 8px 14px;
@@ -1357,15 +1270,76 @@
       background: none;
       border: none;
       color: var(--muted);
-      font-size: 11.5px;
+      font-size: 12px;
       cursor: pointer;
       text-decoration: underline;
       margin-top: 8px;
+      min-height: 36px;
+      padding: 4px 8px;
+    }
+    @media (max-width: 520px) {
+      #stage {
+        padding: calc(96px + env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+      }
+      #hud {
+        gap: 6px;
+      }
+      .hud-pill {
+        min-height: 34px;
+        padding: 5px 10px;
+        font-size: 10.5px;
+      }
+      .hud-actions {
+        gap: 5px;
+      }
+      .hud-btn {
+        height: 34px;
+        min-width: 34px;
+        padding: 0 8px;
+      }
+      .sw-group {
+        height: 34px;
+        padding: 0 7px;
+        gap: 5px;
+      }
+      .sw-btn {
+        width: 18px;
+        height: 18px;
+      }
+      #pairGate {
+        border-radius: 22px;
+      }
+      .mark {
+        width: 48px;
+        height: 48px;
+        margin-bottom: 10px;
+      }
+      p.sub {
+        margin-bottom: 14px;
+      }
+    }
+    @media (max-height: 540px) {
+      #stage {
+        padding-top: calc(58px + env(safe-area-inset-top, 0px));
+        padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+      }
+      .mark {
+        display: none;
+      }
+      p.sub {
+        margin-bottom: 10px;
+      }
+      input.sync-in {
+        padding: 10px 14px;
+      }
+      .btn-row {
+        margin-top: 10px;
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       html, body, #stage, #pairGate, #castAudioPanel,
-      .hud-btn, .hud-pill, .hud-zoom-group, .sw-group, .sw-btn,
-      .primary-btn, .tab-btn, #hud, #titleToast, #boardProgressBar, .b-progress-fill {
+      .hud-btn, .hud-btn .btn-lbl, .hud-pill, .sw-group, .sw-btn,
+      .primary-btn, #hud, #titleToast, #boardProgressBar, .b-progress-fill {
         transition: none !important;
       }
       #castAudioPanel.playing .audio-eq span,
@@ -1432,69 +1406,39 @@
           </g>
         </svg>
       </div>
+      <div id="pairGate" role="dialog" aria-label="LanCast Pairing">
+      <div class="mark">
+        <svg width="58" height="58" viewBox="0 0 100 100" aria-label="LanCast">
+          <g transform="translate(50 50) scale(1.22) translate(-50 -50)">
+            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="var(--a)" stroke-width="6.6"/>
+            <circle cx="65" cy="41" r="6.6" fill="var(--a)"/>
+            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="var(--a2)" stroke-width="6.4" stroke-linecap="round"/>
+          </g>
+        </svg>
+      </div>
       <h1>Lan<span>Cast</span> Receiver</h1>
-      <p class="sub" id="pairSub">Receive screen &amp; internal audio from Android LanCast across any network (WebRTC + TURN) or over local Wi-Fi.</p>
+      <p class="sub" id="pairSub">Enter the 6-digit code shown on your phone to connect.</p>
 
-      <div class="tabs" role="tablist" aria-label="Connection mode">
-        <button id="tabCloudBtn" class="tab-btn active" type="button" role="tab" aria-selected="true">Cloud Cast (WebRTC)</button>
-        <button id="tabLanBtn" class="tab-btn" type="button" role="tab" aria-selected="false">Local Wi-Fi (WS)</button>
-      </div>
-
-      <div id="paneCloud" class="pane">
-        <div class="cloud-card">
-          <div class="cloud-top">
-            <span style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:var(--muted);text-transform:uppercase;">This Screen's Receive Code</span>
-            <span id="cloudStatusPill" class="cloud-pill">
-              <span class="cloud-dot"></span>
-              <span id="cloudStatusText">Initializing...</span>
-            </span>
-          </div>
-          <div class="cloud-code-row">
-            <div>
-              <div id="cloudCodeDisplay" class="cloud-code-val">------</div>
-              <div id="cloudPeerIdText" class="cloud-peer-id">profman9cast-......</div>
-            </div>
-            <div style="display:flex;gap:6px;">
-              <button id="cloudCopyBtn" class="ghost-btn" type="button" aria-label="Copy 6-digit receive code">Copy</button>
-              <button id="cloudRefreshBtn" class="ghost-btn" type="button" aria-label="Generate new receive code">New</button>
-            </div>
-          </div>
-          <div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.35;">
-            Enter this code in Android LanCast under <strong>Cross-Network Cast</strong> to receive on this screen.
-          </div>
-        </div>
-
-        <hr class="cloud-sep" />
-
-        <label class="field-lbl" for="cloudTargetInput">
-          <span>Or Enter Android's 6-Digit Cloud Code</span>
-          <span id="cloudRoutePill" class="preview-pill">TURN + P2P</span>
+      <div class="pane">
+        <label class="field-lbl" for="codeInput">
+          <span>6-Digit Pairing Code</span>
+          <span id="routePreview" class="preview-pill">Auto Connect</span>
         </label>
-        <input id="cloudTargetInput" class="text-in sync-in" type="text" inputmode="numeric" maxlength="7" placeholder="849 201" autocomplete="off" spellcheck="false" />
-        <div class="btn-row">
-          <button id="cloudDialBtn" class="primary-btn" type="button">Receive Stream</button>
+        <input id="codeInput" class="text-in sync-in" type="text" inputmode="numeric" maxlength="7" placeholder="849 201" autocomplete="off" spellcheck="false" />
+
+        <div id="pinRow" class="pin-row">
+          <label class="field-lbl" for="pinInput"><span>Access PIN (optional)</span></label>
+          <input id="pinInput" class="text-in pin-in" type="password" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="off" />
         </div>
-        <div id="cloudMsg" class="msg"></div>
-      </div>
-
-      <div id="paneSync" class="pane" style="display:none;">
-        <label class="field-lbl" for="syncInput">
-          <span>6-Digit LAN Pairing Code</span>
-          <span id="decodedPreview" class="preview-pill"></span>
-        </label>
-        <input id="syncInput" class="text-in sync-in" type="text" inputmode="numeric" maxlength="7" placeholder="000 000" autocomplete="off" spellcheck="false" />
-
-        <label class="field-lbl" for="pinInput"><span>Access PIN (optional)</span></label>
-        <input id="pinInput" class="text-in pin-in" type="password" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="off" />
 
         <div class="btn-row">
-          <button id="connectBtn" class="primary-btn" type="button">Connect</button>
+          <button id="connectBtn" class="primary-btn" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>Connect</span>
+          </button>
         </div>
 
-        <div id="syncMsg" class="msg"></div>
-        <div id="httpsNote" class="https-note">
-          If your browser blocks <code>ws://</code> from HTTPS, allow insecure content for this site in your browser settings.
-        </div>
+        <div id="connectMsg" class="msg"></div>
         <div id="recentsList" class="recents" aria-label="Recent pairing codes"></div>
       </div>
 
@@ -1510,28 +1454,41 @@
         <span id="statusLabel">IDLE</span>
         <span id="metaText" style="color:var(--muted);font-family:ui-monospace,monospace;"></span>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center;">
-        <button class="hud-btn" id="audioToggleBtn" type="button">Tap for Audio</button>
-        <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">Guard Off</button>
-        <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Crop / Fill (Z)">Fit</button>
-        <div class="hud-zoom-group" id="zoomGroup" role="group" aria-label="Zoom controls">
-          <button class="hud-btn" id="zoomOutBtn" type="button" title="Zoom out (-)" aria-label="Zoom out">−</button>
-          <button class="hud-btn hud-zoom-label" id="zoomResetBtn" type="button" title="Reset zoom (0)" aria-label="Reset zoom to 100%">100%</button>
-          <button class="hud-btn" id="zoomInBtn" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
-        </div>
-        <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">PiP</button>
+      <div class="hud-actions">
+        <button class="hud-btn" id="audioToggleBtn" type="button" aria-label="Tap for Audio" title="Tap for Audio">
+          <svg class="btn-ico" id="audioIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <span class="btn-lbl">Tap for Audio</span>
+        </button>
+        <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" aria-label="Guard Off" title="Shift static elements subtly to protect OLED screens">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="btn-lbl">Guard Off</span>
+        </button>
+        <button class="hud-btn" id="fitBtn" type="button" aria-label="Fit" title="Cycle Fit / Crop / Fill (Z)">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m3 9 6-6"/><path d="m21 9-6-6"/><path d="m3 15 6 6"/><path d="m21 15-6 6"/></svg>
+          <span class="btn-lbl">Fit</span>
+        </button>
+        <button class="hud-btn" id="pipBtn" type="button" style="display:none;" aria-label="Picture-in-Picture" title="Picture-in-Picture (P)">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><rect width="8" height="5" x="12" y="10" rx="1"/></svg>
+          <span class="btn-lbl">PiP</span>
+        </button>
         <div class="sw-group" id="sw" role="group" aria-label="Accent color">
           <button class="sw-btn" type="button" data-swatch="blue" aria-label="Blue accent" aria-pressed="false" title="Blue"></button>
           <button class="sw-btn" type="button" data-swatch="purple" aria-label="Purple accent" aria-pressed="false" title="Purple"></button>
           <button class="sw-btn" type="button" data-swatch="green" aria-label="Green accent" aria-pressed="true" title="Green"></button>
           <button class="sw-btn" type="button" data-swatch="orange" aria-label="Orange accent" aria-pressed="false" title="Orange"></button>
         </div>
-        <button class="hud-btn theme-btn" id="theme" type="button" aria-label="Toggle light and dark theme" aria-pressed="false" title="Toggle light / dark mode">
-          <span id="themeIcon" aria-hidden="true">☾</span>
-          <span id="themeLabel">Dark</span>
+        <button class="hud-btn" id="theme" type="button" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle light / dark mode">
+          <svg class="btn-ico" id="themeIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          <span class="btn-lbl" id="themeLabel">Dark</span>
         </button>
-        <button class="hud-btn" id="pairBtn" type="button">Pair</button>
-        <button class="hud-btn" id="fsBtn" type="button">Fullscreen</button>
+        <button class="hud-btn danger" id="disconnectHudBtn" type="button" style="display:none;" aria-label="Disconnect" title="Disconnect stream">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          <span class="btn-lbl">Disconnect</span>
+        </button>
+        <button class="hud-btn" id="fsBtn" type="button" aria-label="Fullscreen" title="Fullscreen (F)">
+          <svg class="btn-ico" id="fsIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          <span class="btn-lbl">Fullscreen</span>
+        </button>
       </div>
     </div>
 
@@ -1577,6 +1534,13 @@
       const pairGate = $('pairGate');
       const closePairBtn = $('closePairBtn');
       const disconnectBtn = $('disconnectBtn');
+      const disconnectHudBtn = $('disconnectHudBtn');
+      const codeInput = $('codeInput');
+      const pinRow = $('pinRow');
+      const pinInput = $('pinInput');
+      const connectBtn = $('connectBtn');
+      const connectMsg = $('connectMsg');
+      const routePreview = $('routePreview');
       const rtcVideo = $('rtcVideo');
       const screenFeed = $('screenFeed');
       const offloadCanvas = $('offloadCanvas');
@@ -1596,8 +1560,9 @@
       const banner = $('banner');
       const unmuteOverlay = $('unmuteOverlay');
       const audioToggleBtn = $('audioToggleBtn');
-      const pairBtn = $('pairBtn');
+      const audioIco = $('audioIco');
       const fsBtn = $('fsBtn');
+      const fsIco = $('fsIco');
       const titleToast = $('titleToast');
 
       standbySub.textContent = deviceClass === 'PC'
@@ -1868,12 +1833,14 @@
         rttMs = null;
         statusLabel.textContent = 'IDLE';
         statusBadge.className = 'hud-pill';
+        if (disconnectHudBtn) disconnectHudBtn.style.display = 'none';
+        $('stage').classList.remove('has-media');
         updateHudMeta();
-        showMsg($('syncMsg'), 'Disconnected.', 'info');
-        showMsg($('cloudMsg'), '', '');
+        showMsg(connectMsg, 'Disconnected.', 'info');
         showPairGate();
       }
       disconnectBtn.onclick = disconnectSession;
+      if (disconnectHudBtn) disconnectHudBtn.onclick = disconnectSession;
 
       function showPairGate() {
         pairGate.style.display = 'flex';
@@ -1881,26 +1848,16 @@
         const active = sessionMode !== 'NONE';
         closePairBtn.style.display = active ? 'inline-block' : 'none';
         disconnectBtn.style.display = active ? 'inline-block' : 'none';
+        if (disconnectHudBtn) disconnectHudBtn.style.display = active ? 'inline-flex' : 'none';
         showHudTemporarily();
       }
       function hidePairGate() {
         pairGate.style.display = 'none';
         if (currentMode === 'IDLE' && sessionMode !== 'NONE') standby.style.display = 'flex';
+        const active = sessionMode !== 'NONE';
+        if (disconnectHudBtn) disconnectHudBtn.style.display = active ? 'inline-flex' : 'none';
         showHudTemporarily();
       }
-      pairBtn.onclick = () => {
-        if (isPairGateHidden()) {
-          showPairGate();
-        } else if (sessionMode !== 'NONE') {
-          hidePairGate();
-        } else {
-          const cloudOpen = $('paneCloud') && $('paneCloud').style.display !== 'none';
-          const targetEl = cloudOpen ? $('cloudTargetInput') : $('syncInput');
-          if (targetEl && targetEl.focus) targetEl.focus();
-          showBanner('Receive-only mode · enter a code above or cast from Android');
-          setTimeout(() => showBanner(''), 2000);
-        }
-      };
       closePairBtn.onclick = hidePairGate;
 
       // --- Recent Hosts ---
@@ -1925,7 +1882,7 @@
           chip.className = 'chip';
           const lbl = document.createElement('span');
           lbl.textContent = code;
-          lbl.onclick = () => { $('syncInput').value = code; updateSyncPreview(); connectLan(); };
+          lbl.onclick = () => { codeInput.value = code; updateCodePreview(); connectUnified(); };
           const x = document.createElement('button');
           x.className = 'chip-x';
           x.type = 'button';
@@ -1943,35 +1900,34 @@
       }
       renderRecents();
 
-      function updateSyncPreview() {
-        const el = $('syncInput');
-        const formatted = formatSixDigits(el.value);
-        if (el.value !== formatted) el.value = formatted;
-        const raw = formatted.trim();
-        const badge = $('decodedPreview');
-        if (!raw) {
-          badge.textContent = '';
-          badge.className = 'preview-pill';
+      function updateCodePreview() {
+        const formatted = formatSixDigits(codeInput.value);
+        if (codeInput.value !== formatted) codeInput.value = formatted;
+        const digits = formatted.replace(/\D/g, '');
+        if (!digits) {
+          routePreview.textContent = 'Auto Connect';
+          routePreview.className = 'preview-pill';
           return;
         }
-        const digits = raw.replace(/\D/g, '');
         if (digits.length < 6) {
-          badge.textContent = digits.length + '/6 digits';
-          badge.className = 'preview-pill';
+          routePreview.textContent = digits.length + '/6 digits';
+          routePreview.className = 'preview-pill';
           return;
         }
-        const target = parseTarget(raw);
-        if (target) {
-          badge.textContent = 'Ready · WS (No P2P)';
-          badge.className = 'preview-pill';
+        const isHttps = location.protocol === 'https:';
+        const lanTarget = (!isHttps) ? parseTarget(formatted) : null;
+        if (lanTarget) {
+          routePreview.textContent = 'LAN Wi-Fi + Cloud';
+          routePreview.className = 'preview-pill';
         } else {
-          badge.textContent = 'Invalid code';
-          badge.className = 'preview-pill invalid';
+          routePreview.textContent = 'Cloud WebRTC (TURN)';
+          routePreview.className = 'preview-pill';
         }
       }
-      $('syncInput').addEventListener('input', updateSyncPreview);
-      $('syncInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') connectLan(); });
-      $('pinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') connectLan(); });
+      codeInput.addEventListener('input', updateCodePreview);
+      codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') connectUnified(); });
+      pinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') connectUnified(); });
+      connectBtn.onclick = () => connectUnified();
 
       // --- Wake Lock & HUD ---
       async function requestWakeLock() {
@@ -2073,28 +2029,30 @@
         metaText.textContent = bits.length ? ' · ' + bits.join(' · ') : '';
       }
 
-      // --- Rock-Solid Stereo Audio Engine (matches /watch) ---
-      function ensureAudioGraph(sampleRate, forceRebuild) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        if (forceRebuild || !audioCtx || audioCtx.sampleRate !== sampleRate) {
-          if (audioCtx) { try { audioCtx.close(); } catch (e) {} }
-          try { audioCtx = new AC({ sampleRate: sampleRate, latencyHint: 'playback' }); }
-          catch (e) { audioCtx = new AC(); }
-          const hp = audioCtx.createBiquadFilter();
-          hp.type = 'highpass'; hp.frequency.value = 60; hp.Q.value = 0.7;
-          const air = audioCtx.createBiquadFilter();
-          air.type = 'highshelf'; air.frequency.value = 4600; air.gain.value = 1.8;
-          audioGainNode = audioCtx.createGain();
-          audioGainNode.gain.value = 1.0;
-          hp.connect(air);
-          air.connect(audioGainNode);
-          audioGainNode.connect(audioCtx.destination);
-          audioInputNode = hp;
-          nextAudioTime = 0;
-          audioSampleRate = sampleRate;
+      function syncAudioBtnUi() {
+        const lbl = audioToggleBtn ? audioToggleBtn.querySelector('.btn-lbl') : null;
+        if (audioEnabled) {
+          if (lbl) lbl.textContent = 'Audio On';
+          if (audioToggleBtn) {
+            audioToggleBtn.classList.add('active');
+            audioToggleBtn.setAttribute('aria-label', 'Audio On (click to mute)');
+            audioToggleBtn.setAttribute('title', 'Audio On (click to mute)');
+          }
+          if (audioIco) {
+            audioIco.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+          }
+        } else {
+          const tText = currentMode === 'LIVE' ? 'Tap for Audio' : 'Audio Off';
+          if (lbl) lbl.textContent = tText;
+          if (audioToggleBtn) {
+            audioToggleBtn.classList.remove('active');
+            audioToggleBtn.setAttribute('aria-label', tText);
+            audioToggleBtn.setAttribute('title', tText);
+          }
+          if (audioIco) {
+            audioIco.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>';
+          }
         }
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       }
 
       function unlockAudio() {
@@ -2102,8 +2060,7 @@
         if (sessionMode === 'P2P') {
           rtcVideo.muted = false;
           rtcVideo.play().catch(() => {});
-          audioToggleBtn.textContent = 'Audio On';
-          audioToggleBtn.classList.add('active');
+          syncAudioBtnUi();
           unmuteOverlay.style.display = 'none';
           return;
         }
@@ -2119,8 +2076,7 @@
           }
         }
         if (currentMode === 'CASTING' && currentCastKind === 'AUDIO' && castAudioPanel.style.display === 'flex') castAudio.play().catch(() => {});
-        audioToggleBtn.textContent = 'Audio On';
-        audioToggleBtn.classList.add('active');
+        syncAudioBtnUi();
         unmuteOverlay.style.display = 'none';
         if (currentMode === 'LIVE' && sessionMode === 'LAN' && (!ws || ws.readyState !== WebSocket.OPEN)) {
           startAudioHttpFallback();
@@ -2145,18 +2101,28 @@
           castVideo.muted = true;
           castVideoAudio.muted = true;
           castAudio.muted = true;
-          audioToggleBtn.textContent = 'Audio Off';
-          audioToggleBtn.classList.remove('active');
+          syncAudioBtnUi();
           if (currentMode === 'IDLE') {
             showBanner('Audio muted');
             setTimeout(() => showBanner(''), 1500);
           }
         }
       };
+
       function syncFsBtn() {
         const isFs = !!document.fullscreenElement;
-        fsBtn.textContent = isFs ? 'Exit Full' : 'Fullscreen';
-        fsBtn.classList.toggle('active', isFs);
+        const lbl = fsBtn ? fsBtn.querySelector('.btn-lbl') : null;
+        if (lbl) lbl.textContent = isFs ? 'Exit Full' : 'Fullscreen';
+        if (fsBtn) {
+          fsBtn.classList.toggle('active', isFs);
+          fsBtn.setAttribute('aria-label', isFs ? 'Exit fullscreen (F)' : 'Fullscreen (F)');
+          fsBtn.setAttribute('title', isFs ? 'Exit fullscreen (F)' : 'Fullscreen (F)');
+        }
+        if (fsIco) {
+          fsIco.innerHTML = isFs
+            ? '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
+            : '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>';
+        }
       }
       document.addEventListener('fullscreenchange', syncFsBtn);
       fsBtn.onclick = async () => {
@@ -2182,74 +2148,18 @@
       const FIT_MODES = ['contain', 'cover', 'fill'];
       const FIT_LABELS = ['Fit', 'Crop', 'Fill'];
       let fitIdx = 0;
-      if (document.pictureInPictureEnabled) $('pipBtn').style.display = 'inline-block';
+      if (document.pictureInPictureEnabled) $('pipBtn').style.display = 'inline-flex';
       $('fitBtn').onclick = () => {
         fitIdx = (fitIdx + 1) % FIT_MODES.length;
         const m = FIT_MODES[fitIdx];
         [rtcVideo, screenFeed, castVideo, castImage].forEach((el) => { el.style.objectFit = m; });
-        $('fitBtn').textContent = FIT_LABELS[fitIdx];
+        const lbl = $('fitBtn').querySelector('.btn-lbl');
+        if (lbl) lbl.textContent = FIT_LABELS[fitIdx];
         $('fitBtn').classList.toggle('active', fitIdx !== 0);
         showBanner('Display mode: ' + FIT_LABELS[fitIdx]);
         setTimeout(() => showBanner(''), 1400);
       };
 
-      // --- Receiver Zoom Controls (applies cleanly to Boards, Video, Images & Mirror) ---
-      const ZOOM_STEPS = [0.5, 0.65, 0.75, 0.85, 1.0, 1.15, 1.25, 1.4, 1.5, 1.75, 2.0, 2.25, 2.5];
-      const ZOOM_KEY = 'lancast_rx_zoom_v1';
-      window._lcReceiverZoom = (() => {
-        try {
-          const saved = parseFloat(localStorage.getItem(ZOOM_KEY) || '1');
-          if (!isNaN(saved) && saved >= 0.5 && saved <= 2.5) return saved;
-        } catch (e) {}
-        return 1.0;
-      })();
-      const zoomGroup = $('zoomGroup');
-      const zoomOutBtn = $('zoomOutBtn');
-      const zoomResetBtn = $('zoomResetBtn');
-      const zoomInBtn = $('zoomInBtn');
-
-      function updateReceiverZoomUi() {
-        const rxZ = Number(window._lcReceiverZoom || 1);
-        const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
-        const displayZ = isBoard ? getBoardEffectiveZoom() : rxZ;
-        if (zoomResetBtn) zoomResetBtn.textContent = Math.round(displayZ * 100) + '%';
-        if (zoomGroup) zoomGroup.classList.toggle('active', Math.abs(displayZ - 1.0) > 0.01);
-        if (zoomOutBtn) zoomOutBtn.disabled = rxZ <= ZOOM_STEPS[0] + 0.001;
-        if (zoomInBtn) zoomInBtn.disabled = rxZ >= ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001;
-      }
-      function applyReceiverZoom(nextZ, announce) {
-        const clamped = Math.max(0.5, Math.min(2.5, Number(nextZ) || 1));
-        window._lcReceiverZoom = clamped;
-        try { localStorage.setItem(ZOOM_KEY, clamped.toFixed(2)); } catch (e) {}
-        const scaleCss = Math.abs(clamped - 1.0) < 0.005 ? '' : ('scale(' + clamped.toFixed(3) + ')');
-        [rtcVideo, screenFeed, castVideo, castImage].forEach((el) => {
-          if (!el) return;
-          el.style.transformOrigin = 'center center';
-          el.style.transform = scaleCss;
-        });
-        if (typeof applyBoardLayerTransform === 'function') applyBoardLayerTransform(false);
-        updateReceiverZoomUi();
-        if (announce) {
-          const isBoard = currentMode === 'CASTING' && currentCastKind === 'TEXT' && typeof getBoardEffectiveZoom === 'function';
-          const pct = Math.round((isBoard ? getBoardEffectiveZoom() : clamped) * 100);
-          showBanner('Zoom: ' + pct + '%');
-          setTimeout(() => showBanner(''), 1200);
-        }
-      }
-      function stepReceiverZoom(dir) {
-        const cur = Number(window._lcReceiverZoom || 1);
-        let idx = 0;
-        let bestDiff = Infinity;
-        for (let i = 0; i < ZOOM_STEPS.length; i++) {
-          const d = Math.abs(ZOOM_STEPS[i] - cur);
-          if (d < bestDiff) { bestDiff = d; idx = i; }
-        }
-        const nextIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, idx + dir));
-        applyReceiverZoom(ZOOM_STEPS[nextIdx], true);
-      }
-      if (zoomOutBtn) zoomOutBtn.onclick = () => stepReceiverZoom(-1);
-      if (zoomInBtn) zoomInBtn.onclick = () => stepReceiverZoom(1);
-      if (zoomResetBtn) zoomResetBtn.onclick = () => applyReceiverZoom(1.0, true);
       $('pipBtn').onclick = async () => {
         try {
           if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
@@ -2828,10 +2738,8 @@
 
       function getBoardEffectiveZoom() {
         const cfgZoom = activeBoardConfig ? Number(activeBoardConfig.zoomScale || 1) : 1;
-        const rxZoom = Number(window._lcReceiverZoom || 1);
         const safeCfg = (isNaN(cfgZoom) || cfgZoom <= 0) ? 1 : cfgZoom;
-        const safeRx = (isNaN(rxZoom) || rxZoom <= 0) ? 1 : rxZoom;
-        return Math.max(0.5, Math.min(2.5, safeCfg * safeRx));
+        return Math.max(0.5, Math.min(2.5, safeCfg));
       }
 
       function applyBoardLayerTransform(isBurnInStep) {
@@ -2855,7 +2763,10 @@
         const active = isBurnInGuardActive();
         if (btn) {
           btn.classList.toggle('active', active);
-          btn.textContent = active ? 'Guard On' : 'Guard Off';
+          btn.setAttribute('aria-pressed', String(active));
+          const lbl = btn.querySelector('.btn-lbl');
+          if (lbl) lbl.textContent = active ? 'Guard On' : 'Guard Off';
+          else btn.textContent = active ? 'Guard On' : 'Guard Off';
         }
         if (!active) {
           boardBurnInOffsetX = 0;
@@ -3630,10 +3541,9 @@
         }
 
         const burnBtn = document.getElementById('burnInBtn');
-        if (burnBtn) burnBtn.style.display = 'inline-block';
+        if (burnBtn) burnBtn.style.display = 'inline-flex';
         applyBurnInTimer();
         applyBoardLayerTransform(false);
-        if (typeof updateReceiverZoomUi === 'function') updateReceiverZoomUi();
       }
 
       function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl) {
@@ -3740,6 +3650,7 @@
           }
           statusLabel.textContent = 'LIVE';
           statusBadge.className = 'hud-pill live';
+          $('stage').classList.add('has-media');
           updateHudMeta(d.actualFps, Number(d.bitrateMbps || 0));
         } else if (isCasting) {
           const modeChanged = currentMode !== 'CASTING';
@@ -3747,6 +3658,7 @@
           stopWebRtc(); stopOffloadLoop(); stopAudioHttpFallback();
           screenFeed.style.display = 'none'; screenFeed.removeAttribute('src');
           standby.style.display = 'none';
+          $('stage').classList.add('has-media');
           const target = d.castStreamUrl || '';
           const normalizedProxy = resolveCastUrl(target);
           const directTarget = d.castDirectUrl || '';
@@ -3766,7 +3678,6 @@
           statusLabel.textContent = castKind === 'VIDEO' ? 'CASTING' : castKind;
           statusBadge.className = 'hud-pill casting';
           updateHudMeta();
-          updateReceiverZoomUi();
           if (modeChanged) showHudTemporarily();
         } else {
           if (currentMode !== 'IDLE') {
@@ -3778,33 +3689,14 @@
             if (isPairGateHidden()) standby.style.display = 'flex';
             showHudTemporarily();
           }
+          $('stage').classList.remove('has-media');
           statusLabel.textContent = 'IDLE';
           statusBadge.className = 'hud-pill';
           updateHudMeta();
         }
       }
 
-      // --- Direct WebSocket-Only 6-Digit Pairing ---
-      function connectLan() {
-        const raw = formatSixDigits($('syncInput').value);
-        $('syncInput').value = raw;
-        const target = parseTarget(raw);
-        if (!target) {
-          showMsg($('syncMsg'), 'Enter a valid 6-digit Pairing Code from LanCast.', 'err');
-          return;
-        }
-        activeIp = target.ip; activePort = target.port;
-        activeBase = `http://${target.ip}:${target.port}`;
-        intentionalDisconnect = false; reconnectAttempt = 0;
-        sessionMode = 'LAN';
-        diagCapsSent = false;
-        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-        $('connectBtn').disabled = true;
-        showMsg($('syncMsg'), 'Connecting via WebSocket…', 'info');
-        connectLanWs($('pinInput').value.trim(), true, raw);
-      }
-      $('connectBtn').onclick = connectLan;
-
+      // --- Direct WebSocket-Only 6-Digit Pairing & Fallback ---
       function scheduleReconnect() {
         if (reconnectTimer || intentionalDisconnect || sessionMode !== 'LAN') return;
         reconnectAttempt++;
@@ -3816,10 +3708,10 @@
           statusBadge.className = 'hud-pill reconnecting';
           if (audioEnabled) startAudioHttpFallback();
         }
-        reconnectTimer = setTimeout(() => { reconnectTimer = null; connectLanWs($('pinInput').value.trim(), false, ''); }, delayMs);
+        reconnectTimer = setTimeout(() => { reconnectTimer = null; connectLanWs(pinInput.value.trim(), false, ''); }, delayMs);
       }
 
-      function connectLanWs(pinValue, isInitialPair, recentLabel) {
+      function connectLanWs(pinValue, isInitialPair, recentLabel, onOpenCb, onFailCb) {
         if (intentionalDisconnect || !activeIp) return;
         if (ws) { try { ws.close(); } catch (e) {} }
         const reFlag = wsConnectedOnce ? '&re=1' : '';
@@ -3829,13 +3721,14 @@
         const connectTimeout = isInitialPair ? setTimeout(() => {
           if (!opened) {
             try { ws.close(); } catch (e) {}
-            $('connectBtn').disabled = false;
+            connectBtn.disabled = false;
+            if (onFailCb) { onFailCb(); return; }
             const mixed = location.protocol === 'https:';
-            showMsg($('syncMsg'), mixed
-              ? 'Could not open WebSocket (HTTPS→ws:// may be blocked). Allow insecure content in browser settings or verify Wi-Fi.'
+            showMsg(connectMsg, mixed
+              ? 'Could not open WebSocket (HTTPS→ws:// may be blocked). Connecting via Cloud P2P…'
               : 'Could not reach host over WebSocket. Double-check the 6-digit code and Wi-Fi.', mixed ? 'warn' : 'err');
           }
-        }, 5500) : null;
+        }, 2800) : null;
         try {
           ws = new WebSocket(wsUrl);
           ws.binaryType = 'arraybuffer';
@@ -3844,7 +3737,7 @@
             if (connectTimeout) clearTimeout(connectTimeout);
             wsConnectedOnce = true; reconnectAttempt = 0; disconnectGraceStart = 0;
             stopAudioHttpFallback(); showBanner('');
-            $('connectBtn').disabled = false;
+            connectBtn.disabled = false;
             if (isInitialPair) {
               if (recentLabel) saveRecent(recentLabel);
               requestWakeLock();
@@ -3864,6 +3757,7 @@
                 }
               }, 3000);
             }
+            if (onOpenCb) onOpenCb();
             sendWsJson({ type: 'hello', deviceClass, name: clientName, transport: activeTransport === 'WEBRTC' ? 'WebRTC' : 'MJPEG' });
             sendWsJson({ type: 'ping', ts: Date.now(), rtt: rttMs || -1 });
             if (diagnosticsEnabled) sendCapsLogIfNeeded();
@@ -3910,10 +3804,18 @@
           };
           ws.onclose = (ev) => {
             rxLog('WARN', 'WS', 'closed code=' + (ev ? ev.code : '?'));
+            if (!opened && onFailCb) { onFailCb(); return; }
             scheduleReconnect();
           };
-          ws.onerror = () => { rxLog('WARN', 'WS', 'socket error'); try { ws.close(); } catch (e) {} };
-        } catch (e) { scheduleReconnect(); }
+          ws.onerror = () => {
+            rxLog('WARN', 'WS', 'socket error');
+            try { ws.close(); } catch (e) {}
+            if (!opened && onFailCb) { onFailCb(); }
+          };
+        } catch (e) {
+          if (!opened && onFailCb) onFailCb();
+          else scheduleReconnect();
+        }
       }
 
       // --- Keyboard Shortcuts ---
@@ -3923,9 +3825,6 @@
         if (k === 'f') fsBtn.click();
         else if (k === 'm') audioToggleBtn.click();
         else if (k === 'z') $('fitBtn').click();
-        else if (k === '+' || k === '=') stepReceiverZoom(1);
-        else if (k === '-' || k === '_') stepReceiverZoom(-1);
-        else if (k === '0') applyReceiverZoom(1.0, true);
         else if (k === 'p' && $('pipBtn').style.display !== 'none') $('pipBtn').click();
         else if (k === 'escape' && sessionMode !== 'NONE' && !isPairGateHidden()) hidePairGate();
         else if ((k === 'enter' || k === ' ') && unmuteOverlay.style.display !== 'none') { e.preventDefault(); unlockAudio(); }
@@ -3948,11 +3847,12 @@
         return ep + tk;
       }
 
-      let cloudCode = '';
       let cloudPeer = null;
       let cloudActiveCall = null;
       let cloudRouteLabel = 'P2P';
       let cloudPeerJsPromise = null;
+      let viewerAudioCtx = null;
+      let viewerMediaStream = null;
 
       function ensurePeerJsLoaded() {
         if (window.Peer) return Promise.resolve(window.Peer);
@@ -4013,23 +3913,39 @@
         }
       }
 
-      function generateCloudCode() {
-        try {
-          const buf = new Uint32Array(1);
-          crypto.getRandomValues(buf);
-          return String(100000 + (buf[0] % 900000));
-        } catch (_) {
-          return String(100000 + Math.floor(Math.random() * 900000));
+      function cleanupSilentViewerStream() {
+        if (viewerMediaStream) {
+          try { viewerMediaStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+          viewerMediaStream = null;
+        }
+        if (viewerAudioCtx) {
+          try { viewerAudioCtx.close(); } catch (_) {}
+          viewerAudioCtx = null;
         }
       }
 
-      function setCloudStatus(text, tone) {
-        const pill = $('cloudStatusPill');
-        const txt = $('cloudStatusText');
-        if (txt) txt.textContent = text;
-        if (pill) {
-          pill.className = 'cloud-pill' + (tone ? (' ' + tone) : '');
-        }
+      function createSilentViewerMediaStream() {
+        cleanupSilentViewerStream();
+        const canvas = document.createElement('canvas');
+        canvas.width = 4;
+        canvas.height = 4;
+        const ctx = canvas.getContext('2d');
+        if (ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 4, 4); }
+        const vTrack = canvas.captureStream ? canvas.captureStream(1).getVideoTracks()[0] : null;
+        let aTrack = null;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            viewerAudioCtx = new AC();
+            const dst = viewerAudioCtx.createMediaStreamDestination();
+            aTrack = dst.stream.getAudioTracks()[0] || null;
+          }
+        } catch (_) {}
+        const tracks = [];
+        if (vTrack) tracks.push(vTrack);
+        if (aTrack) tracks.push(aTrack);
+        viewerMediaStream = new MediaStream(tracks);
+        return viewerMediaStream;
       }
 
       function closeCloudCall() {
@@ -4037,6 +3953,7 @@
           try { cloudActiveCall.close(); } catch (_) {}
           cloudActiveCall = null;
         }
+        cleanupSilentViewerStream();
         if (sessionMode === 'P2P') {
           rtcVideo.srcObject = null;
           rtcVideo.style.display = 'none';
@@ -4052,6 +3969,7 @@
         hideAllCastMedia(false);
         screenFeed.style.display = 'none';
         standby.style.display = 'none';
+        $('stage').classList.add('has-media');
         hidePairGate();
         requestWakeLock();
 
@@ -4060,8 +3978,7 @@
         rtcVideo.muted = false;
         audioEnabled = true;
         unmuteOverlay.style.display = 'none';
-        audioToggleBtn.textContent = 'Audio On';
-        audioToggleBtn.classList.add('active');
+        syncAudioBtnUi();
 
         statusLabel.textContent = 'LIVE · ' + cloudRouteLabel;
         statusBadge.className = 'hud-pill live';
@@ -4073,8 +3990,7 @@
         } catch (err) {
           rtcVideo.muted = true;
           audioEnabled = false;
-          audioToggleBtn.textContent = 'Click to Unmute';
-          audioToggleBtn.classList.remove('active');
+          syncAudioBtnUi();
           unmuteOverlay.textContent = 'Click to Unmute Audio';
           unmuteOverlay.style.display = 'block';
           rtcVideo.play().catch(() => {});
@@ -4102,7 +4018,6 @@
               const rc = stats.get(pair.remoteCandidateId);
               const isRelay = (lc && lc.candidateType === 'relay') || (rc && rc.candidateType === 'relay');
               cloudRouteLabel = isRelay ? 'TURN Relay' : 'P2P';
-              setCloudStatus('Live · ' + cloudRouteLabel, 'live');
               if (currentMode === 'LIVE' && sessionMode === 'P2P') {
                 statusLabel.textContent = 'LIVE · ' + cloudRouteLabel;
               }
@@ -4114,10 +4029,9 @@
           if (st === 'connected' || st === 'completed') {
             inspectRoute();
           } else if (st === 'checking') {
-            setCloudStatus('Connecting via P2P/Relay...', 'warn');
+            showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
           } else if (st === 'failed' || st === 'closed' || st === 'disconnected') {
             if (cloudActiveCall === call) {
-              setCloudStatus('Waiting for device...', '');
               showBanner('PeerJS connection ended');
               setTimeout(() => showBanner(''), 2000);
               disconnectSession();
@@ -4130,44 +4044,40 @@
         closeCloudCall();
         cloudActiveCall = call;
         cloudRouteLabel = 'P2P';
-        setCloudStatus('Connecting via P2P/Relay...', 'warn');
-        showMsg($('cloudMsg'), 'Incoming WebRTC stream from ' + (call.peer || 'remote') + '...', 'info');
+        showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
         monitorCloudPeerConnection(call);
 
         call.on('stream', (remoteStream) => {
           if (cloudActiveCall !== call) return;
-          setCloudStatus('Live', 'live');
-          showMsg($('cloudMsg'), 'Live stream connected.', 'info');
+          showMsg(connectMsg, 'Connected!', 'info');
           attachCloudMediaStream(remoteStream);
         });
         call.on('close', () => {
           if (cloudActiveCall === call) {
             closeCloudCall();
-            setCloudStatus('Waiting for device...', '');
             if (sessionMode === 'P2P') disconnectSession();
           }
         });
         call.on('error', (err) => {
-          showMsg($('cloudMsg'), 'Call error: ' + (err && err.message ? err.message : err), 'err');
-          setCloudStatus('Waiting for device...', '');
+          showMsg(connectMsg, 'Call error: ' + (err && err.message ? err.message : err), 'err');
         });
       }
 
-      async function initCloudReceiver(forceNewCode) {
-        if (!forceNewCode && cloudPeer && !cloudPeer.destroyed && cloudCode) return;
-        if (cloudPeer) { try { cloudPeer.destroy(); } catch (_) {} cloudPeer = null; }
-        cloudCode = generateCloudCode();
-        $('cloudCodeDisplay').textContent = formatSixDigits(cloudCode);
-        const peerId = PEER_PREFIX + cloudCode;
-        $('cloudPeerIdText').textContent = peerId;
-        setCloudStatus('Fetching ICE servers...', 'warn');
+      async function connectViaCloudPeer(rawDigits) {
+        connectBtn.disabled = true;
+        const targetId = PEER_PREFIX + rawDigits;
+        showBanner('');
+        showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
 
         try {
           const [PeerCtor, iceServers] = await Promise.all([ensurePeerJsLoaded(), fetchDynamicIceServers()]);
-          const hasTurn = iceServers.some((s) => String((s && s.urls) || '').toLowerCase().includes('turn'));
-          $('cloudRoutePill').textContent = hasTurn ? 'Metered TURN Ready' : 'STUN Fallback';
+          if (cloudPeer && !cloudPeer.destroyed) {
+            try { cloudPeer.destroy(); } catch (_) {}
+            cloudPeer = null;
+          }
 
-          const peer = new PeerCtor(peerId, {
+          const myEphemeralId = PEER_PREFIX + 'rx_' + Math.random().toString(36).slice(2, 9);
+          const peer = new PeerCtor(myEphemeralId, {
             host: '0.peerjs.com',
             port: 443,
             path: '/',
@@ -4181,138 +4091,114 @@
 
           peer.on('open', () => {
             if (cloudPeer !== peer) return;
-            setCloudStatus('Waiting for device...', '');
-            showMsg($('cloudMsg'), 'Ready to receive. Enter ' + formatSixDigits(cloudCode) + ' in Android LanCast.', 'info');
+            showMsg(connectMsg, 'Waiting for device...', 'info');
+            closeCloudCall();
+            const viewerStream = createSilentViewerMediaStream();
+
+            const call = peer.call(targetId, viewerStream, {
+              metadata: { role: 'viewer' },
+            });
+            if (!call) {
+              showMsg(connectMsg, 'Could not connect to ' + targetId + '.', 'err');
+              connectBtn.disabled = false;
+              closeCloudCall();
+              return;
+            }
+            cloudActiveCall = call;
+            cloudRouteLabel = 'P2P';
+            monitorCloudPeerConnection(call);
+
+            call.on('stream', (remoteStream) => {
+              if (cloudActiveCall !== call) return;
+              showMsg(connectMsg, 'Connected!', 'info');
+              connectBtn.disabled = false;
+              attachCloudMediaStream(remoteStream);
+            });
+            call.on('close', () => {
+              if (cloudActiveCall === call) {
+                closeCloudCall();
+                if (sessionMode === 'P2P') disconnectSession();
+              }
+            });
+            call.on('error', (err) => {
+              showMsg(connectMsg, 'PeerJS call error: ' + (err && err.message ? err.message : err), 'err');
+              connectBtn.disabled = false;
+            });
           });
+
           peer.on('call', (call) => {
             if (cloudPeer !== peer) return;
             wireIncomingCloudCall(call);
-            try {
-              call.answer();
-            } catch (e) {
-              showMsg($('cloudMsg'), 'Failed to answer call: ' + (e && e.message ? e.message : e), 'err');
-            }
+            try { call.answer(); } catch (e) {}
           });
+
           peer.on('error', (err) => {
             if (cloudPeer !== peer) return;
             const kind = (err && err.type) || '';
-            if (kind === 'unavailable-id') {
-              initCloudReceiver(true);
-              return;
+            if (kind === 'peer-unavailable') {
+              showMsg(connectMsg, 'Device ' + formatSixDigits(rawDigits) + ' not found. Check that LanCast is open.', 'err');
+            } else {
+              showMsg(connectMsg, (err && err.message) ? err.message : 'Signaling error', 'err');
             }
-            setCloudStatus('Signaling error', 'err');
-            showMsg($('cloudMsg'), (err && err.message) ? err.message : 'PeerJS connection error', 'err');
-          });
-          peer.on('disconnected', () => {
-            if (cloudPeer === peer && !peer.destroyed) {
-              setCloudStatus('Reconnecting...', 'warn');
-              try { peer.reconnect(); } catch (_) {}
-            }
+            connectBtn.disabled = false;
           });
         } catch (e) {
-          setCloudStatus('Offline', 'err');
-          showMsg($('cloudMsg'), 'PeerJS init failed: ' + (e && e.message ? e.message : e), 'err');
+          showMsg(connectMsg, 'Connection failed: ' + (e && e.message ? e.message : e), 'err');
+          connectBtn.disabled = false;
         }
       }
 
-      function createSilentViewerMediaStream() {
-        const canvas = document.createElement('canvas');
-        canvas.width = 4;
-        canvas.height = 4;
-        const ctx = canvas.getContext('2d');
-        if (ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 4, 4); }
-        const vTrack = canvas.captureStream ? canvas.captureStream(1).getVideoTracks()[0] : null;
-        let aTrack = null;
-        try {
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (AC) {
-            const ac = new AC();
-            const dst = ac.createMediaStreamDestination();
-            aTrack = dst.stream.getAudioTracks()[0] || null;
-          }
-        } catch (_) {}
-        const tracks = [];
-        if (vTrack) tracks.push(vTrack);
-        if (aTrack) tracks.push(aTrack);
-        return new MediaStream(tracks);
-      }
-
-      async function connectToSenderCode() {
-        const digits = ($('cloudTargetInput').value || '').replace(/\D/g, '').slice(0, 6);
-        if (digits.length !== 6) {
-          showMsg($('cloudMsg'), 'Enter Android\'s 6-digit Cloud code.', 'err');
+      async function connectUnified() {
+        const raw = (codeInput.value || '').replace(/\D/g, '').slice(0, 6);
+        if (raw.length !== 6) {
+          showMsg(connectMsg, 'Enter the 6-digit code shown in LanCast.', 'err');
           return;
         }
-        const targetId = PEER_PREFIX + digits;
-        $('cloudDialBtn').disabled = true;
-        try {
-          await initCloudReceiver(false);
-          if (!cloudPeer || cloudPeer.destroyed) {
-            showMsg($('cloudMsg'), 'PeerJS signaling is not ready yet.', 'err');
-            return;
-          }
-          closeCloudCall();
-          const viewerStream = createSilentViewerMediaStream();
-          setCloudStatus('Connecting via P2P/Relay...', 'warn');
-          showMsg($('cloudMsg'), 'Connecting to ' + formatSixDigits(digits) + ' to receive...', 'info');
+        codeInput.value = formatSixDigits(raw);
+        saveRecent(formatSixDigits(raw));
+        connectBtn.disabled = true;
 
-          const call = cloudPeer.call(targetId, viewerStream, {
-            metadata: { role: 'viewer' },
-          });
-          if (!call) {
-            showMsg($('cloudMsg'), 'Could not connect to ' + targetId + '.', 'err');
-            closeCloudCall();
-            return;
-          }
-          cloudActiveCall = call;
-          monitorCloudPeerConnection(call);
-          call.on('stream', (remoteStream) => {
-            if (cloudActiveCall !== call) return;
-            setCloudStatus('Live', 'live');
-            attachCloudMediaStream(remoteStream);
-          });
-          call.on('close', () => {
-            if (cloudActiveCall === call) disconnectSession();
-          });
-          call.on('error', (err) => {
-            showMsg($('cloudMsg'), 'PeerJS call error: ' + (err && err.message ? err.message : err), 'err');
-            setCloudStatus('Waiting for device...', '');
-          });
-        } catch (e) {
-          showMsg($('cloudMsg'), 'Connection failed: ' + (e && e.message ? e.message : e), 'err');
-          setCloudStatus('Waiting for device...', '');
-        } finally {
-          $('cloudDialBtn').disabled = false;
-        }
-      }
+        const isHttps = location.protocol === 'https:';
+        const lanTarget = (!isHttps) ? parseTarget(raw) : null;
 
-      function switchPairTab(tab) {
-        const isCloud = tab === 'cloud';
-        $('tabCloudBtn').classList.toggle('active', isCloud);
-        $('tabCloudBtn').setAttribute('aria-selected', String(isCloud));
-        $('tabLanBtn').classList.toggle('active', !isCloud);
-        $('tabLanBtn').setAttribute('aria-selected', String(!isCloud));
-        $('paneCloud').style.display = isCloud ? 'block' : 'none';
-        $('paneSync').style.display = isCloud ? 'none' : 'block';
-      }
-      $('tabCloudBtn').onclick = () => switchPairTab('cloud');
-      $('tabLanBtn').onclick = () => switchPairTab('lan');
-      $('cloudCopyBtn').onclick = async () => {
-        if (!cloudCode) {
-          showMsg($('cloudMsg'), 'Receive code is still initializing...', 'warn');
+        if (lanTarget) {
+          showMsg(connectMsg, 'Connecting via WebSocket…', 'info');
+          activeIp = lanTarget.ip;
+          activePort = lanTarget.port;
+          activeBase = `http://${lanTarget.ip}:${lanTarget.port}`;
+          sessionMode = 'LAN';
+          intentionalDisconnect = false;
+          reconnectAttempt = 0;
+          diagCapsSent = false;
+          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+
+          let lanResolved = false;
+          const pinVal = pinInput.value.trim();
+
+          const fallbackTimer = setTimeout(() => {
+            if (!lanResolved && !wsConnectedOnce && sessionMode === 'LAN') {
+              showMsg(connectMsg, 'Wi-Fi not reachable directly. Switching to Cloud P2P/TURN…', 'info');
+              try { if (ws) ws.close(); } catch (_) {}
+              connectViaCloudPeer(raw);
+            }
+          }, 2400);
+
+          connectLanWs(pinVal, true, formatSixDigits(raw), () => {
+            lanResolved = true;
+            clearTimeout(fallbackTimer);
+          }, () => {
+            if (!lanResolved && !wsConnectedOnce) {
+              lanResolved = true;
+              clearTimeout(fallbackTimer);
+              showMsg(connectMsg, 'Wi-Fi connection failed. Trying Cloud P2P/TURN…', 'info');
+              connectViaCloudPeer(raw);
+            }
+          });
           return;
         }
-        const ok = await safeCopy(cloudCode);
-        showMsg($('cloudMsg'), ok ? ('Copied receive code ' + cloudCode + '!') : ('Receive code: ' + cloudCode), 'info');
-      };
-      $('cloudRefreshBtn').onclick = () => initCloudReceiver(true);
-      $('cloudTargetInput').addEventListener('input', () => {
-        $('cloudTargetInput').value = formatSixDigits($('cloudTargetInput').value);
-      });
-      $('cloudTargetInput').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') connectToSenderCode();
-      });
-      $('cloudDialBtn').onclick = () => connectToSenderCode();
+
+        connectViaCloudPeer(raw);
+      }
 
       // --- 4-Accent Light & Dark Theme Controls (independent of phone M3 theme) ---
       const THEME_KEY = 'lancast_nf_theme';
@@ -4337,7 +4223,12 @@
           themeBtn.setAttribute('aria-pressed', String(isDark));
           themeBtn.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
         }
-        if (themeIcon) themeIcon.textContent = isDark ? '☀' : '☾';
+        const ico = $('themeIco');
+        if (ico) {
+          ico.innerHTML = isDark
+            ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>'
+            : '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>';
+        }
         if (themeLabel) themeLabel.textContent = isDark ? 'Light' : 'Dark';
         if (metaThemeColor) metaThemeColor.setAttribute('content', isDark ? '#070b14' : '#f8fafc');
       }
@@ -4395,24 +4286,14 @@
         });
       }
 
-      // --- Apply saved zoom once all board & stage refs are initialized ---
-      applyReceiverZoom(window._lcReceiverZoom, false);
-
       // --- Deep-Link Bootstrap (?cloud=, ?code=, ?pin=, ?auto=1) ---
       const qs = new URLSearchParams(location.search);
-      if (qs.get('pin')) $('pinInput').value = qs.get('pin').slice(0, 6);
-      if (qs.get('code')) {
-        switchPairTab('lan');
-        $('syncInput').value = formatSixDigits(qs.get('code'));
-        updateSyncPreview();
-        if (qs.get('auto') === '1') setTimeout(connectLan, 180);
-      } else {
-        switchPairTab('cloud');
-        initCloudReceiver(false).then(() => {
-          if (qs.get('cloud')) {
-            $('cloudTargetInput').value = formatSixDigits(qs.get('cloud'));
-          }
-        });
+      if (qs.get('pin')) pinInput.value = qs.get('pin').slice(0, 6);
+      const initCode = qs.get('code') || qs.get('cloud');
+      if (initCode) {
+        codeInput.value = formatSixDigits(initCode);
+        updateCodePreview();
+        if (qs.get('auto') === '1') setTimeout(connectUnified, 200);
       }
     })();
   </script>

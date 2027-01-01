@@ -112,6 +112,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     private val cloudSessions = ConcurrentHashMap<String, CloudPeerSession>()
 
     @Volatile
+    private var unifiedFallbackDigits: String? = null
+
+    @Volatile
+    private var peerIdTakenCode: String? = null
+
+    @Volatile
     private var pendingCloudTargetPeerId: String? = null
 
     private val _incomingRemoteVideoTrack = MutableStateFlow<VideoTrack?>(null)
@@ -233,6 +239,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     val res = server.restart(newIp)
                     server.incrementReconnectEvent()
                     val port = res.getOrDefault(_uiState.value.telemetry.serverPort)
+                    peerIdTakenCode = null
                     _uiState.update { s ->
                         s.copy(
                             telemetry = s.telemetry.copy(
@@ -242,6 +249,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                             ),
                             statusMessage = if (newIp != oldIp) "Wi-Fi changed to $newIp — server reconnected." else "Server recovered on $newIp.",
                         )
+                    }
+                    val unified = computeUnifiedPairingCode()
+                    _uiState.update { s -> s.copy(telemetry = s.telemetry.copy(syncCode = unified)) }
+                    val unifiedDigits = unified.filter { it.isDigit() }
+                    if (unifiedDigits.length == 6 && unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) {
+                        connectCloudHost(unifiedDigits)
                     }
                     rebuildProxyUrlIfNeeded()
                     refreshDevicesList()
@@ -394,13 +407,21 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     fun refreshNetworkIp() {
         val ip = NetworkUtils.getLocalIpv4Address(appContext)
         server.updateNetworkInfo(ip)
+        peerIdTakenCode = null
         _uiState.update {
             it.copy(
                 telemetry = it.telemetry.copy(
                     localIp = ip,
-                    syncCode = server.getCurrentSyncCode(),
                 ),
             )
+        }
+        val unified = computeUnifiedPairingCode()
+        _uiState.update {
+            it.copy(telemetry = it.telemetry.copy(syncCode = unified))
+        }
+        val unifiedDigits = unified.filter { it.isDigit() }
+        if (unifiedDigits.length == 6 && unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) {
+            connectCloudHost(unifiedDigits)
         }
         rebuildProxyUrlIfNeeded()
         refreshDevicesList()
@@ -530,7 +551,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                         telemetry = s.telemetry.copy(
                             serverRunning = running,
                             serverPort = port,
-                            syncCode = server.getCurrentSyncCode(),
+                            syncCode = computeUnifiedPairingCode(),
                             viewerCount = viewers,
                             webRtcViewers = resTel.webRtcViewers,
                             actualFps = cap.fps,
@@ -1046,19 +1067,36 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        val initialCode = PeerJsSignalingClient.generateSixDigitCode()
+        val initialCode = computeUnifiedPairingCode().filter { it.isDigit() }
         connectCloudHost(initialCode)
     }
 
+    private fun computeUnifiedPairingCode(): String {
+        val localIp = _uiState.value.telemetry.localIp.ifBlank { "0.0.0.0" }
+        val serverCode = server.getCurrentSyncCode()
+        val serverDigits = serverCode.filter { it.isDigit() }
+        if (localIp != "0.0.0.0" && serverDigits.length == 6 && serverDigits != "000000" && serverDigits != peerIdTakenCode) {
+            unifiedFallbackDigits = null
+            return serverCode
+        }
+        val fallback = unifiedFallbackDigits ?: PeerJsSignalingClient.generateSixDigitCode().also {
+            unifiedFallbackDigits = it
+        }
+        return PeerJsSignalingClient.formatDisplayCode(fallback)
+    }
+
     private fun connectCloudHost(code: String) {
-        val peerId = "${PeerJsSignalingClient.PEER_PREFIX}$code"
+        val digits = code.filter { it.isDigit() }.take(6).ifBlank { PeerJsSignalingClient.generateSixDigitCode() }
+        val formatted = PeerJsSignalingClient.formatDisplayCode(digits)
+        val peerId = "${PeerJsSignalingClient.PEER_PREFIX}$digits"
         _uiState.update { s ->
             s.copy(
+                telemetry = s.telemetry.copy(syncCode = formatted),
                 cloudCast = s.cloudCast.copy(
-                    pairingCode = code,
+                    pairingCode = digits,
                     hostPeerId = peerId,
                     phase = CloudCastPhase.REGISTERING,
-                    statusText = "Registering $code...",
+                    statusText = "Registering $formatted...",
                     errorMessage = null,
                 ),
             )
@@ -1163,7 +1201,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
             override fun onError(errorType: String, message: String) {
                 if (errorType == "ID-TAKEN") {
+                    peerIdTakenCode = digits
                     val fresh = PeerJsSignalingClient.generateSixDigitCode()
+                    unifiedFallbackDigits = fresh
                     viewModelScope.launch(Dispatchers.IO) { connectCloudHost(fresh) }
                     return
                 }
@@ -1200,13 +1240,14 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     fun regenerateCloudCode() {
         disconnectCloudCast()
         val next = PeerJsSignalingClient.generateSixDigitCode()
+        unifiedFallbackDigits = next
         connectCloudHost(next)
-        _uiState.update { it.copy(statusMessage = "New Cloud Pairing Code: $next") }
+        _uiState.update { it.copy(statusMessage = "New Pairing Code: ${PeerJsSignalingClient.formatDisplayCode(next)}") }
     }
 
     fun reconnectCloudHost() {
-        val code = _uiState.value.cloudCast.pairingCode.ifBlank { PeerJsSignalingClient.generateSixDigitCode() }
-        connectCloudHost(code)
+        val digits = computeUnifiedPairingCode().filter { it.isDigit() }
+        connectCloudHost(digits)
     }
 
     fun updateCloudTargetCode(input: String) {
