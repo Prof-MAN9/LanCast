@@ -1,0 +1,5 @@
+# Clean URL routes for Netlify static deployment (keeps "/" serving index.html receiver)
+/home      /home.html     200
+/receiver  /index.html    200
+/privacy   /privacy.html  200
+/terms     /terms.html    200

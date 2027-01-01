@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Terms of Service — LanCast</title>
+  <meta name="description" content="Terms of Service for the LanCast Android app and web receiver." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E" />
+  <meta name="theme-color" content="#070b14" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('lancast_site_theme');
+        var osDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = (saved === 'light' || saved === 'dark') ? saved : (osDark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.10);
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #059669;
+      --logo-text: #043730;
+      --logo-accent: #059669;
+      --shadow: 0 14px 36px rgba(15, 23, 42, 0.06);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #070b14;
+      --surface: #0e1626;
+      --surface-soft: #131d31;
+      --border: rgba(148, 163, 184, 0.14);
+      --text: #e8fff8;
+      --muted: #94a3b8;
+      --accent: #01e1a4;
+      --logo-text: #e8fff8;
+      --logo-accent: #01e1a4;
+      --shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      min-height: 100vh;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { width: 100%; max-width: 920px; margin: 0 auto; padding: 0 20px; }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(14px);
+      background: color-mix(in srgb, var(--bg) 85%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; min-height: 68px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      color: var(--logo-text); font-weight: 800; font-size: 1.2rem; letter-spacing: -0.02em;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand span { color: var(--logo-accent); }
+    .nav-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .nav-links a {
+      color: var(--muted); font-size: 0.92rem; font-weight: 600;
+      padding: 8px 12px; border-radius: 10px;
+    }
+    .nav-links a:hover, .nav-links a.active {
+      color: var(--text); background: var(--surface-soft); text-decoration: none;
+    }
+    .theme-btn {
+      width: 40px; height: 40px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); cursor: pointer; font-size: 1rem;
+    }
+    .doc-card {
+      margin: 34px 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: clamp(22px, 4vw, 42px);
+      box-shadow: var(--shadow);
+    }
+    h1 { margin: 0 0 8px; font-size: clamp(1.85rem, 3.8vw, 2.5rem); letter-spacing: -0.03em; }
+    .meta { color: var(--muted); font-size: 0.92rem; margin-bottom: 24px; }
+    h2 {
+      margin: 28px 0 10px;
+      font-size: 1.3rem;
+      letter-spacing: -0.015em;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    code {
+      background: var(--surface-soft);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 0.88em;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 0 38px;
+      color: var(--muted); font-size: 0.9rem;
+    }
+    .footer-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; flex-wrap: wrap;
+    }
+    .footer-links { display: flex; gap: 18px; flex-wrap: wrap; }
+    .footer-links a { color: var(--muted); font-weight: 600; }
+    .footer-links a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="./home.html" aria-label="LanCast Home">
+        <svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true">
+          <g transform="translate(50 50) scale(1.18) translate(-50 -50)">
+            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="currentColor" stroke-width="6.8" style="color: var(--logo-accent);" />
+            <circle cx="65" cy="41" r="6.6" fill="currentColor" style="color: var(--logo-accent);" />
+            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7" fill="none" stroke="currentColor" stroke-width="6.4" stroke-linecap="round" style="color: var(--logo-accent); opacity: 0.78;" />
+            <path d="M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="currentColor" stroke-width="6.4" stroke-linecap="round" style="color: var(--logo-accent); opacity: 0.78;" />
+          </g>
+        </svg>
+        <div>Lan<span>Cast</span></div>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="./home.html">Home</a>
+        <a href="./index.html">Receiver</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./terms.html" class="active">Terms</a>
+        <a href="https://github.com/Prof-MAN9/LanCast" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">&#9681;</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <article class="doc-card">
+      <h1>Terms of Service</h1>
+      <div class="meta">
+        <strong>Effective Date:</strong> January 1, 2027 &middot;
+        <strong>Project:</strong> <a href="https://github.com/Prof-MAN9/LanCast" target="_blank" rel="noopener noreferrer">Prof-MAN9/LanCast</a> &middot;
+        <strong>License:</strong> GPL-3.0-only
+      </div>
+
+      <p>
+        By downloading, installing, or using the LanCast Android application or its web receiver (collectively, &ldquo;LanCast&rdquo;), you agree to these Terms of Service. If you do not agree, do not use LanCast.
+      </p>
+
+      <h2>1. Open-Source License</h2>
+      <p>
+        LanCast is free and open-source software released under the <strong>GNU General Public License v3.0 (GPL-3.0-only)</strong>. Your rights to copy, modify, and distribute the source code are governed by the <code>LICENSE</code> file in the <a href="https://github.com/Prof-MAN9/LanCast" target="_blank" rel="noopener noreferrer">LanCast repository</a>.
+      </p>
+
+      <h2>2. Acceptable Use &amp; Your Content</h2>
+      <p>You are responsible for everything you mirror, cast, embed, sync, or present with LanCast. You agree to:</p>
+      <ul>
+        <li>Use LanCast only in compliance with applicable laws and the terms of any third-party websites, streaming platforms, or cloud services you access.</li>
+        <li>Mirror, cast, extract, or display only media, presentations, and screens that you own or have permission to access and share.</li>
+        <li>Not use LanCast to capture or broadcast anyone else&rsquo;s screen, audio, or private information without their knowledge and consent.</li>
+        <li>Not attempt to disrupt, abuse, or bypass security controls on the hosted receiver, signaling servers, or other users&rsquo; devices.</li>
+      </ul>
+
+      <h2>3. Network Security &amp; Shared Wi-Fi</h2>
+      <p>
+        Local screen mirroring and media endpoints run over your local network. When using LanCast on shared or public Wi-Fi, you are responsible for enabling the optional access PIN, confirming who is connected in the viewer list, and stopping broadcasts when finished.
+      </p>
+
+      <h2>4. Third-Party Services &amp; Integrations</h2>
+      <p>
+        Optional LanCast features connect to third-party services including Firebase Authentication / Cloud Firestore, Microsoft OneDrive (Microsoft Graph API), Google Slides / Google Drive API, PeerJS signaling, Google STUN, Metered STUN/TURN, static hosting providers (such as Netlify), and any external media websites whose links you paste.
+      </p>
+      <ul>
+        <li>Those services are operated independently and governed by their own terms and privacy policies.</li>
+        <li>LanCast does not guarantee the availability, uptime, API compatibility, or continued access of any third-party service.</li>
+        <li>For how LanCast handles data with these services, see our <a href="./privacy.html">Privacy Policy</a>.</li>
+      </ul>
+
+      <h2>5. No Warranty</h2>
+      <p>
+        LanCast is provided <strong>&ldquo;AS IS&rdquo;</strong> and <strong>&ldquo;AS AVAILABLE&rdquo;</strong>, without warranties of any kind, whether express or implied, including but not limited to implied warranties of merchantability, fitness for a particular purpose, uninterrupted connectivity, or non-infringement.
+      </p>
+
+      <h2>6. Limitation of Liability</h2>
+      <p>
+        To the maximum extent permitted by applicable law, the LanCast authors, contributors, and maintainers shall not be liable for any indirect, incidental, special, consequential, or punitive damages, or any loss of data, revenue, or goodwill arising out of or related to your use of or inability to use LanCast.
+      </p>
+
+      <h2>7. Termination &amp; Disconnecting Accounts</h2>
+      <p>
+        You may stop using LanCast at any time by uninstalling the app, clearing local data, and revoking any connected Google or Microsoft permissions from your account settings. We may modify or discontinue the hosted web receiver or optional features at any time without notice.
+      </p>
+
+      <h2>8. Changes to These Terms</h2>
+      <p>
+        We may update these Terms from time to time by publishing a revised version on this page with an updated effective date. Continued use of LanCast after changes take effect constitutes acceptance of the revised Terms.
+      </p>
+
+      <h2>9. Contact</h2>
+      <p>
+        Questions about these Terms of Service can be submitted through <a href="https://github.com/Prof-MAN9/LanCast/issues" target="_blank" rel="noopener noreferrer">github.com/Prof-MAN9/LanCast/issues</a>.
+      </p>
+    </article>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>&copy; 2027 LanCast &middot; Open Source (GPL-3.0-only)</div>
+      <div class="footer-links">
+        <a href="./home.html">Home</a>
+        <a href="./index.html">Receiver</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./terms.html">Terms of Service</a>
+        <a href="https://github.com/Prof-MAN9/LanCast" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('themeToggle');
+      if (!btn) return;
+      btn.addEventListener('click', function () {
+        var root = document.documentElement;
+        var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        try { localStorage.setItem('lancast_site_theme', next); } catch (e) {}
+      });
+    })();
+  </script>
+</body>
+</html>

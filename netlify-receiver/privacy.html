@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Privacy Policy — LanCast</title>
+  <meta name="description" content="Privacy Policy for LanCast Android app and web receiver." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='translate(50 50) scale(1.22) translate(-50 -50)'%3E%3Crect x='16.6' y='23.2' width='66.8' height='53.5' rx='11.3' fill='none' stroke='%2301E1A4' stroke-width='6.6'/%3E%3Ccircle cx='65' cy='41' r='6.6' fill='%2301E1A4'/%3E%3Cpath d='M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7' fill='none' stroke='%23019D75' stroke-width='6.4' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E" />
+  <meta name="theme-color" content="#070b14" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('lancast_site_theme');
+        var osDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = (saved === 'light' || saved === 'dark') ? saved : (osDark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.10);
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #059669;
+      --logo-text: #043730;
+      --logo-accent: #059669;
+      --shadow: 0 14px 36px rgba(15, 23, 42, 0.06);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #070b14;
+      --surface: #0e1626;
+      --surface-soft: #131d31;
+      --border: rgba(148, 163, 184, 0.14);
+      --text: #e8fff8;
+      --muted: #94a3b8;
+      --accent: #01e1a4;
+      --logo-text: #e8fff8;
+      --logo-accent: #01e1a4;
+      --shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      min-height: 100vh;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { width: 100%; max-width: 920px; margin: 0 auto; padding: 0 20px; }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(14px);
+      background: color-mix(in srgb, var(--bg) 85%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; min-height: 68px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      color: var(--logo-text); font-weight: 800; font-size: 1.2rem; letter-spacing: -0.02em;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand span { color: var(--logo-accent); }
+    .nav-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .nav-links a {
+      color: var(--muted); font-size: 0.92rem; font-weight: 600;
+      padding: 8px 12px; border-radius: 10px;
+    }
+    .nav-links a:hover, .nav-links a.active {
+      color: var(--text); background: var(--surface-soft); text-decoration: none;
+    }
+    .theme-btn {
+      width: 40px; height: 40px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); cursor: pointer; font-size: 1rem;
+    }
+    .doc-card {
+      margin: 34px 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: clamp(22px, 4vw, 42px);
+      box-shadow: var(--shadow);
+    }
+    h1 { margin: 0 0 8px; font-size: clamp(1.85rem, 3.8vw, 2.5rem); letter-spacing: -0.03em; }
+    .meta { color: var(--muted); font-size: 0.92rem; margin-bottom: 24px; }
+    h2 {
+      margin: 28px 0 10px;
+      font-size: 1.3rem;
+      letter-spacing: -0.015em;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    h3 { margin: 18px 0 6px; font-size: 1.04rem; }
+    p, li { color: var(--text); }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    code {
+      background: var(--surface-soft);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 0.88em;
+    }
+    .table-wrap { overflow-x: auto; margin: 14px 0; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 0.92rem;
+      border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    }
+    th, td {
+      text-align: left; padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { background: var(--surface-soft); font-weight: 700; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 0 38px;
+      color: var(--muted); font-size: 0.9rem;
+    }
+    .footer-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; flex-wrap: wrap;
+    }
+    .footer-links { display: flex; gap: 18px; flex-wrap: wrap; }
+    .footer-links a { color: var(--muted); font-weight: 600; }
+    .footer-links a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="./home.html" aria-label="LanCast Home">
+        <svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true">
+          <g transform="translate(50 50) scale(1.18) translate(-50 -50)">
+            <rect x="16.6" y="23.2" width="66.8" height="53.5" rx="11.3" fill="none" stroke="currentColor" stroke-width="6.8" style="color: var(--logo-accent);" />
+            <circle cx="65" cy="41" r="6.6" fill="currentColor" style="color: var(--logo-accent);" />
+            <path d="M16.4 49.9A26.8 26.8 0 0 1 43.2 76.7" fill="none" stroke="currentColor" stroke-width="6.4" stroke-linecap="round" style="color: var(--logo-accent); opacity: 0.78;" />
+            <path d="M16.4 63.2A13.5 13.5 0 0 1 29.9 76.7" fill="none" stroke="currentColor" stroke-width="6.4" stroke-linecap="round" style="color: var(--logo-accent); opacity: 0.78;" />
+          </g>
+        </svg>
+        <div>Lan<span>Cast</span></div>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="./home.html">Home</a>
+        <a href="./index.html">Receiver</a>
+        <a href="./privacy.html" class="active">Privacy</a>
+        <a href="./terms.html">Terms</a>
+        <a href="https://github.com/Prof-MAN9/LanCast" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <button class="theme-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">&#9681;</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <article class="doc-card">
+      <h1>Privacy Policy</h1>
+      <div class="meta">
+        <strong>Effective Date:</strong> January 1, 2027 &middot;
+        <strong>Project:</strong> <a href="https://github.com/Prof-MAN9/LanCast" target="_blank" rel="noopener noreferrer">Prof-MAN9/LanCast</a> &middot;
+        <strong>License:</strong> GPL-3.0-only
+      </div>
+
+      <p>
+        LanCast is a local-first Android screen mirroring, media casting, board display, and presentation remote application. This Privacy Policy explains what data LanCast processes, what stays on your device, and what third-party services are contacted when you choose to use optional features.
+      </p>
+
+      <h2>1. Summary</h2>
+      <ul>
+        <li><strong>No ads, no analytics SDKs, and no data selling.</strong> LanCast does not include advertising networks, behavioral tracking, or third-party telemetry SDKs.</li>
+        <li><strong>Local by default.</strong> Core screen mirroring, local media casting, Board Studio, and local PDF presenter control operate directly on your local Wi-Fi network without requiring an account.</li>
+        <li><strong>Optional cloud features.</strong> Account sign-in, cloud slide syncing, and cross-network WebRTC casting only activate when you choose to use them.</li>
+      </ul>
+
+      <h2>2. Data Processed Locally on Your Device</h2>
+      <ul>
+        <li><strong>Screen and audio capture:</strong> During active screen mirroring, LanCast captures your screen (<code>MediaProjection</code>) and optional microphone or device audio solely to stream it live to connected receivers. Streams are not recorded or uploaded to developer servers.</li>
+        <li><strong>Selected local media and documents:</strong> Videos, photos, audio files, and PDFs picked through Android&rsquo;s Photo Picker or Storage Access Framework are served temporarily from your phone&rsquo;s local HTTP server (<code>/api/local/</code> and <code>/api/slides/</code>). Rendered PDF slide images stay inside the app&rsquo;s private cache directory and are cleared when you end a local PDF presentation or clear app cache.</li>
+        <li><strong>App preferences &amp; board presets:</strong> Resolution, frame rate, transport mode, optional access PIN, recent cast URLs, manual TV addresses, and custom Board Studio presets are stored locally via Android DataStore (<code>lancast_prefs</code>).</li>
+        <li><strong>Diagnostic logs:</strong> If diagnostics are enabled, technical connection and playback logs remain on your device unless you manually copy or export them.</li>
+      </ul>
+
+      <h2>3. Optional Cloud &amp; Third-Party Services</h2>
+
+      <h3>Firebase Authentication &amp; Cloud Firestore (Cloud Slide Bookmarks)</h3>
+      <p>If you sign in with Google under Cloud Slide Sync, LanCast uses Google Credential Manager and Firebase Authentication to identify your account (<code>uid</code>, display name, and email). Cloud Firestore stores your sync profile and presentation bookmarks (<code>title</code>, <code>provider</code>, <code>url</code>, <code>embedUrl</code>, <code>notes</code>, <code>fileName</code>, and timestamps) under <code>/users/{uid}</code>, protected by per-user security rules. OAuth tokens for OneDrive or Google Slides are never stored in Firestore.</p>
+
+      <h3>Microsoft OneDrive &amp; PowerPoint (Microsoft Graph API)</h3>
+      <p>If you connect OneDrive via OAuth 2.0 (PKCE) with redirect URI <code>lancast://oauth/onedrive</code> (scopes: <code>offline_access</code>, <code>Files.Read</code>, <code>User.Read</code>), LanCast reads your Microsoft profile, searches for PowerPoint and PDF files, and downloads selected decks (or previews) strictly for remote slide rendering and control. LanCast does not upload, edit, or delete your OneDrive files.</p>
+
+      <h3>Google Slides &amp; Google Drive API</h3>
+      <p>If you connect Google Slides via OAuth 2.0 (PKCE) with redirect URI <code>lancast://oauth/google</code> (scopes: <code>openid</code>, <code>email</code>, <code>profile</code>, <code>drive.readonly</code>, <code>presentations.readonly</code>), LanCast lists your presentations, reads slide metadata and speaker notes, and caches slide preview images locally for remote presenting. LanCast does not edit, create, or delete your Drive files or presentations.</p>
+
+      <h3>Cloud Cast Signaling, STUN &amp; TURN Relay</h3>
+      <p>When using WebRTC or cross-network pairing, LanCast uses PeerJS Cloud signaling (<code>wss://0.peerjs.com</code>) to exchange pairing codes, SDP offers/answers, and ICE candidates. When STUN/TURN fallback is enabled, LanCast uses Google&rsquo;s public STUN server (<code>stun:stun.l.google.com:19302</code>) and dynamically fetched Metered STUN/TURN credentials; your IP address may be visible to those servers and media may relay through TURN when a direct peer-to-peer path is unavailable.</p>
+
+      <h3>Web Video Extraction &amp; Optional WebView Session</h3>
+      <p>When you paste a video URL in Castor, LanCast contacts the target site directly from your device using its embedded <code>yt-dlp</code> extractor (with an optional weekly update check) and HTTP client. Cookies harvested through the optional in-app extraction WebView are kept only in memory on your device to relay the stream you requested.</p>
+
+      <h3>Browser Receivers</h3>
+      <p>The built-in <code>/watch</code> receiver runs directly on your phone over local Wi-Fi. If you open this hosted receiver on Netlify or another static host, that host may log standard HTTP request metadata (such as IP address and browser user agent) under its own privacy policy.</p>
+
+      <h2>4. Security Safeguards</h2>
+      <ul>
+        <li>OneDrive and Google Slides use <strong>OAuth 2.0 Authorization Code flow with PKCE (S256)</strong> and cryptographic <code>state</code> validation.</li>
+        <li>Cloud slide OAuth tokens are encrypted locally with <strong>Android Keystore (AES-256-GCM)</strong> and are never logged, transmitted to receivers, or stored in Firestore.</li>
+        <li>Optional access PIN protection gates local streaming endpoints (<code>/api/local/</code>, <code>/api/slides/</code>, <code>/api/proxy</code>, <code>/stream.mjpg</code>, <code>/ws</code>). Local slide serving validates filenames and confines reads to the app&rsquo;s slide cache directory.</li>
+        <li>Android Auto Backup is enabled on the app manifest; Keystore-bound encryption keys cannot be decrypted outside the original device keystore.</li>
+      </ul>
+
+      <h2>5. Android Permissions</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Permission</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>INTERNET</code></td>
+              <td>Runs the local HTTP/WebSocket server, proxies streams you cast, checks optional <code>yt-dlp</code> updates, and contacts optional cloud integrations.</td>
+            </tr>
+            <tr>
+              <td><code>ACCESS_NETWORK_STATE</code>, <code>ACCESS_WIFI_STATE</code></td>
+              <td>Detects your phone&rsquo;s local Wi-Fi IP address for QR codes and <code>/watch</code> links.</td>
+            </tr>
+            <tr>
+              <td><code>CHANGE_WIFI_MULTICAST_STATE</code></td>
+              <td>Discovers DLNA/UPnP Smart TVs on your local subnet via SSDP.</td>
+            </tr>
+            <tr>
+              <td><code>WAKE_LOCK</code></td>
+              <td>Prevents the device from dropping active streams while broadcasting.</td>
+            </tr>
+            <tr>
+              <td><code>RECORD_AUDIO</code> <em>(optional)</em></td>
+              <td>Captures microphone and/or device audio during screen mirroring if enabled.</td>
+            </tr>
+            <tr>
+              <td><code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_MEDIA_PROJECTION</code></td>
+              <td>Maintains active screen mirroring with a visible notification and Stop button.</td>
+            </tr>
+            <tr>
+              <td><code>POST_NOTIFICATIONS</code> <em>(optional)</em></td>
+              <td>Displays the ongoing broadcast notification on Android 13+.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>LanCast does <strong>not</strong> request broad storage permissions (<code>READ_EXTERNAL_STORAGE</code>, <code>READ_MEDIA_IMAGES</code>, <code>READ_MEDIA_VIDEO</code>), location, contacts, or camera access.</p>
+
+      <h2>6. Data Retention &amp; Your Choices</h2>
+      <ul>
+        <li><strong>Stop streaming immediately:</strong> Tap <strong>Stop</strong> in the app or notification shade to shut down capture and the local server.</li>
+        <li><strong>Disconnect OneDrive or Google Slides:</strong> Tap <strong>Unlink</strong> in the Files tab to wipe locally encrypted tokens and clear synced deck lists. You can also revoke access at <a href="https://account.live.com/consent/Manage" target="_blank" rel="noopener noreferrer">Microsoft Account Permissions</a> or <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Security</a>.</li>
+        <li><strong>Delete Firebase Cloud Slide Sync data:</strong> Delete decks inside the app, sign out of Google Slide Sync, or submit a deletion request via GitHub Issues below.</li>
+        <li><strong>Remove local data:</strong> Clear LanCast&rsquo;s app storage/cache in Android Settings or uninstall the app.</li>
+      </ul>
+
+      <h2>7. Children&rsquo;s Privacy</h2>
+      <p>LanCast is not directed toward children under 13 and does not knowingly collect personal information from children.</p>
+
+      <h2>8. Changes &amp; Contact</h2>
+      <p>Updates to this Privacy Policy will be published on this page and in <code>PRIVACY.md</code> in the repository with a revised effective date. For privacy questions, security reports, or data deletion requests, please open an issue at <a href="https://github.com/Prof-MAN9/LanCast/issues" target="_blank" rel="noopener noreferrer">github.com/Prof-MAN9/LanCast/issues</a>.</p>
+    </article>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>&copy; 2027 LanCast &middot; Open Source (GPL-3.0-only)</div>
+      <div class="footer-links">
+        <a href="./home.html">Home</a>
+        <a href="./index.html">Receiver</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./terms.html">Terms of Service</a>
+        <a href="https://github.com/Prof-MAN9/LanCast" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('themeToggle');
+      if (!btn) return;
+      btn.addEventListener('click', function () {
+        var root = document.documentElement;
+        var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        try { localStorage.setItem('lancast_site_theme', next); } catch (e) {}
+      });
+    })();
+  </script>
+</body>
+</html>
