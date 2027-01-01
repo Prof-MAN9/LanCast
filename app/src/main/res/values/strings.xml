@@ -5,4 +5,21 @@
     <string name="notification_mirror_title">LanCast is live</string>
     <string name="notification_mirror_text">Sharing screen and audio on local Wi-Fi</string>
     <string name="notification_action_stop">Stop</string>
+    <string name="slide_sync_title">Cloud Slide Sync</string>
+    <string name="slide_sync_subtitle">Sign in with Google to sync Google Slides and OneDrive PowerPoint decks across your devices.</string>
+    <string name="slide_sync_google_sign_in">Sign in with Google</string>
+    <string name="slide_sync_sign_out">Sign Out</string>
+    <string name="slide_sync_add_deck">Add Deck</string>
+    <string name="slide_sync_onedrive_title">OneDrive / PowerPoint</string>
+    <string name="slide_sync_onedrive_note">Connect Microsoft OneDrive via OAuth 2.0 (PKCE) to browse PowerPoint decks and control slides remotely, or browse local files via Android\'s picker.</string>
+    <string name="slide_sync_empty">No synced presentations yet. Connect OneDrive or Google Slides, or add a link to keep it ready on every device.</string>
+    <string name="oauth_setup_onedrive_missing">Add ONEDRIVE_CLIENT_ID in AI Studio\'s Secrets panel (redirect URI: lancast://oauth/onedrive) to enable direct Microsoft Graph sign-in.</string>
+    <string name="oauth_setup_google_missing">Add GOOGLE_SLIDES_CLIENT_ID in AI Studio\'s Secrets panel (redirect URI: lancast://oauth/google) to enable direct Google Slides API sync.</string>
+    <string name="presenter_remote_title">Presenter Remote</string>
+    <string name="presenter_end_show">End Show</string>
+    <string name="presenter_blackout">Blackout</string>
+    <string name="presenter_white_screen">White</string>
+    <string name="presenter_speaker_notes">Speaker Notes</string>
+    <string name="presenter_no_notes">No speaker notes on this slide.</string>
+    <string name="presenter_local_pdf_button">Present Local PDF</string>
 </resources>

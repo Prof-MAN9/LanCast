@@ -585,7 +585,7 @@ class LanStreamServer(
         this.castBoardConfigJson = boardConfigJson
         this.castLoop = loop
         this.castSpeed = speed.coerceIn(0.5f, 2.5f)
-        this.castIsRelativeProxy = streamUrl.contains("/api/proxy?") || streamUrl.contains("/api/local/")
+        this.castIsRelativeProxy = streamUrl.contains("/api/proxy?") || streamUrl.contains("/api/local/") || streamUrl.contains("/api/slides/")
         this.currentStatus = status
         broadcastState(force = true)
     }
@@ -1481,6 +1481,12 @@ class LanStreamServer(
                             }
                             handleLocalMediaRequest(mediaId, method == "HEAD", headers["range"], output)
                         }
+                    } else if (path.startsWith("/api/slides/")) {
+                        if (securityConfig.isLockActive && !isAuthorized(headers, params)) {
+                            writeResponse(output, 401, "Unauthorized", "text/plain", "PIN required".toByteArray())
+                        } else {
+                            handleSlideImageRequest(path, method == "HEAD", output)
+                        }
                     } else {
                         val body = JSONObject().put("error", "Not found").put("path", path.take(120)).toString()
                         writeResponse(output, 404, "Not Found", "application/json", body.toByteArray(StandardCharsets.UTF_8))
@@ -1777,6 +1783,40 @@ class LanStreamServer(
             }
         } catch (_: Exception) {
         }
+    }
+
+    private fun handleSlideImageRequest(
+        path: String,
+        isHead: Boolean,
+        output: OutputStream,
+    ) {
+        val parts = path.removePrefix("/api/slides/").split('/')
+        if (parts.size != 2) {
+            writeResponse(output, 400, "Bad Request", "text/plain", "Invalid slide path".toByteArray(StandardCharsets.UTF_8))
+            return
+        }
+        val file = com.example.slides.SlidePdfRenderer.resolveSafeSlideFile(context, parts[0], parts[1])
+        if (file == null) {
+            writeResponse(output, 404, "Not Found", "text/plain", "Slide not found".toByteArray(StandardCharsets.UTF_8))
+            return
+        }
+        val size = file.length()
+        val header = (
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: image/png\r\n" +
+                "Content-Length: $size\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Access-Control-Allow-Origin: *\r\n" +
+                "Cross-Origin-Resource-Policy: cross-origin\r\n" +
+                "Connection: close\r\n\r\n"
+            ).toByteArray(StandardCharsets.US_ASCII)
+        output.write(header)
+        output.flush()
+        if (isHead) return
+        file.inputStream().use { input ->
+            input.copyTo(output, 16 * 1024)
+        }
+        output.flush()
     }
 
     private fun handleLocalMediaRequest(

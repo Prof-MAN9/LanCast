@@ -500,7 +500,7 @@ object BoardEmbedHelper {
             lower.contains("docs.google.com/presentation") -> "GOOGLE SLIDES"
             lower.contains("docs.google.com/document") -> "GOOGLE DOCS"
             lower.contains("docs.google.com/spreadsheets") -> "GOOGLE SHEETS"
-            lower.contains("onedrive.live.com") || lower.contains("1drv.ms") || lower.contains("sharepoint.com") -> "ONEDRIVE"
+            lower.contains("onedrive.live.com") || lower.contains("1drv.ms") || lower.contains("sharepoint.com") || lower.contains("office.com") -> "ONEDRIVE"
             lower.contains("youtube.com") || lower.contains("youtu.be") -> "YOUTUBE"
             lower.contains("vimeo.com") -> "VIMEO"
             lower.contains("figma.com") -> "FIGMA"

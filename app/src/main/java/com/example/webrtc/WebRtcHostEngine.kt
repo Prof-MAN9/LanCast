@@ -272,13 +272,13 @@ class WebRtcHostEngine(
                     .createInitializationOptions()
                 PeerConnectionFactory.initialize(initOpts)
 
-                val egl = eglBase ?: EglBase.create().also { eglBase = it }
-
+                val egl = ensureEglBase()
                 val adm = buildLowLatencyAudioDeviceModule()
                 audioDeviceModule = adm
 
-                val encFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
-                val decFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
+                val sharedEglContext = egl?.eglBaseContext
+                val encFactory = DefaultVideoEncoderFactory(sharedEglContext, true, true)
+                val decFactory = DefaultVideoDecoderFactory(sharedEglContext)
 
                 val pcf = PeerConnectionFactory.builder()
                     .setAudioDeviceModule(adm)

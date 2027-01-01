@@ -1,9 +1,17 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.os.Build
+import android.util.Log
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -94,6 +102,12 @@ data class WebViewHarvestPayload(
     val networkCandidates: List<StreamCandidate>,
 )
 
+private tailrec fun Context.findActivityContext(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivityContext()
+    else -> null
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
@@ -128,10 +142,20 @@ fun ExtractionOverlayDialog(
     var autoPlayProgress by remember(nonce, isCompleted) { mutableFloatStateOf(1f) }
     val pendingHarvestRunnable = remember(nonce) { mutableStateOf<Runnable?>(null) }
     val harvestSent = remember(nonce) { AtomicBoolean(false) }
+    val webViewDestroyed = remember(nonce) { AtomicBoolean(false) }
     val observedOrigins = remember(nonce) { ConcurrentHashMap.newKeySet<String>() }
     val networkUrlMimes = remember(nonce) { ConcurrentHashMap<String, String>() }
     val sniffedCounter = remember(nonce) { AtomicInteger(0) }
     val fastPathScheduled = remember(nonce) { AtomicBoolean(false) }
+
+    val safeNoOpWebViewClient = remember(nonce) {
+        object : WebViewClient() {
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?,
+            ): Boolean = true
+        }
+    }
 
     fun cancelPendingRunnable(wv: WebView?) {
         val pending = pendingHarvestRunnable.value
@@ -140,6 +164,20 @@ fun ExtractionOverlayDialog(
             runCatching { webViewRef?.removeCallbacks(pending) }
             pendingHarvestRunnable.value = null
         }
+    }
+
+    fun destroyWebViewSafely(wv: WebView?) {
+        if (wv == null) return
+        if (!webViewDestroyed.compareAndSet(false, true)) return
+        cancelPendingRunnable(wv)
+        if (webViewRef === wv) webViewRef = null
+        runCatching { wv.stopLoading() }
+        runCatching { wv.onPause() }
+        runCatching { wv.webChromeClient = null }
+        runCatching { wv.webViewClient = safeNoOpWebViewClient }
+        runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+        runCatching { wv.removeAllViews() }
+        runCatching { wv.destroy() }
     }
 
     fun triggerHarvest(wv: WebView?, fallbackUrl: String) {
@@ -189,7 +227,7 @@ fun ExtractionOverlayDialog(
             }
         }
 
-        if (wv == null || isDirectUrl) {
+        if (wv == null || isDirectUrl || webViewDestroyed.get()) {
             finalizeHarvest(null)
             return
         }
@@ -213,11 +251,15 @@ fun ExtractionOverlayDialog(
     }
 
     fun scheduleHarvest(wv: WebView?, fallbackUrl: String, delayMs: Long) {
-        if (wv == null || harvestSent.get()) return
+        if (wv == null || harvestSent.get() || webViewDestroyed.get()) return
         cancelPendingRunnable(wv)
         val r = Runnable {
             pendingHarvestRunnable.value = null
-            triggerHarvest(wv, fallbackUrl)
+            if (!webViewDestroyed.get()) {
+                triggerHarvest(wv, fallbackUrl)
+            } else {
+                triggerHarvest(null, fallbackUrl)
+            }
         }
         pendingHarvestRunnable.value = r
         wv.postDelayed(r, delayMs)
@@ -281,10 +323,10 @@ fun ExtractionOverlayDialog(
     DisposableEffect(nonce) {
         onDispose {
             cancelPendingRunnable(webViewRef)
-            webViewRef?.let { wv ->
-                runCatching { wv.stopLoading() }
-                runCatching { wv.loadUrl("about:blank") }
-                runCatching { wv.destroy() }
+            if (!webViewDestroyed.get()) {
+                webViewRef?.let { wv ->
+                    runCatching { wv.stopLoading() }
+                }
             }
             webViewRef = null
         }
@@ -481,7 +523,10 @@ fun ExtractionOverlayDialog(
                                 } else {
                                     AndroidView(
                                         factory = { ctx ->
-                                            WebView(ctx).apply {
+                                            val hostCtx = ctx.findActivityContext() ?: ctx
+                                            WebView(hostCtx).apply {
+                                                id = View.generateViewId()
+                                                setBackgroundColor(android.graphics.Color.BLACK)
                                                 webViewRef = this
                                                 isClickable = false
                                                 isFocusable = false
@@ -510,11 +555,14 @@ fun ExtractionOverlayDialog(
                                                 }
                                                 webChromeClient = object : WebChromeClient() {
                                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                                        pageProgress = newProgress
+                                                        if (!webViewDestroyed.get()) {
+                                                            pageProgress = newProgress
+                                                        }
                                                     }
                                                 }
                                                 webViewClient = object : WebViewClient() {
                                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                                        if (webViewDestroyed.get()) return
                                                         if (!url.isNullOrBlank()) {
                                                             runCatching {
                                                                 val u = URI(url)
@@ -530,6 +578,7 @@ fun ExtractionOverlayDialog(
                                                         view: WebView?,
                                                         request: WebResourceRequest?,
                                                     ): WebResourceResponse? {
+                                                        if (webViewDestroyed.get()) return null
                                                         val reqUrl = request?.url?.toString().orEmpty()
                                                         if (reqUrl.startsWith("http", ignoreCase = true)) {
                                                             runCatching {
@@ -552,10 +601,31 @@ fun ExtractionOverlayDialog(
                                                     }
 
                                                     override fun onPageFinished(view: WebView?, url: String?) {
-                                                        if (harvestSent.get()) return
+                                                        if (harvestSent.get() || webViewDestroyed.get()) return
                                                         val settleMs = if (sniffedCounter.get() > 0) 500L else 1_100L
                                                         latestOnStageUpdate("Page ready — running script & cookie harvest…")
                                                         scheduleHarvest(view, url ?: targetUrl, settleMs)
+                                                    }
+
+                                                    override fun onRenderProcessGone(
+                                                        view: WebView?,
+                                                        detail: RenderProcessGoneDetail?,
+                                                    ): Boolean {
+                                                        val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                            detail?.didCrash() == true
+                                                        } else {
+                                                            true
+                                                        }
+                                                        Log.w(
+                                                            "ExtractionOverlay",
+                                                            "WebView renderer gone (didCrash=$crashed); falling back to collected cookies & hits",
+                                                        )
+                                                        destroyWebViewSafely(view)
+                                                        if (!harvestSent.get()) {
+                                                            latestOnStageUpdate("Finalizing collected stream data…")
+                                                            triggerHarvest(null, targetUrl)
+                                                        }
+                                                        return true
                                                     }
                                                 }
                                                 tag = targetUrl
@@ -563,10 +633,13 @@ fun ExtractionOverlayDialog(
                                             }
                                         },
                                         update = { wv ->
-                                            if (wv.tag != targetUrl && !harvestSent.get()) {
+                                            if (!webViewDestroyed.get() && wv.tag != targetUrl && !harvestSent.get()) {
                                                 wv.tag = targetUrl
                                                 wv.loadUrl(targetUrl)
                                             }
+                                        },
+                                        onRelease = { wv ->
+                                            destroyWebViewSafely(wv)
                                         },
                                         modifier = Modifier.fillMaxSize(),
                                     )

@@ -4,6 +4,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.view.View
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
@@ -699,6 +700,7 @@ private fun EmbeddedVideoSurface(
     AndroidView(
         factory = { ctx ->
             VideoView(ctx).apply {
+                id = View.generateViewId()
                 setOnPreparedListener { mp ->
                     onBufferingChange(false)
                     onError(null)

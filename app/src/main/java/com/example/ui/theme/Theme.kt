@@ -1,6 +1,8 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,7 +105,11 @@ fun LanCastTheme(
     val context = LocalContext.current
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            runCatching {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }.getOrElse {
+                if (darkTheme) LanCastDarkColorScheme else LanCastLightColorScheme
+            }
         }
         darkTheme -> LanCastDarkColorScheme
         else -> LanCastLightColorScheme
@@ -112,7 +118,7 @@ fun LanCastTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val window = view.context.findActivity()?.window ?: return@SideEffect
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = !darkTheme
             insetsController.isAppearanceLightNavigationBars = !darkTheme
@@ -238,6 +244,12 @@ fun resolveMaterialYouSecondaryWaveColor(
     hsl[1] = sat.coerceAtLeast(0.56f).coerceIn(0.56f, 0.86f)
     hsl[2] = if (isDark) lum.coerceIn(0.48f, 0.64f) else lum.coerceIn(0.34f, 0.48f)
     return Color(ColorUtils.HSLToColor(hsl))
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private fun Color.toHexRgb(): String {

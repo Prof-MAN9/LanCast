@@ -1,6 +1,7 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.google.services)
 }
 
 android {
@@ -20,6 +21,28 @@ android {
         abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
       }
     }
+
+    val dotEnvMap = mutableMapOf<String, String>()
+    val dotEnvFile = rootProject.file(".env")
+    if (dotEnvFile.isFile) {
+      dotEnvFile.readLines().forEach { line ->
+        val trimmed = line.trim()
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && trimmed.contains("=")) {
+          val eq = trimmed.indexOf('=')
+          val key = trimmed.substring(0, eq).trim()
+          val value = trimmed.substring(eq + 1).trim().trim('"', '\'')
+          if (key.isNotEmpty()) dotEnvMap[key] = value
+        }
+      }
+    }
+    fun buildConfigSecret(name: String): String {
+      val raw = System.getenv(name)?.takeIf { it.isNotBlank() }
+        ?: dotEnvMap[name].orEmpty()
+      val escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"")
+      return "\"$escaped\""
+    }
+    buildConfigField("String", "ONEDRIVE_CLIENT_ID", buildConfigSecret("ONEDRIVE_CLIENT_ID"))
+    buildConfigField("String", "GOOGLE_SLIDES_CLIENT_ID", buildConfigSecret("GOOGLE_SLIDES_CLIENT_ID"))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -140,6 +163,12 @@ dependencies {
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)
   implementation(libs.stream.webrtc)
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.firestore)
+  implementation(libs.firebase.auth)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
   implementation("io.github.junkfood02.youtubedl-android:library:0.18.1") {
     exclude(group = "androidx.appcompat")
     exclude(group = "androidx.fragment")

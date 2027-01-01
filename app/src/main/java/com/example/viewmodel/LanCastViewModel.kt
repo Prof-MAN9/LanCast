@@ -21,9 +21,12 @@ import com.example.castor.YouTubeClientHeaders
 import com.example.data.LanCastPreferences
 import com.example.model.AppMode
 import com.example.model.AudioQualityPreset
+import com.example.model.BoardBackgroundConfig
 import com.example.model.BoardBackgroundType
 import com.example.model.BoardConfig
+import com.example.model.BoardEmbedHelper
 import com.example.model.BoardPreset
+import com.example.model.BoardTheme
 import com.example.model.BoardTimerMode
 import com.example.model.BroadcastUiState
 import com.example.model.CastMediaKind
@@ -2107,6 +2110,105 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 statusMessage = "Casting stopped.",
             )
         }
+    }
+
+    fun broadcastPresentationSlide(
+        deckKey: String,
+        slideFileName: String,
+        title: String,
+        revision: Long,
+    ) {
+        val t = _uiState.value.telemetry
+        val baseUrl = "http://${t.localIp}:${t.serverPort}"
+        val slideUrl = "$baseUrl/api/slides/$deckKey/$slideFileName?v=$revision"
+        if (_uiState.value.isMirroring) stopMirrorService()
+        dlnaCastJob?.cancel()
+        dlnaPollJob?.cancel()
+        slideshowJob?.cancel()
+        server.updateCastState(
+            active = true,
+            title = title,
+            streamUrl = slideUrl,
+            status = StreamStatus.CASTING,
+            directUrl = "",
+            isHls = false,
+            mediaKind = CastMediaKind.IMAGE.name,
+            boardTitle = "",
+            boardBody = "",
+            boardConfigJson = "",
+            loop = false,
+            speed = 1f,
+        )
+        _uiState.update { s ->
+            s.copy(
+                status = StreamStatus.CASTING,
+                castPlayback = CastPlaybackState(
+                    targetDeviceId = "browser_watch",
+                    targetDeviceName = "Smart TV / Receiver",
+                    isActive = true,
+                    isPlaying = true,
+                    volume = s.castPlayback.volume,
+                    isMuted = s.castPlayback.isMuted,
+                    activeTitle = title,
+                    activeStreamUrl = slideUrl,
+                    activeMediaKind = CastMediaKind.IMAGE,
+                ),
+            )
+        }
+    }
+
+    fun broadcastPresentationBlankScreen(isWhite: Boolean, title: String) {
+        val bgHex = if (isWhite) "#FFFFFF" else "#000000"
+        val cfg = BoardConfig(
+            theme = if (isWhite) BoardTheme.MINIMAL_LIGHT else BoardTheme.MIDNIGHT,
+            background = BoardBackgroundConfig(
+                type = BoardBackgroundType.SOLID,
+                startHex = bgHex,
+                midHex = bgHex,
+                endHex = bgHex,
+                ledGridEnabled = false,
+            ),
+            showClockCorner = false,
+            elements = emptyList(),
+        )
+        val cfgJson = cfg.toJsonString()
+        if (_uiState.value.isMirroring) stopMirrorService()
+        dlnaCastJob?.cancel()
+        dlnaPollJob?.cancel()
+        slideshowJob?.cancel()
+        server.updateCastState(
+            active = true,
+            title = title,
+            streamUrl = "lancast://blank/${if (isWhite) "white" else "black"}",
+            status = StreamStatus.CASTING,
+            mediaKind = CastMediaKind.TEXT.name,
+            boardTitle = "",
+            boardBody = "",
+            boardConfigJson = cfgJson,
+        )
+        _uiState.update { s ->
+            s.copy(
+                status = StreamStatus.CASTING,
+                castPlayback = CastPlaybackState(
+                    targetDeviceId = "browser_watch",
+                    targetDeviceName = "Smart TV / Receiver",
+                    isActive = true,
+                    isPlaying = true,
+                    volume = s.castPlayback.volume,
+                    isMuted = s.castPlayback.isMuted,
+                    activeTitle = title,
+                    activeStreamUrl = "lancast://blank/${if (isWhite) "white" else "black"}",
+                    activeMediaKind = CastMediaKind.TEXT,
+                    boardConfigJson = cfgJson,
+                ),
+            )
+        }
+    }
+
+    fun broadcastPresentationEmbed(embedUrl: String, label: String) {
+        if (!BoardEmbedHelper.isSafeHttpUrl(embedUrl)) return
+        val cfg = _uiState.value.boardDraft.withEmbedPresentation(embedUrl, label)
+        pushBoardLive(cfg, preserveTimers = false)
     }
 
     // --- Local Files, Text Board, Cast Queue & New Features ---

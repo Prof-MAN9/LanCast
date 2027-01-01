@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,7 +67,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.viewinterop.AndroidView
@@ -84,7 +84,12 @@ import com.example.ui.components.TopBrandHeader
 import com.example.ui.screens.CastorScreen
 import com.example.ui.screens.ScreenStreamScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.slides.ActivePresentationState
+import com.example.slides.OAuthCallbackBus
+import com.example.slides.PresentationControlMode
+import com.example.slides.PresentationScreenState
 import com.example.ui.theme.LanCastTheme
+import com.example.viewmodel.CloudSlidesViewModel
 import com.example.viewmodel.LanCastViewModel
 import org.webrtc.EglBase
 import org.webrtc.RendererCommon
@@ -95,6 +100,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LanCastViewModel by viewModels()
+    private val cloudSlidesViewModel: CloudSlidesViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,6 +114,7 @@ class MainActivity : ComponentActivity() {
             LanCastTheme(darkTheme = isDarkTheme, dynamicColor = true) {
                 LanCastApp(
                     viewModel = viewModel,
+                    cloudSlidesViewModel = cloudSlidesViewModel,
                     isDarkTheme = isDarkTheme,
                     onToggleTheme = { isDarkTheme = !isDarkTheme },
                 )
@@ -122,7 +129,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_SEND) return
+        if (incoming == null) return
+        if (incoming.action == Intent.ACTION_VIEW) {
+            val data = incoming.data
+            if (OAuthCallbackBus.isValidOAuthRedirect(data) && data != null) {
+                OAuthCallbackBus.deliver(data)
+                incoming.data = null
+            }
+            return
+        }
+        if (incoming.action != Intent.ACTION_SEND) return
         if (incoming.type?.startsWith("text/") != true) return
         val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT) ?: return
         incoming.removeExtra(Intent.EXTRA_TEXT)
@@ -138,6 +154,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LanCastApp(
     viewModel: LanCastViewModel,
+    cloudSlidesViewModel: CloudSlidesViewModel,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
 ) {
@@ -316,6 +333,7 @@ private fun LanCastApp(
                             ActiveModeContent(
                                 state = state,
                                 viewModel = viewModel,
+                                cloudSlidesViewModel = cloudSlidesViewModel,
                                 isDarkTheme = isDarkTheme,
                                 onToggleTheme = onToggleTheme,
                                 onStartMirror = requestStartMirror,
@@ -344,6 +362,7 @@ private fun LanCastApp(
                     ActiveModeContent(
                         state = state,
                         viewModel = viewModel,
+                        cloudSlidesViewModel = cloudSlidesViewModel,
                         isDarkTheme = isDarkTheme,
                         onToggleTheme = onToggleTheme,
                         onStartMirror = requestStartMirror,
@@ -402,9 +421,12 @@ private fun LanCastApp(
 
     val activeTrack = incomingVideoTrack
     if (activeTrack != null) {
+        val eglContext = remember(activeTrack) {
+            viewModel.server.webRtcEngine.getEglContext()
+        }
         CloudIncomingVideoModal(
             videoTrack = activeTrack,
-            eglContext = viewModel.server.webRtcEngine.getEglContext(),
+            eglContext = eglContext,
             remotePeerLabel = state.cloudCast.activeRemotePeerId ?: "Remote Peer",
             routeLabel = state.cloudCast.routeLabel,
             onDisconnect = { viewModel.disconnectCloudCast() },
@@ -437,12 +459,40 @@ private fun ModeNavIcon(mode: AppMode, selected: Boolean) {
 private fun ActiveModeContent(
     state: BroadcastUiState,
     viewModel: LanCastViewModel,
+    cloudSlidesViewModel: CloudSlidesViewModel,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onStartMirror: () -> Unit,
     onToggleMic: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val cloudSlidesState by cloudSlidesViewModel.uiState.collectAsStateWithLifecycle()
+    val broadcastPresentation: (ActivePresentationState) -> Unit = { pres ->
+        when (pres.screenState) {
+            PresentationScreenState.BLACKOUT -> viewModel.broadcastPresentationBlankScreen(
+                isWhite = false,
+                title = "${pres.title} (Blackout)",
+            )
+            PresentationScreenState.WHITE_SCREEN -> viewModel.broadcastPresentationBlankScreen(
+                isWhite = true,
+                title = "${pres.title} (White Screen)",
+            )
+            PresentationScreenState.SLIDE -> {
+                if (pres.controlMode == PresentationControlMode.LIVE_EMBED && pres.canUseEmbedMode) {
+                    viewModel.broadcastPresentationEmbed(pres.activeEmbedUrl(), pres.title)
+                } else {
+                    pres.currentSlide?.let { slide ->
+                        viewModel.broadcastPresentationSlide(
+                            deckKey = pres.deckKey,
+                            slideFileName = slide.imageFileName,
+                            title = slide.title,
+                            revision = pres.revision,
+                        )
+                    }
+                }
+            }
+        }
+    }
     val view = androidx.compose.ui.platform.LocalView.current
     val keepAwakeActive = state.keepScreenAwake && (state.isMirroring || state.castPlayback.isActive)
     androidx.compose.runtime.DisposableEffect(view, keepAwakeActive) {
@@ -518,6 +568,46 @@ private fun ActiveModeContent(
                 onClearQueue = { viewModel.clearCastQueue() },
                 onSelectPlaybackSpeed = { viewModel.setCastPlaybackSpeed(it) },
                 onToggleLoop = { viewModel.toggleCastLoop() },
+                cloudSlidesState = cloudSlidesState,
+                onLaunchOneDriveIntent = { cloudSlidesViewModel.buildOneDriveSignInIntent() },
+                onCancelOneDriveAuth = { cloudSlidesViewModel.cancelOneDriveAuthPending() },
+                onRefreshOneDriveDecks = { cloudSlidesViewModel.refreshOneDriveDecks() },
+                onDisconnectOneDrive = { cloudSlidesViewModel.disconnectOneDrive() },
+                onLaunchGoogleSlidesIntent = { cloudSlidesViewModel.buildGoogleSignInIntent() },
+                onCancelGoogleSlidesAuth = { cloudSlidesViewModel.cancelGoogleAuthPending() },
+                onRefreshGoogleSlidesDecks = { cloudSlidesViewModel.refreshGoogleDecks() },
+                onDisconnectGoogleSlides = { cloudSlidesViewModel.disconnectGoogle() },
+                onPresentCloudDeck = { deck ->
+                    cloudSlidesViewModel.startCloudDeckPresentation(
+                        deck = deck,
+                        onError = { viewModel.showMessage(it) },
+                        onBroadcastReady = broadcastPresentation,
+                    )
+                },
+                onPresentLocalPdf = { uri ->
+                    cloudSlidesViewModel.startLocalPdfPresentation(
+                        uri = uri,
+                        onError = { viewModel.showMessage(it) },
+                        onBroadcastReady = broadcastPresentation,
+                    )
+                },
+                onPresenterPrev = { cloudSlidesViewModel.previousSlide(broadcastPresentation) },
+                onPresenterNext = { cloudSlidesViewModel.nextSlide(broadcastPresentation) },
+                onPresenterJump = { idx -> cloudSlidesViewModel.goToSlide(idx, broadcastPresentation) },
+                onPresenterToggleBlackout = {
+                    cloudSlidesViewModel.toggleScreenState(PresentationScreenState.BLACKOUT, broadcastPresentation)
+                },
+                onPresenterToggleWhite = {
+                    cloudSlidesViewModel.toggleScreenState(PresentationScreenState.WHITE_SCREEN, broadcastPresentation)
+                },
+                onPresenterToggleTimer = { cloudSlidesViewModel.toggleTimer() },
+                onPresenterResetTimer = { cloudSlidesViewModel.resetTimer() },
+                onPresenterToggleAutoAdvance = { cloudSlidesViewModel.toggleAutoAdvance(broadcastPresentation) },
+                onPresenterCycleAutoSec = { cloudSlidesViewModel.cycleAutoAdvanceSeconds() },
+                onPresenterSelectMode = { mode -> cloudSlidesViewModel.setControlMode(mode, broadcastPresentation) },
+                onPresenterEndShow = {
+                    cloudSlidesViewModel.endPresentation { viewModel.stopCast() }
+                },
             )
             AppMode.SETTINGS -> SettingsScreen(
                 state = state,
@@ -551,6 +641,10 @@ private fun ActiveModeContent(
                 onToggleYtDlpAutoUpdate = { viewModel.toggleYtDlpAutoUpdate() },
                 onUpdateYtDlpNow = { viewModel.checkYtDlpUpdateNow() },
                 onMessage = { viewModel.showMessage(it) },
+                onOpenSlidesLibrary = {
+                    viewModel.setCastSourceTab(com.example.model.CastSourceTab.FILES)
+                    viewModel.setMode(AppMode.CASTOR)
+                },
             )
         }
     }
@@ -618,18 +712,6 @@ private fun CloudIncomingVideoModal(
                 }
 
                 androidx.compose.runtime.key(videoTrack, eglContext) {
-                    val rendererRef = remember { mutableStateOf<SurfaceViewRenderer?>(null) }
-                    DisposableEffect(videoTrack, eglContext) {
-                        onDispose {
-                            val r = rendererRef.value
-                            if (r != null) {
-                                runCatching { videoTrack.removeSink(r) }
-                                runCatching { r.release() }
-                                rendererRef.value = null
-                            }
-                        }
-                    }
-
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -641,14 +723,18 @@ private fun CloudIncomingVideoModal(
                         AndroidView(
                             factory = { ctx ->
                                 SurfaceViewRenderer(ctx).apply {
+                                    id = View.generateViewId()
                                     if (eglContext != null) {
                                         runCatching { init(eglContext, null) }
                                     }
                                     setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
                                     setEnableHardwareScaler(true)
                                     runCatching { videoTrack.addSink(this) }
-                                    rendererRef.value = this
                                 }
+                            },
+                            onRelease = { renderer ->
+                                runCatching { videoTrack.removeSink(renderer) }
+                                runCatching { renderer.release() }
                             },
                             modifier = Modifier.fillMaxSize(),
                         )

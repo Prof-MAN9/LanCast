@@ -45,6 +45,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <intent-filter android:label="LanCast OAuth Callback">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="lancast"
+                    android:host="oauth"
+                    android:pathPrefix="/onedrive" />
+                <data
+                    android:scheme="lancast"
+                    android:host="oauth"
+                    android:pathPrefix="/google" />
+            </intent-filter>
         </activity>
 
         <!-- Foreground Service hosting MediaProjection live screen + audio capture -->
