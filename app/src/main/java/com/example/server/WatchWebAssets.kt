@@ -489,24 +489,34 @@ ${BoardReceiverAssets.BOARD_CSS}
     body.ui-idle { cursor: none; }
     #hud {
       position: fixed;
-      top: 14px; left: 14px; right: 14px;
+      top: 14px; left: 14px;
       display: flex;
       align-items: center;
-      justify-content: space-between;
       z-index: 20;
       transition: opacity 0.4s ease, transform 0.4s ease, visibility 0.4s ease;
-      gap: 8px;
-      flex-wrap: wrap;
       pointer-events: none;
     }
     #hud > * { pointer-events: auto; }
-    body.ui-idle #hud {
+    #controlsBar {
+      position: fixed;
+      top: 14px; right: 14px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      z-index: 21;
+      transition: opacity 0.4s ease, transform 0.4s ease, visibility 0.4s ease;
+      pointer-events: none;
+    }
+    #controlsBar > * { pointer-events: auto; }
+    body.ui-idle #hud,
+    body.ui-idle #controlsBar {
       opacity: 0;
       transform: translateY(-10px);
       visibility: hidden;
       pointer-events: none;
     }
-    body.ui-idle #hud > * {
+    body.ui-idle #hud > *,
+    body.ui-idle #controlsBar > * {
       pointer-events: none;
     }
     body.ui-idle #titleToast {
@@ -518,31 +528,37 @@ ${BoardReceiverAssets.BOARD_CSS}
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 7px 12px;
+      height: 38px;
+      padding: 0 13px;
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border);
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.06em;
+      white-space: nowrap;
     }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
     .live .dot { background: var(--red); }
     .casting .dot { background: var(--blue); }
     .reconnecting .dot { background: var(--accent); }
     .hud-btn {
+      position: relative;
       cursor: pointer;
       color: var(--text);
       font-size: 12px;
       font-weight: 700;
-      padding: 7px 11px;
-      border-radius: 999px;
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      border-radius: 50%;
+      flex-shrink: 0;
       background: var(--surface);
       border: 1px solid var(--border);
       display: inline-flex;
       align-items: center;
-      gap: 0;
-      transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, padding 0.15s ease, gap 0.15s ease;
+      justify-content: center;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
       white-space: nowrap;
     }
     .hud-btn:hover, .hud-btn.active, .hud-btn:focus-visible {
@@ -553,23 +569,55 @@ ${BoardReceiverAssets.BOARD_CSS}
       width: 16px;
       height: 16px;
       flex-shrink: 0;
+      display: block;
     }
     .hud-btn .btn-lbl {
-      display: inline-block;
-      max-width: 0;
-      opacity: 0;
-      overflow: hidden;
-      white-space: nowrap;
-      transition: max-width 0.22s cubic-bezier(0.2, 0, 0, 1), opacity 0.18s ease, margin 0.22s ease;
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 50%;
+      transform: translateX(-50%) translateY(-4px);
+      padding: 5px 9px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
       font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      opacity: 0;
+      visibility: hidden;
       pointer-events: none;
+      z-index: 30;
+      transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
     }
-    .hud-btn:hover .btn-lbl,
+    .hud-btn:last-child .btn-lbl,
+    .hud-btn.lbl-right .btn-lbl {
+      left: auto;
+      right: 0;
+      transform: translateY(-4px);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .hud-btn:hover .btn-lbl {
+        opacity: 1;
+        visibility: visible;
+        transform: translateX(-50%) translateY(0);
+      }
+      .hud-btn:last-child:hover .btn-lbl,
+      .hud-btn.lbl-right:hover .btn-lbl {
+        transform: translateY(0);
+      }
+    }
     .hud-btn:focus-visible .btn-lbl,
     .hud-btn.force-lbl .btn-lbl {
-      max-width: 110px;
       opacity: 1;
-      margin-left: 6px;
+      visibility: visible;
+      transform: translateX(-50%) translateY(0);
+    }
+    .hud-btn:last-child:focus-visible .btn-lbl,
+    .hud-btn.lbl-right:focus-visible .btn-lbl,
+    .hud-btn:last-child.force-lbl .btn-lbl,
+    .hud-btn.lbl-right.force-lbl .btn-lbl {
+      transform: translateY(0);
     }
     #banner {
       position: fixed;
@@ -666,32 +714,33 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         <span id="statusLabel">IDLE</span>
         <span id="metaText" style="color:var(--muted);font-family:ui-monospace,monospace;"></span>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-        <button class="hud-btn" id="audioToggleBtn" type="button" aria-label="Audio" title="Toggle audio (M)">
-          <svg class="btn-ico" id="audioIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-          <span class="btn-lbl">Audio</span>
-        </button>
-        <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">
-          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span class="btn-lbl">Guard</span>
-        </button>
-        <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Cover / Stretch (Z)">
-          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>
-          <span class="btn-lbl">Fit</span>
-        </button>
-        <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">
-          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1"/></svg>
-          <span class="btn-lbl">PiP</span>
-        </button>
-        <button class="hud-btn" id="snapBtn" type="button" title="Save snapshot frame">
-          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          <span class="btn-lbl">Snap</span>
-        </button>
-        <button class="hud-btn" id="fsBtn" type="button" title="Fullscreen (F)">
-          <svg class="btn-ico" id="fsIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-          <span class="btn-lbl">Fullscreen</span>
-        </button>
-      </div>
+    </div>
+
+    <div id="controlsBar" role="toolbar" aria-label="Receiver controls">
+      <button class="hud-btn" id="audioToggleBtn" type="button" aria-label="Audio" title="Toggle audio (M)">
+        <svg class="btn-ico" id="audioIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        <span class="btn-lbl">Audio</span>
+      </button>
+      <button class="hud-btn" id="burnInBtn" type="button" style="display:none;" title="Shift static elements subtly to protect OLED screens">
+        <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span class="btn-lbl">Guard</span>
+      </button>
+      <button class="hud-btn" id="fitBtn" type="button" title="Cycle Fit / Cover / Stretch (Z)">
+        <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>
+        <span class="btn-lbl">Fit</span>
+      </button>
+      <button class="hud-btn" id="pipBtn" type="button" style="display:none;" title="Picture-in-Picture (P)">
+        <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="9" width="8" height="6" rx="1"/></svg>
+        <span class="btn-lbl">PiP</span>
+      </button>
+      <button class="hud-btn" id="snapBtn" type="button" title="Save snapshot frame">
+        <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span class="btn-lbl">Snap</span>
+      </button>
+      <button class="hud-btn lbl-right" id="fsBtn" type="button" title="Fullscreen (F)">
+        <svg class="btn-ico" id="fsIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        <span class="btn-lbl">Fullscreen</span>
+      </button>
     </div>
 
     <div id="banner"></div>
@@ -975,6 +1024,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     pinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPin(); });
 
     const hudEl = document.getElementById('hud');
+    const controlsBarEl = document.getElementById('controlsBar');
     let hudInteracting = false;
     let lastPointerType = 'mouse';
     let lastMoveX = -1;
@@ -1012,20 +1062,21 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       lastMoveY = y;
       showHudTemporarily();
     }
-    if (hudEl) {
-      hudEl.addEventListener('mouseenter', () => {
+    function wireHudInteraction(el) {
+      if (!el) return;
+      el.addEventListener('mouseenter', () => {
         if (lastPointerType === 'touch') return;
         hudInteracting = true;
         if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
       });
-      hudEl.addEventListener('mouseleave', () => { hudInteracting = false; scheduleHudFade(); });
-      hudEl.addEventListener('focusin', (e) => {
+      el.addEventListener('mouseleave', () => { hudInteracting = false; scheduleHudFade(); });
+      el.addEventListener('focusin', (e) => {
         if (!isFocusVisible(e.target)) return;
         hudInteracting = true;
         if (hudTimer) { clearTimeout(hudTimer); hudTimer = null; }
       });
-      hudEl.addEventListener('focusout', () => { hudInteracting = false; scheduleHudFade(); });
-      hudEl.addEventListener('click', (e) => {
+      el.addEventListener('focusout', () => { hudInteracting = false; scheduleHudFade(); });
+      el.addEventListener('click', (e) => {
         if (e.detail > 0 && e.target && e.target.closest) {
           const btn = e.target.closest('button');
           if (btn && btn.blur) btn.blur();
@@ -1034,6 +1085,8 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         showHudTemporarily();
       });
     }
+    wireHudInteraction(hudEl);
+    wireHudInteraction(controlsBarEl);
     document.addEventListener('pointerdown', (e) => {
       if (e && e.pointerType) lastPointerType = e.pointerType;
     }, { passive: true });

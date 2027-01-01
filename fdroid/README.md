@@ -15,7 +15,7 @@ This project cannot be submitted to F-Droid automatically because submissions re
 ## Remaining Items Before Opening an F-Droid Merge Request
 
 1. **Public repository & release tag**:
-   - Replace `YOUR_USERNAME/YOUR_REPO` in `fdroid/com.aistudio.lancast.xktqvb.yml` with your public Git repository URL and push tag `v11.0` matching `versionCode = 11` / `versionName = "11.0"`.
+   - Repository is set to `Prof-MAN9/LanCast` (`https://github.com/Prof-MAN9/LanCast`) in `fdroid/com.aistudio.lancast.xktqvb.yml`. Push tag `v11.0` matching `versionCode = 11` / `versionName = "11.0"`.
 2. **`youtubedl-android` prebuilt native binaries**:
    - `io.github.junkfood02.youtubedl-android:library:0.18.1` is open-source (GPL-3.0), **but** the Maven artifact bundles prebuilt Python/native `.so` binaries and `yt-dlp`. F-Droid's Inclusion Policy rejects prebuilt binaries that are not compiled from source during the F-Droid build.
    - Options: compile the native binaries from source via F-Droid `build:` commands, or add a separate `foss` flavor without embedded `yt-dlp`.

@@ -2,14 +2,14 @@ Categories:
   - Multimedia
   - Connectivity
 License: GPL-3.0-only
-SourceCode: https://github.com/YOUR_USERNAME/YOUR_REPO
-IssueTracker: https://github.com/YOUR_USERNAME/YOUR_REPO/issues
-Changelog: https://github.com/YOUR_USERNAME/YOUR_REPO/releases
+SourceCode: https://github.com/Prof-MAN9/LanCast
+IssueTracker: https://github.com/Prof-MAN9/LanCast/issues
+Changelog: https://github.com/Prof-MAN9/LanCast/releases
 
 AutoName: LanCast
 
 RepoType: git
-Repo: https://github.com/YOUR_USERNAME/YOUR_REPO.git
+Repo: https://github.com/Prof-MAN9/LanCast.git
 
 AntiFeatures:
   UpstreamNonFree:
