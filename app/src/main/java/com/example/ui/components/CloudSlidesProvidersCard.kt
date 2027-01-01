@@ -14,9 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -24,10 +22,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,30 +41,33 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.slides.CloudAccountInfo
 import com.example.slides.CloudDeckItem
 import com.example.slides.CloudSlidesUiState
 import com.example.slides.RemoteDeckProvider
+import com.example.slides.SharedPresentationLinkClient
 import com.example.ui.theme.JetBrainsMono
 
 @Composable
 fun CloudSlidesProvidersCard(
     state: CloudSlidesUiState,
-    onConnectOneDrive: () -> Unit,
-    onRefreshOneDrive: () -> Unit,
-    onDisconnectOneDrive: () -> Unit,
-    onConnectGoogleSlides: () -> Unit,
-    onRefreshGoogleSlides: () -> Unit,
-    onDisconnectGoogleSlides: () -> Unit,
-    onPresentDeck: (CloudDeckItem) -> Unit,
+    onLoadSharedLink: (url: String, title: String) -> Unit,
+    onClearError: () -> Unit,
     onPresentLocalPdf: () -> Unit,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
+    var shareUrl by remember { mutableStateOf("") }
+    var deckTitle by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
 
-    StudioCard(modifier = modifier.testTag("cloud_slides_providers_card")) {
+    val detectedHint = remember(shareUrl) {
+        if (shareUrl.isBlank()) null else SharedPresentationLinkClient.detectHintLabel(shareUrl)
+    }
+    val displayError = localError ?: state.sharedLinkError
+
+    StudioCard(modifier = modifier.testTag("shared_slides_card")) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -70,12 +75,45 @@ fun CloudSlidesProvidersCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Live Slide Sync & Remote",
+                    text = stringResource(R.string.shared_slides_title),
                     style = MaterialTheme.typography.titleLarge,
                     color = cs.onSurface,
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Sync OneDrive PowerPoint and Google Slides decks for phone-controlled presenting.",
+                    text = stringResource(R.string.shared_slides_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Concise sharing instruction banner (no Google or Microsoft login required)
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = cs.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = "NO SIGN-IN NEEDED",
+                    fontFamily = JetBrainsMono,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.primary,
+                )
+                Text(
+                    text = "1. In Google Slides or PowerPoint, tap Share → set access to \"Anyone with the link\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                )
+                Text(
+                    text = "2. Copy the link, paste it below, and control every slide right from your phone.",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -84,7 +122,82 @@ fun CloudSlidesProvidersCard(
 
         Spacer(Modifier.height(12.dp))
 
-        // Immediate Zero-OAuth Local PDF Remote Control
+        OutlinedTextField(
+            value = shareUrl,
+            onValueChange = {
+                shareUrl = it
+                localError = null
+                if (state.sharedLinkError != null) onClearError()
+            },
+            label = { Text("Share link (Google Slides, PowerPoint, or PDF)") },
+            placeholder = { Text("https://docs.google.com/presentation/d/…") },
+            singleLine = true,
+            isError = !displayError.isNullOrBlank(),
+            supportingText = when {
+                !displayError.isNullOrBlank() -> {
+                    { Text(displayError) }
+                }
+                detectedHint != null -> {
+                    { Text("Detected: $detectedHint") }
+                }
+                else -> null
+            },
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("shared_slides_url_input"),
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = deckTitle,
+            onValueChange = { deckTitle = it.take(80) },
+            label = { Text("Title (optional)") },
+            placeholder = { Text("Team Presentation") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("shared_slides_title_input"),
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        Button(
+            onClick = {
+                val cleaned = shareUrl.trim()
+                if (cleaned.isEmpty()) {
+                    localError = "Paste a presentation link shared as 'Anyone with the link'."
+                } else {
+                    localError = null
+                    onLoadSharedLink(cleaned, deckTitle.trim())
+                }
+            },
+            enabled = !state.isLoadingSharedLink,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("shared_slides_load_button"),
+        ) {
+            if (state.isLoadingSharedLink) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = cs.onPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Loading slides…", maxLines = 1)
+            } else {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.shared_slides_load_button), maxLines = 1)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Immediate local PDF remote control option
         FilledTonalButton(
             onClick = onPresentLocalPdf,
             modifier = Modifier
@@ -101,244 +214,40 @@ fun CloudSlidesProvidersCard(
             Text(stringResource(R.string.presenter_local_pdf_button), maxLines = 1)
         }
 
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
-        Spacer(Modifier.height(12.dp))
-
-        // Microsoft OneDrive / PowerPoint Section
-        ProviderSectionBlock(
-            title = "Microsoft OneDrive (PowerPoint)",
-            badge = "PPTX · PDF",
-            isConfigured = state.oneDriveConfigured,
-            missingConfigMessage = stringResource(R.string.oauth_setup_onedrive_missing),
-            account = state.oneDriveAccount,
-            isAuthenticating = state.isAuthenticatingOneDrive,
-            isSyncing = state.isSyncingOneDrive,
-            errorText = state.oneDriveError,
-            decks = state.oneDriveDecks,
-            connectTestTag = "connect_onedrive_oauth_button",
-            syncTestTag = "sync_onedrive_decks_button",
-            disconnectTestTag = "disconnect_onedrive_oauth_button",
-            onConnect = onConnectOneDrive,
-            onRefresh = onRefreshOneDrive,
-            onDisconnect = onDisconnectOneDrive,
-            onPresent = onPresentDeck,
-            onOpenWeb = { url ->
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }.onFailure { onMessage("Could not open link.") }
-            },
-        )
-
-        Spacer(Modifier.height(14.dp))
-        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
-        Spacer(Modifier.height(12.dp))
-
-        // Google Slides Section
-        ProviderSectionBlock(
-            title = "Google Slides",
-            badge = "SLIDES · NOTES",
-            isConfigured = state.googleSlidesConfigured,
-            missingConfigMessage = stringResource(R.string.oauth_setup_google_missing),
-            account = state.googleAccount,
-            isAuthenticating = state.isAuthenticatingGoogle,
-            isSyncing = state.isSyncingGoogle,
-            errorText = state.googleError,
-            decks = state.googleDecks,
-            connectTestTag = "connect_google_slides_oauth_button",
-            syncTestTag = "sync_google_slides_decks_button",
-            disconnectTestTag = "disconnect_google_slides_oauth_button",
-            onConnect = onConnectGoogleSlides,
-            onRefresh = onRefreshGoogleSlides,
-            onDisconnect = onDisconnectGoogleSlides,
-            onPresent = onPresentDeck,
-            onOpenWeb = { url ->
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                }.onFailure { onMessage("Could not open link.") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ProviderSectionBlock(
-    title: String,
-    badge: String,
-    isConfigured: Boolean,
-    missingConfigMessage: String,
-    account: CloudAccountInfo?,
-    isAuthenticating: Boolean,
-    isSyncing: Boolean,
-    errorText: String?,
-    decks: List<CloudDeckItem>,
-    connectTestTag: String,
-    syncTestTag: String,
-    disconnectTestTag: String,
-    onConnect: () -> Unit,
-    onRefresh: () -> Unit,
-    onDisconnect: () -> Unit,
-    onPresent: (CloudDeckItem) -> Unit,
-    onOpenWeb: (String) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        if (state.recentSharedDecks.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
+            Spacer(Modifier.height(10.dp))
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = cs.onSurface,
-                modifier = Modifier.weight(1f),
+                text = "RECENT SHARED DECKS",
+                fontFamily = JetBrainsMono,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = cs.onSurfaceVariant,
             )
-            Surface(shape = CircleShape, color = cs.secondaryContainer) {
-                Text(
-                    text = badge,
-                    fontFamily = JetBrainsMono,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = cs.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-        }
-
-        if (!isConfigured) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = cs.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = missingConfigMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(10.dp),
-                )
-            }
-        } else if (account == null) {
-            Button(
-                onClick = onConnect,
-                enabled = !isAuthenticating,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(connectTestTag),
-            ) {
-                if (isAuthenticating) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = cs.onPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Waiting for sign-in…", maxLines = 1)
-                } else {
-                    Text("Connect $title", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        } else {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = cs.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = "Connected",
-                            tint = cs.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = account.displayName,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (account.email.isNotBlank()) {
-                                Text(
-                                    text = account.email,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onRefresh,
-                            enabled = !isSyncing,
-                            modifier = Modifier.testTag(syncTestTag),
-                        ) {
-                            if (isSyncing) {
-                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                            } else {
-                                Icon(Icons.Filled.Refresh, contentDescription = "Sync $title decks", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = onDisconnect,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(disconnectTestTag),
-                        ) {
-                            Text("Unlink", maxLines = 1)
-                        }
-                    }
-                }
-            }
-
-            if (decks.isEmpty() && !isSyncing && errorText == null) {
-                Text(
-                    text = "No presentations found yet. Tap refresh to sync your decks.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                )
-            } else {
-                decks.take(12).forEach { deck ->
-                    CloudDeckRow(
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.recentSharedDecks.forEach { deck ->
+                    SharedDeckRow(
                         deck = deck,
-                        onPresent = { onPresent(deck) },
-                        onOpenWeb = { if (deck.webUrl.isNotBlank()) onOpenWeb(deck.webUrl) },
+                        enabled = !state.isLoadingSharedLink,
+                        onPresent = { onLoadSharedLink(deck.webUrl, deck.title) },
+                        onOpenWeb = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(deck.webUrl)))
+                            }.onFailure { onMessage("Could not open link.") }
+                        },
                     )
                 }
             }
-        }
-
-        if (!errorText.isNullOrBlank()) {
-            Text(
-                text = errorText,
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.error,
-            )
         }
     }
 }
 
 @Composable
-private fun CloudDeckRow(
+private fun SharedDeckRow(
     deck: CloudDeckItem,
+    enabled: Boolean,
     onPresent: () -> Unit,
     onOpenWeb: () -> Unit,
 ) {
@@ -348,7 +257,7 @@ private fun CloudDeckRow(
         color = cs.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("cloud_deck_row_${deck.safeCacheKey}"),
+            .testTag("shared_deck_row_${deck.safeCacheKey}"),
     ) {
         Row(
             modifier = Modifier
@@ -369,14 +278,13 @@ private fun CloudDeckRow(
                     text = buildString {
                         append(
                             when (deck.provider) {
-                                RemoteDeckProvider.ONEDRIVE_POWERPOINT -> if (deck.isPdfFile()) "OneDrive PDF" else "PowerPoint"
+                                RemoteDeckProvider.ONEDRIVE_POWERPOINT -> "PowerPoint"
                                 RemoteDeckProvider.GOOGLE_SLIDES -> "Google Slides"
-                                RemoteDeckProvider.LOCAL_PDF -> "Local PDF"
+                                RemoteDeckProvider.LOCAL_PDF -> "PDF"
                             },
                         )
-                        if (deck.modifiedTime.length >= 10) {
-                            append(" · ")
-                            append(deck.modifiedTime.take(10))
+                        if (deck.slideCountHint > 0) {
+                            append(" · ${deck.slideCountHint} slides")
                         }
                     },
                     fontFamily = JetBrainsMono,
@@ -388,7 +296,7 @@ private fun CloudDeckRow(
             if (deck.webUrl.isNotBlank()) {
                 IconButton(
                     onClick = onOpenWeb,
-                    modifier = Modifier.testTag("cloud_deck_open_${deck.safeCacheKey}"),
+                    modifier = Modifier.testTag("shared_deck_open_${deck.safeCacheKey}"),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_open_in_new),
@@ -399,9 +307,10 @@ private fun CloudDeckRow(
             }
             FilledTonalButton(
                 onClick = onPresent,
+                enabled = enabled,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .testTag("cloud_deck_present_${deck.safeCacheKey}"),
+                    .testTag("shared_deck_present_${deck.safeCacheKey}"),
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))

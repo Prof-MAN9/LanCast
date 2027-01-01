@@ -117,10 +117,8 @@ class VideoExtractor(appContext: Context? = null) {
             }
 
             val parsed = parseHeaderPipeInput(trimmed)
-            val normalizedUrl = if (!parsed.url.startsWith("http://", true) && !parsed.url.startsWith("https://", true)) {
-                "https://${parsed.url}"
-            } else {
-                parsed.url
+            val normalizedUrl = YtDlpExtractor.normalizeInputUrl(parsed.url).getOrElse { err ->
+                return@withContext Result.failure(err)
             }
 
             val hasBrowserContext = browserContext != null && (
@@ -140,7 +138,7 @@ class VideoExtractor(appContext: Context? = null) {
                         com.example.util.DiagnosticLogger.logApp(
                             "INFO",
                             "EXTRACT",
-                            "Cache hit for $normalizedUrl (age=${ageMs / 1000}s)",
+                            "Cache hit for ${YtDlpExtractor.redactUrlForLog(normalizedUrl)} (age=${ageMs / 1000}s)",
                         )
                         return@withContext Result.success(rebindProxyUrls(cached.media, localBaseUrl))
                     } else {
@@ -198,7 +196,7 @@ class VideoExtractor(appContext: Context? = null) {
                     com.example.util.DiagnosticLogger.logApp(
                         "INFO",
                         "EXTRACT",
-                        "yt-dlp missed $normalizedUrl (${ytDlpError?.message ?: "no formats"}); trying HTML scraper fallback",
+                        "yt-dlp missed ${YtDlpExtractor.redactUrlForLog(normalizedUrl)} (${ytDlpError?.message ?: "no formats"}); trying HTML scraper fallback",
                     )
                 } else {
                     tryBrowserCandidateFallback(normalizedUrl, localBaseUrl, browserContext)?.let { fallbackMedia ->
@@ -600,15 +598,14 @@ class VideoExtractor(appContext: Context? = null) {
 
     fun normalizeInputUrl(rawInput: String): String {
         val parsed = parseHeaderPipeInput(rawInput.trim())
-        return if (!parsed.url.startsWith("http://", true) && !parsed.url.startsWith("https://", true)) {
-            "https://${parsed.url}"
-        } else {
-            parsed.url
-        }
+        return YtDlpExtractor.normalizeInputUrl(parsed.url).getOrElse { parsed.url.trim().trim('"', '\'') }
     }
 
-    fun isDirectMediaInput(rawInput: String): Boolean =
-        looksLikeDirectMediaUrl(normalizeInputUrl(rawInput))
+    fun isDirectMediaInput(rawInput: String): Boolean {
+        val parsed = parseHeaderPipeInput(rawInput.trim())
+        val normalized = YtDlpExtractor.normalizeInputUrl(parsed.url).getOrNull() ?: return false
+        return looksLikeDirectMediaUrl(normalized)
+    }
 
     private fun parseHeaderPipeInput(raw: String): ParsedInput {
         if (!raw.contains('|')) return ParsedInput(url = raw)

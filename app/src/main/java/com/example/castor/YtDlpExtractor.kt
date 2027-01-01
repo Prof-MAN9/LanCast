@@ -21,9 +21,17 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
+import java.net.URI
+import java.net.URLDecoder
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * On-device yt-dlp stream URL resolver powered by the bundled youtubedl-android library.
@@ -69,8 +77,14 @@ class YtDlpExtractor(private val appContext: Context) {
         val url: String,
         val label: String,
         val format: String,
+        val ext: String = format.lowercase(Locale.US),
+        val protocol: String = "https",
         val isHls: Boolean,
         val height: Int,
+        val vcodec: String = "none",
+        val acodec: String = "none",
+        val fps: Double? = null,
+        val tbr: Double? = null,
         val referer: String?,
         val userAgent: String?,
         val httpHeaders: Map<String, String>,
@@ -144,7 +158,7 @@ class YtDlpExtractor(private val appContext: Context) {
     suspend fun updateEngine(isBackground: Boolean = false): UpdateResult = withContext(Dispatchers.IO) {
         if (isBackground && (pendingUserExtracts.get() > 0 || execMutex.isLocked)) {
             return@withContext UpdateResult(
-                success = true,
+                success = false,
                 updated = false,
                 version = readInstalledVersion(),
                 message = "Deferred yt-dlp auto-update while extraction is active.",
@@ -156,11 +170,11 @@ class YtDlpExtractor(private val appContext: Context) {
             return@withContext UpdateResult(false, false, readInstalledVersion(), "yt-dlp init failed: $msg")
         }
         if (isBackground && (pendingUserExtracts.get() > 0 || execMutex.isLocked)) {
-            return@withContext UpdateResult(true, false, readInstalledVersion(), "Deferred yt-dlp auto-update.")
+            return@withContext UpdateResult(false, false, readInstalledVersion(), "Deferred yt-dlp auto-update.")
         }
         execMutex.withLock {
             if (isBackground && pendingUserExtracts.get() > 0) {
-                return@withLock UpdateResult(true, false, readInstalledVersion(), "Deferred yt-dlp auto-update.")
+                return@withLock UpdateResult(false, false, readInstalledVersion(), "Deferred yt-dlp auto-update.")
             }
             val beforeVer = readInstalledVersion()
             DiagnosticLogger.logApp("INFO", "YTDLP", "Checking for yt-dlp update (current=$beforeVer)…")
@@ -212,64 +226,20 @@ class YtDlpExtractor(private val appContext: Context) {
                 return@withContext Result.failure(IllegalStateException(readable, err))
             }
 
-            val isYt = YouTubeClientHeaders.isYouTubeUrl(sourceUrl)
+            val normalizedSourceUrl = normalizeInputUrl(sourceUrl).getOrElse { err ->
+                DiagnosticLogger.logApp("ERROR", "YTDLP", "Invalid input URL: ${err.message}")
+                return@withContext Result.failure(err)
+            }
+            val isYt = YouTubeClientHeaders.isYouTubeUrl(normalizedSourceUrl)
             val cookieFile = browserContext?.cookiesFilePath?.takeIf { it.isNotBlank() && File(it).isFile && File(it).length() > 0L }
             val hasCookies = cookieFile != null
 
-            data class AttemptPlan(
-                val label: String,
-                val extractorArgs: String?,
-                val includeCookies: Boolean,
-                val sourceLabel: String,
-            )
-
-            // Single-pass consolidated client queries (never split `-g` video/audio calls).
-            // IMPORTANT: yt-dlp skips `android_vr`/`ios` when --cookies is passed, so when browser cookies
-            // are available on YouTube we query cookie-respecting web clients first and fall back to a
-            // clean cookieless `ios,android_vr` pass if pass 1 fails or only yields <= 480p.
-            val attempts: List<AttemptPlan> = when {
-                isYt && hasCookies -> listOf(
-                    AttemptPlan(
-                        label = "yt:cookies+safari+mweb+web",
-                        extractorArgs = "youtube:player_client=web_safari,mweb,web",
-                        includeCookies = true,
-                        sourceLabel = "yt-dlp + cookies",
-                    ),
-                    AttemptPlan(
-                        label = "yt:cookieless+ios+vr",
-                        extractorArgs = "youtube:player_client=ios,android_vr",
-                        includeCookies = false,
-                        sourceLabel = "yt-dlp (cookieless)",
-                    ),
-                )
-                isYt -> listOf(
-                    AttemptPlan(
-                        label = "yt:ios+vr+safari",
-                        extractorArgs = "youtube:player_client=ios,android_vr,web_safari",
-                        includeCookies = false,
-                        sourceLabel = "yt-dlp",
-                    ),
-                    AttemptPlan(
-                        label = "yt:tv+android+mweb",
-                        extractorArgs = "youtube:player_client=tv,android,mweb",
-                        includeCookies = false,
-                        sourceLabel = "yt-dlp",
-                    ),
-                )
-                else -> listOf(
-                    AttemptPlan(
-                        label = "default",
-                        extractorArgs = null,
-                        includeCookies = hasCookies,
-                        sourceLabel = if (hasCookies) "yt-dlp + cookies" else "yt-dlp",
-                    ),
-                )
-            }
+            val attempts: List<AttemptPlan> = buildAttemptPlans(isYouTube = isYt, hasCookies = hasCookies)
 
             DiagnosticLogger.logApp(
                 "INFO",
                 "YTDLP",
-                "Resolving URL: $sourceUrl (isYouTube=$isYt, cookies=$hasCookies, scriptCands=${browserContext?.scriptCandidates?.size ?: 0}, netCands=${browserContext?.networkCandidates?.size ?: 0}, ver=${readInstalledVersion()})",
+                "Resolving URL: ${redactUrlForLog(normalizedSourceUrl)} (isYouTube=$isYt, cookies=$hasCookies, scriptCands=${browserContext?.scriptCandidates?.size ?: 0}, netCands=${browserContext?.networkCandidates?.size ?: 0}, ver=${readInstalledVersion()})",
             )
 
             var lastErrorMsg = ""
@@ -290,7 +260,7 @@ class YtDlpExtractor(private val appContext: Context) {
                 val attemptResult = execMutex.withLock {
                     currentCoroutineContext().ensureActive()
                     runSingleAttempt(
-                        sourceUrl = sourceUrl,
+                        sourceUrl = normalizedSourceUrl,
                         attemptLabel = plan.label,
                         extractorArgs = plan.extractorArgs,
                         browserContext = browserContext,
@@ -375,7 +345,7 @@ class YtDlpExtractor(private val appContext: Context) {
                         "yt-dlp found this page but no direct playable stream URLs were available."
                     },
                 )
-                DiagnosticLogger.logApp("ERROR", "YTDLP", "No playable formats resolved for $sourceUrl: $finalErr")
+                DiagnosticLogger.logApp("ERROR", "YTDLP", "No playable formats resolved for ${redactUrlForLog(normalizedSourceUrl)}: $finalErr")
                 return@withContext Result.failure(IllegalStateException(finalErr))
             }
 
@@ -481,6 +451,7 @@ class YtDlpExtractor(private val appContext: Context) {
                     url = c.url,
                     label = c.label,
                     format = c.format,
+                    protocol = if (c.isHls) "m3u8_native" else "https",
                     isHls = c.isHls,
                     height = c.height,
                     referer = c.refererUrl ?: ctx.refererUrl,
@@ -636,7 +607,7 @@ class YtDlpExtractor(private val appContext: Context) {
         val errorSummary: String? = null,
     )
 
-    private fun runSingleAttempt(
+    private suspend fun runSingleAttempt(
         sourceUrl: String,
         attemptLabel: String,
         extractorArgs: String?,
@@ -645,6 +616,7 @@ class YtDlpExtractor(private val appContext: Context) {
         seenUrls: MutableSet<String>,
     ): AttemptResult {
         val t0 = System.currentTimeMillis()
+        val processId = "lancast_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         return try {
             val req = buildYtDlpRequest(
                 sourceUrl = sourceUrl,
@@ -653,7 +625,43 @@ class YtDlpExtractor(private val appContext: Context) {
                 verbose = DiagnosticLogger.isEnabled,
                 includeCookies = includeCookies,
             )
-            val response = YoutubeDL.getInstance().execute(req)
+            // Keep stdout JSON separate from stderr diagnostics (redirectErrorStream = false)
+            // and bind a unique processId. YoutubeDL.execute() blocks on Process.waitFor(), so
+            // withTimeout alone cannot interrupt it — use a watchdog coroutine + completion hook
+            // to call destroyProcessById(processId) immediately on timeout or cancellation.
+            val timedOut = AtomicBoolean(false)
+            val callerJob = currentCoroutineContext()[Job]
+            val cancelReg = callerJob?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+                }
+            }
+            val response = try {
+                coroutineScope {
+                    val watchdog = launch(Dispatchers.Default) {
+                        delay(ATTEMPT_TIMEOUT_MS)
+                        timedOut.set(true)
+                        runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+                    }
+                    try {
+                        YoutubeDL.getInstance().execute(
+                            request = req,
+                            processId = processId,
+                            redirectErrorStream = false,
+                            callback = null,
+                        )
+                    } finally {
+                        watchdog.cancel()
+                    }
+                }
+            } finally {
+                cancelReg?.dispose()
+            }
+            if (timedOut.get()) {
+                val execMs = System.currentTimeMillis() - t0
+                DiagnosticLogger.logApp("WARN", "YTDLP", "[$attemptLabel] timed out after ${execMs}ms")
+                return AttemptResult(errorSummary = "Extraction timed out after ${ATTEMPT_TIMEOUT_MS / 1000L}s.")
+            }
             val execMs = System.currentTimeMillis() - t0
             logStderrHighlights(attemptLabel, response.err, response.exitCode, execMs)
 
@@ -678,9 +686,16 @@ class YtDlpExtractor(private val appContext: Context) {
                 formats = parsed.formats,
                 errorSummary = if (parsed.formats.isEmpty() || maxH <= 360) extractInterestingStderr(response.err) else null,
             )
+        } catch (e: CancellationException) {
+            runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+            throw e
         } catch (e: Exception) {
             val execMs = System.currentTimeMillis() - t0
-            val detail = e.message.orEmpty()
+            val detail = redactSensitiveForLog(e.message.orEmpty())
+            if (detail.contains("canceled", ignoreCase = true) && execMs >= ATTEMPT_TIMEOUT_MS - 1_000L) {
+                DiagnosticLogger.logApp("WARN", "YTDLP", "[$attemptLabel] timed out after ${execMs}ms")
+                return AttemptResult(errorSummary = "Extraction timed out after ${ATTEMPT_TIMEOUT_MS / 1000L}s.")
+            }
             DiagnosticLogger.logApp("WARN", "YTDLP", "[$attemptLabel] (${execMs}ms) threw ${e.javaClass.simpleName}: ${detail.take(400)}")
             AttemptResult(errorSummary = detail)
         }
@@ -694,7 +709,149 @@ class YtDlpExtractor(private val appContext: Context) {
         val sampleSummaries: List<String>,
     )
 
+    internal data class AttemptPlan(
+        val label: String,
+        val extractorArgs: String?,
+        val includeCookies: Boolean,
+        val sourceLabel: String,
+    )
+
     internal companion object {
+        private const val ATTEMPT_TIMEOUT_MS = 30_000L
+
+        internal fun buildAttemptPlans(isYouTube: Boolean, hasCookies: Boolean): List<AttemptPlan> {
+            // Never pin YouTube player clients here: YouTube breaks old ones regularly, and yt-dlp's
+            // own defaults are updated along with the engine. Cookies are only a fallback pass.
+            fun plan(withCookies: Boolean) = AttemptPlan(
+                label = if (withCookies) "default+cookies" else "default",
+                extractorArgs = null,
+                includeCookies = withCookies,
+                sourceLabel = if (withCookies) "yt-dlp + cookies" else "yt-dlp",
+            )
+            return when {
+                isYouTube && hasCookies -> listOf(plan(false), plan(true))
+                else -> listOf(plan(hasCookies))
+            }
+        }
+
+        internal fun normalizeInputUrl(raw: String): Result<String> {
+            var value = raw.trim().trim('"', '\'')
+            if (value.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Enter a webpage or direct video URL first."))
+            }
+            if (value.length >= 5 && value.substring(0, 5).equals("vlcs:", ignoreCase = true)) {
+                val unwrapped = runCatching { URLDecoder.decode(value.substring(5), "UTF-8") }
+                    .getOrElse { value.substring(5) }
+                value = unwrapped.trimStart('/')
+            }
+            value = value.replace(Regex("^(https?):/+", RegexOption.IGNORE_CASE), "$1://")
+            val hasExplicitScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(value) ||
+                Regex("^(javascript|data|file|blob|mailto|tel|content):", RegexOption.IGNORE_CASE).containsMatchIn(value)
+            if (!hasExplicitScheme) {
+                value = "https://$value"
+            }
+            val parsed = try {
+                URI(value)
+            } catch (e: Exception) {
+                return Result.failure(IllegalArgumentException("Invalid media URL."))
+            }
+            val scheme = parsed.scheme?.lowercase(Locale.US).orEmpty()
+            val host = parsed.host.orEmpty()
+            if (scheme !in setOf("http", "https") || host.isBlank()) {
+                return Result.failure(IllegalArgumentException("The URL must use http:// or https:// and include a host."))
+            }
+            return Result.success(value)
+        }
+
+        internal fun isValidHttpMediaUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val parsed = try {
+                URI(url.trim())
+            } catch (_: Exception) {
+                return false
+            }
+            val scheme = parsed.scheme?.lowercase(Locale.US) ?: return false
+            return (scheme == "http" || scheme == "https") && !parsed.host.isNullOrBlank()
+        }
+
+        internal fun dropYoutubeExtractorArgs(args: String?): String? {
+            if (args.isNullOrBlank()) return null
+            val kept = mutableListOf<String>()
+            var currentIe: String? = null
+            for (rawPart in args.split(';')) {
+                val part = rawPart.trim()
+                if (part.isEmpty()) continue
+                val beforeColon = part.substringBefore(':', missingDelimiterValue = "")
+                val beforeEq = part.substringBefore('=', missingDelimiterValue = part)
+                val effectivePart = if (beforeColon.isNotEmpty() && !beforeColon.contains('=')) {
+                    currentIe = beforeColon.trim().lowercase(Locale.US)
+                    part
+                } else {
+                    if (beforeEq.isEmpty()) continue
+                    part
+                }
+                if (currentIe != "youtube") {
+                    kept.add(effectivePart)
+                }
+            }
+            return kept.joinToString(";").takeIf { it.isNotBlank() }
+        }
+
+        internal fun redactUrlForLog(url: String): String {
+            return try {
+                val uri = URI(url)
+                val scheme = uri.scheme ?: "https"
+                val host = uri.host ?: "unknown"
+                val path = uri.rawPath.orEmpty().take(48)
+                "$scheme://$host$path${if (!uri.rawQuery.isNullOrBlank()) "?…" else ""}"
+            } catch (_: Exception) {
+                url.substringBefore('?').take(64)
+            }
+        }
+
+        internal fun redactSensitiveForLog(raw: String): String {
+            return raw
+                .replace(Regex("(?i)(cookie|authorization|set-cookie)\\s*[:=]\\s*[^\\r\\n]+"), "$1=[REDACTED]")
+                .replace(Regex("https?://[^\\s\"']*\\?[^\\s\"']*")) { match ->
+                    redactUrlForLog(match.value)
+                }
+        }
+
+        internal fun selectBestHttpsThumbnail(info: JSONObject): String? {
+            data class ThumbCand(val secureRank: Int, val area: Long, val url: String)
+            val usable = mutableListOf<ThumbCand>()
+
+            fun consider(rawUrl: String?, width: Int, height: Int) {
+                if (!isValidHttpMediaUrl(rawUrl)) return
+                val trimmed = rawUrl!!.trim()
+                val parsed = try {
+                    URI(trimmed)
+                } catch (_: Exception) {
+                    return
+                }
+                val isHttps = parsed.scheme.equals("https", ignoreCase = true)
+                val upgraded = if (isHttps) {
+                    trimmed
+                } else {
+                    trimmed.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                }
+                val area = (width.coerceAtLeast(0).toLong()) * (height.coerceAtLeast(0).toLong())
+                usable.add(ThumbCand(if (isHttps) 1 else 0, area, upgraded))
+            }
+
+            consider(info.optNonNullString("thumbnail"), 0, 0)
+            val arr = info.optJSONArray("thumbnails")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val w = item.optInt("width", 0)
+                    val h = item.optInt("height", 0)
+                    consider(item.optNonNullString("url"), w, h)
+                }
+            }
+            return usable.maxWithOrNull(compareBy<ThumbCand> { it.secureRank }.thenBy { it.area })?.url
+        }
+
         internal fun buildYtDlpRequest(
             sourceUrl: String,
             extractorArgs: String?,
@@ -717,12 +874,15 @@ class YtDlpExtractor(private val appContext: Context) {
             if (cookiePath != null) {
                 addOption("--cookies", cookiePath)
             }
+            val isYt = YouTubeClientHeaders.isYouTubeUrl(sourceUrl)
+            // Avoid forcing a desktop/browser User-Agent onto cookieless YouTube native client passes
+            // (e.g., ios,android_vr) so yt-dlp sends the matching client UA instead.
             val ua = browserContext?.userAgent?.takeIf { it.isNotBlank() }
-            if (ua != null) {
+            if (ua != null && (!isYt || includeCookies)) {
                 addOption("--user-agent", ua)
             }
             val ref = browserContext?.refererUrl?.takeIf { it.isNotBlank() }
-            if (ref != null && !YouTubeClientHeaders.isYouTubeUrl(sourceUrl)) {
+            if (ref != null && !isYt) {
                 addOption("--referer", ref)
             }
             if (verbose) {
@@ -753,6 +913,7 @@ class YtDlpExtractor(private val appContext: Context) {
             val id: String,
             val url: String,
             val cleanExt: String,
+            val protocol: String,
             val fmt: String,
             val isHls: Boolean,
             val height: Int,
@@ -777,8 +938,8 @@ class YtDlpExtractor(private val appContext: Context) {
             val rootInfo = JSONObject(jsonPayload)
             val info = unwrapEntry(rootInfo)
 
-            val title = info.optNonNullString("title").trim()
-            val thumbnail = info.optNonNullString("thumbnail").takeIf { it.startsWith("http", true) }
+            val title = info.optNonNullString("title").ifBlank { info.optNonNullString("id") }.trim()
+            val thumbnail = selectBestHttpsThumbnail(info)
             val topHeadersObj = info.optJSONObject("http_headers")
             val topCookies = info.optNonNullString("cookies").takeIf { it.isNotBlank() }
 
@@ -801,13 +962,14 @@ class YtDlpExtractor(private val appContext: Context) {
                 sizeBytes: Long?,
                 note: String = "",
             ) {
-                if (url.isNullOrBlank() || !url.startsWith("http", true)) return
+                if (!isValidHttpMediaUrl(url)) return
+                val safeUrl = url!!.trim()
                 val cleanExt = ext.lowercase(Locale.US)
                 if (cleanExt == "mhtml" || protocol.equals("mhtml", true)) return
 
                 val isHls = protocol.contains("m3u8", true) ||
                     cleanExt == "m3u8" ||
-                    url.substringBefore('?').endsWith(".m3u8", true)
+                    safeUrl.substringBefore('?').endsWith(".m3u8", true)
                 val isDash = protocol.contains("dash", true) || cleanExt == "mpd"
                 val hasVideo = vcodec.isNotBlank() && !vcodec.equals("none", true)
                 val hasAudio = acodec.isNotBlank() && !acodec.equals("none", true)
@@ -817,7 +979,7 @@ class YtDlpExtractor(private val appContext: Context) {
                     fmtHeaders = headersObj,
                     topCookies = topCookies,
                     fmtCookies = cookiesStr,
-                    url = url,
+                    url = safeUrl,
                 )
 
                 // Separate audio-only track: keep it so we can pair HD DASH video (e.g. 1080p avc1 + m4a)
@@ -826,7 +988,7 @@ class YtDlpExtractor(private val appContext: Context) {
                         audioTracks.add(
                             AudioTrack(
                                 id = id,
-                                url = url,
+                                url = safeUrl,
                                 ext = cleanExt,
                                 acodec = acodec,
                                 tbr = tbr,
@@ -837,7 +999,7 @@ class YtDlpExtractor(private val appContext: Context) {
                     return
                 }
                 if (isDash && !hasVideo && !isHls) return
-                if (!seenUrls.add(url)) return
+                if (!seenUrls.add(safeUrl)) return
 
                 val fmt = when {
                     isHls -> "HLS"
@@ -846,12 +1008,18 @@ class YtDlpExtractor(private val appContext: Context) {
                     cleanExt == "mkv" -> "MKV"
                     else -> "MP4"
                 }
+                val resolvedProtocol = protocol.trim().ifBlank {
+                    runCatching { URI(safeUrl).scheme?.lowercase(Locale.US) }.getOrNull()
+                        .takeUnless { it.isNullOrBlank() }
+                        ?: if (isHls) "m3u8_native" else "https"
+                }
 
                 pendingVideos.add(
                     PendingVideo(
                         id = id,
-                        url = url,
+                        url = safeUrl,
                         cleanExt = cleanExt,
+                        protocol = resolvedProtocol,
                         fmt = fmt,
                         isHls = isHls,
                         height = height,
@@ -913,14 +1081,16 @@ class YtDlpExtractor(private val appContext: Context) {
             if (formatsArr != null) {
                 for (i in 0 until formatsArr.length()) {
                     val f = formatsArr.optJSONObject(i) ?: continue
-                    val fid = f.optNonNullString("format_id", "#$i")
-                    val ext = f.optNonNullString("ext", "mp4")
+                    val fid = f.optNonNullString("format_id").ifBlank { "format-${i + 1}" }
                     val proto = f.optNonNullString("protocol", "")
+                    val ext = f.optNonNullString("ext").ifBlank {
+                        if (proto.contains("m3u8", true)) "m3u8" else "mp4"
+                    }
                     val vc = f.optNonNullString("vcodec", "")
                     val ac = f.optNonNullString("acodec", "")
                     val h = f.optInt("height", 0)
-                    val fps = f.optDouble("fps", 0.0).takeUnless { it.isNaN() } ?: 0.0
-                    val tbr = f.optDouble("tbr", 0.0).takeUnless { it.isNaN() } ?: 0.0
+                    val fps = f.optDouble("fps", 0.0).takeIf { it.isFinite() } ?: 0.0
+                    val tbr = f.optDouble("tbr", 0.0).takeIf { it.isFinite() } ?: 0.0
                     rawFormatSummaries.add("$fid:$ext:$proto:${vc.take(8)}:${ac.take(8)}:${h}p")
                     inspectFormat(
                         id = fid,
@@ -987,7 +1157,7 @@ class YtDlpExtractor(private val appContext: Context) {
                 val score = when {
                     isSelfMuxed && !pv.isHls && pv.fmt == "MP4" && effectiveHeight >= 720 ->
                         320_000 + autoHeightScore * 100 + codecBonus + fpsBonus + brBonus
-                    pv.isHls && effectiveHeight >= 720 ->
+                    pv.isHls && hasEffectiveAudio && effectiveHeight >= 720 ->
                         280_000 + autoHeightScore * 100 + codecBonus + fpsBonus + brBonus
                     pairedAudio != null && pv.fmt == "MP4" && effectiveHeight >= 720 ->
                         240_000 + autoHeightScore * 100 + codecBonus + fpsBonus + brBonus
@@ -995,7 +1165,7 @@ class YtDlpExtractor(private val appContext: Context) {
                         220_000 + autoHeightScore * 100 + codecBonus + fpsBonus + brBonus
                     isSelfMuxed && !pv.isHls && pv.fmt == "MP4" ->
                         160_000 + autoHeightScore * 100 + codecBonus
-                    pv.isHls ->
+                    pv.isHls && hasEffectiveAudio ->
                         140_000 + autoHeightScore * 100 + codecBonus
                     pairedAudio != null ->
                         100_000 + autoHeightScore * 100 + codecBonus
@@ -1021,8 +1191,14 @@ class YtDlpExtractor(private val appContext: Context) {
                     url = pv.url,
                     label = label,
                     format = pv.fmt,
+                    ext = pv.cleanExt,
+                    protocol = pv.protocol,
                     isHls = pv.isHls,
                     height = pv.height,
+                    vcodec = pv.vcodec.ifBlank { "none" },
+                    acodec = pv.acodec.ifBlank { "none" },
+                    fps = pv.fps.takeIf { it > 0.0 },
+                    tbr = pv.tbr.takeIf { it > 0.0 },
                     referer = ref,
                     userAgent = ua,
                     httpHeaders = finalHeaders,
@@ -1116,26 +1292,27 @@ class YtDlpExtractor(private val appContext: Context) {
             DiagnosticLogger.logApp(
                 "INFO",
                 "YTDLP",
-                "[$attemptLabel] exit=$exitCode (${execMs}ms) stderr: ${interesting.joinToString(" | ").take(750)}",
+                "[$attemptLabel] exit=$exitCode (${execMs}ms) stderr: ${redactSensitiveForLog(interesting.joinToString(" | ")).take(750)}",
             )
         } else {
             DiagnosticLogger.logApp(
                 "INFO",
                 "YTDLP",
-                "[$attemptLabel] exit=$exitCode (${execMs}ms) stderrTail=${err.trim().takeLast(300)}",
+                "[$attemptLabel] exit=$exitCode (${execMs}ms) stderrTail=${redactSensitiveForLog(err.trim()).takeLast(300)}",
             )
         }
     }
 
     private fun extractInterestingStderr(err: String): String? {
-        return err.lineSequence()
+        val line = err.lineSequence()
             .map { it.trim() }
             .lastOrNull { it.contains("ERROR:", true) || it.contains("WARNING:", true) }
             ?: err.lineSequence().lastOrNull { it.isNotBlank() }?.trim()
+        return line?.let { redactSensitiveForLog(it) }
     }
 
     private fun cleanErrorMessage(raw: String): String {
-        val cleaned = raw
+        val cleaned = redactSensitiveForLog(raw)
             .replace("ERROR:", "", ignoreCase = true)
             .replace(Regex("\\s+"), " ")
             .trim()

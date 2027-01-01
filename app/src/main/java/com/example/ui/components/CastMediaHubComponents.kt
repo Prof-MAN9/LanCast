@@ -322,7 +322,7 @@ fun CloudPresentationsCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Drive and OneDrive files open through Android's built-in storage provider with no extra login required. Share links must allow viewing on the receiver screen.",
+            text = "Set Google Slides or PowerPoint sharing to 'Anyone with the link' — no Google or Microsoft account login required.",
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant.copy(alpha = 0.85f),
             fontSize = 11.sp,

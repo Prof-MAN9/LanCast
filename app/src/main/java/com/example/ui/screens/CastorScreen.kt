@@ -98,7 +98,6 @@ import com.example.ui.components.CloudPresentationsCard
 import com.example.ui.components.EmbeddedCastPlayerCard
 import com.example.ui.components.LocalFilesPickerCard
 import com.example.ui.components.PlaybackExtrasStrip
-import com.example.slides.CloudDeckItem
 import com.example.slides.CloudSlidesUiState
 import com.example.slides.PresentationControlMode
 import com.example.ui.components.CloudSlidesProvidersCard
@@ -168,15 +167,8 @@ fun CastorScreen(
     onToggleLoop: () -> Unit,
     onRetryCookieless: (String) -> Unit = {},
     cloudSlidesState: CloudSlidesUiState = CloudSlidesUiState(),
-    onLaunchOneDriveIntent: () -> Result<Intent> = { Result.failure(IllegalStateException("Unavailable")) },
-    onCancelOneDriveAuth: () -> Unit = {},
-    onRefreshOneDriveDecks: () -> Unit = {},
-    onDisconnectOneDrive: () -> Unit = {},
-    onLaunchGoogleSlidesIntent: () -> Result<Intent> = { Result.failure(IllegalStateException("Unavailable")) },
-    onCancelGoogleSlidesAuth: () -> Unit = {},
-    onRefreshGoogleSlidesDecks: () -> Unit = {},
-    onDisconnectGoogleSlides: () -> Unit = {},
-    onPresentCloudDeck: (CloudDeckItem) -> Unit = {},
+    onLoadSharedLink: (url: String, title: String) -> Unit = { _, _ -> },
+    onClearSharedLinkError: () -> Unit = {},
     onPresentLocalPdf: (Uri) -> Unit = {},
     onPresenterPrev: () -> Unit = {},
     onPresenterNext: () -> Unit = {},
@@ -335,43 +327,8 @@ fun CastorScreen(
             item {
                 CloudSlidesProvidersCard(
                     state = cloudSlidesState,
-                    onConnectOneDrive = {
-                        onLaunchOneDriveIntent()
-                            .onSuccess { intent ->
-                                runCatching { context.startActivity(intent) }
-                                    .onFailure {
-                                        onCancelOneDriveAuth()
-                                        onMessage("No browser available for Microsoft sign-in.")
-                                    }
-                            }
-                            .onFailure { err ->
-                                onMessage(err.localizedMessage ?: "OneDrive OAuth unavailable.")
-                            }
-                    },
-                    onRefreshOneDrive = onRefreshOneDriveDecks,
-                    onDisconnectOneDrive = {
-                        onDisconnectOneDrive()
-                        onMessage("Disconnected OneDrive.")
-                    },
-                    onConnectGoogleSlides = {
-                        onLaunchGoogleSlidesIntent()
-                            .onSuccess { intent ->
-                                runCatching { context.startActivity(intent) }
-                                    .onFailure {
-                                        onCancelGoogleSlidesAuth()
-                                        onMessage("No browser available for Google sign-in.")
-                                    }
-                            }
-                            .onFailure { err ->
-                                onMessage(err.localizedMessage ?: "Google Slides OAuth unavailable.")
-                            }
-                    },
-                    onRefreshGoogleSlides = onRefreshGoogleSlidesDecks,
-                    onDisconnectGoogleSlides = {
-                        onDisconnectGoogleSlides()
-                        onMessage("Disconnected Google Slides.")
-                    },
-                    onPresentDeck = onPresentCloudDeck,
+                    onLoadSharedLink = onLoadSharedLink,
+                    onClearError = onClearSharedLinkError,
                     onPresentLocalPdf = { presentPdfPicker.launch(arrayOf("application/pdf")) },
                     onMessage = onMessage,
                 )
@@ -404,17 +361,6 @@ fun CastorScreen(
                         onUpdateBoardDraft(state.boardDraft.withEmbedPresentation(embedUrl, label))
                         onSelectSourceTab(CastSourceTab.TEXT_BOARD)
                     },
-                )
-            }
-            item {
-                com.example.ui.components.SlideSyncCard(
-                    onCastDeckToBoard = { embedUrl, label ->
-                        onUpdateBoardDraft(state.boardDraft.withEmbedPresentation(embedUrl, label))
-                        onSelectSourceTab(CastSourceTab.TEXT_BOARD)
-                    },
-                    onOpenOneDrivePicker = { docPicker.launch(cloudPresentationMimeTypes) },
-                    onOpenGoogleDrivePicker = { docPicker.launch(cloudPresentationMimeTypes) },
-                    onMessage = onMessage,
                 )
             }
         } else if (state.castSourceTab == CastSourceTab.TEXT_BOARD) {

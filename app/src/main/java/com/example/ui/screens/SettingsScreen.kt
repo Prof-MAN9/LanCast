@@ -112,7 +112,6 @@ fun SettingsScreen(
     onToggleYtDlpAutoUpdate: () -> Unit,
     onUpdateYtDlpNow: () -> Unit,
     onMessage: (String) -> Unit,
-    onOpenSlidesLibrary: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -190,13 +189,6 @@ fun SettingsScreen(
                     testTag = "settings_keep_awake_switch",
                 )
             }
-        }
-        // 1b. Cloud Slide Sync (Google Slides & OneDrive PowerPoint)
-        item {
-            com.example.ui.components.AccountSyncSettingsCard(
-                onOpenSlidesLibrary = onOpenSlidesLibrary,
-                onMessage = onMessage,
-            )
         }
         // 2. Optional Custom Access PIN
         item {

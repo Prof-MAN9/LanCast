@@ -85,7 +85,6 @@ import com.example.ui.screens.CastorScreen
 import com.example.ui.screens.ScreenStreamScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.slides.ActivePresentationState
-import com.example.slides.OAuthCallbackBus
 import com.example.slides.PresentationControlMode
 import com.example.slides.PresentationScreenState
 import com.example.ui.theme.LanCastTheme
@@ -130,14 +129,6 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
         if (incoming == null) return
-        if (incoming.action == Intent.ACTION_VIEW) {
-            val data = incoming.data
-            if (OAuthCallbackBus.isValidOAuthRedirect(data) && data != null) {
-                OAuthCallbackBus.deliver(data)
-                incoming.data = null
-            }
-            return
-        }
         if (incoming.action != Intent.ACTION_SEND) return
         if (incoming.type?.startsWith("text/") != true) return
         val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT) ?: return
@@ -569,21 +560,16 @@ private fun ActiveModeContent(
                 onSelectPlaybackSpeed = { viewModel.setCastPlaybackSpeed(it) },
                 onToggleLoop = { viewModel.toggleCastLoop() },
                 cloudSlidesState = cloudSlidesState,
-                onLaunchOneDriveIntent = { cloudSlidesViewModel.buildOneDriveSignInIntent() },
-                onCancelOneDriveAuth = { cloudSlidesViewModel.cancelOneDriveAuthPending() },
-                onRefreshOneDriveDecks = { cloudSlidesViewModel.refreshOneDriveDecks() },
-                onDisconnectOneDrive = { cloudSlidesViewModel.disconnectOneDrive() },
-                onLaunchGoogleSlidesIntent = { cloudSlidesViewModel.buildGoogleSignInIntent() },
-                onCancelGoogleSlidesAuth = { cloudSlidesViewModel.cancelGoogleAuthPending() },
-                onRefreshGoogleSlidesDecks = { cloudSlidesViewModel.refreshGoogleDecks() },
-                onDisconnectGoogleSlides = { cloudSlidesViewModel.disconnectGoogle() },
-                onPresentCloudDeck = { deck ->
-                    cloudSlidesViewModel.startCloudDeckPresentation(
-                        deck = deck,
+                onLoadSharedLink = { url, title ->
+                    cloudSlidesViewModel.startSharedLinkPresentation(
+                        rawUrl = url,
+                        customTitle = title,
+                        onNotice = { viewModel.showMessage(it) },
                         onError = { viewModel.showMessage(it) },
                         onBroadcastReady = broadcastPresentation,
                     )
                 },
+                onClearSharedLinkError = { cloudSlidesViewModel.clearSharedLinkError() },
                 onPresentLocalPdf = { uri ->
                     cloudSlidesViewModel.startLocalPdfPresentation(
                         uri = uri,
@@ -641,10 +627,6 @@ private fun ActiveModeContent(
                 onToggleYtDlpAutoUpdate = { viewModel.toggleYtDlpAutoUpdate() },
                 onUpdateYtDlpNow = { viewModel.checkYtDlpUpdateNow() },
                 onMessage = { viewModel.showMessage(it) },
-                onOpenSlidesLibrary = {
-                    viewModel.setCastSourceTab(com.example.model.CastSourceTab.FILES)
-                    viewModel.setMode(AppMode.CASTOR)
-                },
             )
         }
     }

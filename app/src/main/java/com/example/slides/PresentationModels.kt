@@ -6,9 +6,9 @@ enum class RemoteDeckProvider(
     val label: String,
     val shortLabel: String,
 ) {
-    ONEDRIVE_POWERPOINT("OneDrive PowerPoint", "OneDrive"),
+    ONEDRIVE_POWERPOINT("PowerPoint / OneDrive", "PowerPoint"),
     GOOGLE_SLIDES("Google Slides", "Slides"),
-    LOCAL_PDF("Local PDF", "PDF"),
+    LOCAL_PDF("PDF Deck", "PDF"),
     ;
 
     companion object {
@@ -27,13 +27,6 @@ enum class PresentationScreenState {
     BLACKOUT,
     WHITE_SCREEN,
 }
-
-data class CloudAccountInfo(
-    val provider: RemoteDeckProvider,
-    val displayName: String,
-    val email: String,
-    val isConnected: Boolean,
-)
 
 data class CloudDeckItem(
     val id: String,
@@ -134,17 +127,8 @@ data class ActivePresentationState(
 }
 
 data class CloudSlidesUiState(
-    val oneDriveConfigured: Boolean = false,
-    val googleSlidesConfigured: Boolean = false,
-    val oneDriveAccount: CloudAccountInfo? = null,
-    val googleAccount: CloudAccountInfo? = null,
-    val oneDriveDecks: List<CloudDeckItem> = emptyList(),
-    val googleDecks: List<CloudDeckItem> = emptyList(),
-    val isSyncingOneDrive: Boolean = false,
-    val isSyncingGoogle: Boolean = false,
-    val isAuthenticatingOneDrive: Boolean = false,
-    val isAuthenticatingGoogle: Boolean = false,
-    val oneDriveError: String? = null,
-    val googleError: String? = null,
+    val isLoadingSharedLink: Boolean = false,
+    val sharedLinkError: String? = null,
+    val recentSharedDecks: List<CloudDeckItem> = emptyList(),
     val presentation: ActivePresentationState = ActivePresentationState(),
 )

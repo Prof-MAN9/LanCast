@@ -1,7 +1,6 @@
 package com.example.viewmodel
 
 import android.app.Application
-import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -9,13 +8,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.slides.ActivePresentationState
 import com.example.slides.CloudDeckItem
 import com.example.slides.CloudSlidesUiState
-import com.example.slides.GoogleSlidesClient
-import com.example.slides.OAuthCallbackBus
-import com.example.slides.OAuthPkceManager
-import com.example.slides.OneDrivePowerPointClient
 import com.example.slides.PresentationControlMode
 import com.example.slides.PresentationScreenState
 import com.example.slides.RemoteDeckProvider
+import com.example.slides.SharedPresentationLinkClient
+import com.example.slides.SharedPresentationLoadResult
 import com.example.slides.SlidePdfRenderer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -28,241 +25,146 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * Coordinates real Microsoft OneDrive (PowerPoint) and Google Slides OAuth 2.0 (PKCE)
- * syncing, local PDF deck rendering, and live remote presentation control.
+ * Coordinates zero-account presentation loading from publicly shared
+ * ("Anyone with the link") Google Slides, PowerPoint/OneDrive, and PDF links,
+ * plus local PDF decks and live phone presenter remote control.
  */
 class CloudSlidesViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val oauthManager = OAuthPkceManager(application)
-    val oneDriveClient = OneDrivePowerPointClient(application, oauthManager)
-    val googleSlidesClient = GoogleSlidesClient(application, oauthManager)
+    private val sharedLinkClient = SharedPresentationLinkClient()
 
-    private val _uiState = MutableStateFlow(
-        CloudSlidesUiState(
-            oneDriveConfigured = oneDriveClient.isConfigured,
-            googleSlidesConfigured = googleSlidesClient.isConfigured,
-            oneDriveAccount = oneDriveClient.savedAccount(),
-            googleAccount = googleSlidesClient.savedAccount(),
-        ),
-    )
+    private val _uiState = MutableStateFlow(CloudSlidesUiState())
     val uiState: StateFlow<CloudSlidesUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
     private var autoAdvanceJob: Job? = null
 
-    init {
-        viewModelScope.launch {
-            OAuthCallbackBus.callbacks.collect { uri ->
-                when (uri.path) {
-                    "/onedrive" -> completeOneDriveOAuth(uri)
-                    "/google" -> completeGoogleOAuth(uri)
-                }
-            }
-        }
-        // Silently refresh deck lists if tokens are already stored locally.
-        if (_uiState.value.oneDriveAccount != null && oneDriveClient.isConfigured) {
-            refreshOneDriveDecks()
-        }
-        if (_uiState.value.googleAccount != null && googleSlidesClient.isConfigured) {
-            refreshGoogleDecks()
-        }
+    fun clearSharedLinkError() {
+        _uiState.update { it.copy(sharedLinkError = null) }
     }
 
-    fun buildOneDriveSignInIntent(): Result<Intent> {
-        _uiState.update { it.copy(oneDriveError = null, isAuthenticatingOneDrive = true) }
-        return oneDriveClient.startSignInIntent().onFailure { err ->
-            _uiState.update {
-                it.copy(isAuthenticatingOneDrive = false, oneDriveError = err.localizedMessage)
-            }
-        }
-    }
-
-    fun buildGoogleSignInIntent(): Result<Intent> {
-        _uiState.update { it.copy(googleError = null, isAuthenticatingGoogle = true) }
-        return googleSlidesClient.startSignInIntent().onFailure { err ->
-            _uiState.update {
-                it.copy(isAuthenticatingGoogle = false, googleError = err.localizedMessage)
-            }
-        }
-    }
-
-    fun cancelOneDriveAuthPending() {
-        _uiState.update { it.copy(isAuthenticatingOneDrive = false) }
-    }
-
-    fun cancelGoogleAuthPending() {
-        _uiState.update { it.copy(isAuthenticatingGoogle = false) }
-    }
-
-    private fun completeOneDriveOAuth(uri: Uri) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isAuthenticatingOneDrive = true, oneDriveError = null) }
-            val result = oneDriveClient.handleRedirect(uri)
-            result.onSuccess { account ->
-                _uiState.update {
-                    it.copy(
-                        oneDriveAccount = account,
-                        isAuthenticatingOneDrive = false,
-                        oneDriveError = null,
-                    )
-                }
-                refreshOneDriveDecks()
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isAuthenticatingOneDrive = false,
-                        oneDriveError = err.localizedMessage ?: "OneDrive sign-in failed.",
-                    )
-                }
-            }
-        }
-    }
-
-    private fun completeGoogleOAuth(uri: Uri) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isAuthenticatingGoogle = true, googleError = null) }
-            val result = googleSlidesClient.handleRedirect(uri)
-            result.onSuccess { account ->
-                _uiState.update {
-                    it.copy(
-                        googleAccount = account,
-                        isAuthenticatingGoogle = false,
-                        googleError = null,
-                    )
-                }
-                refreshGoogleDecks()
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isAuthenticatingGoogle = false,
-                        googleError = err.localizedMessage ?: "Google Slides sign-in failed.",
-                    )
-                }
-            }
-        }
-    }
-
-    fun disconnectOneDrive() {
-        oneDriveClient.disconnect()
-        _uiState.update {
-            it.copy(
-                oneDriveAccount = null,
-                oneDriveDecks = emptyList(),
-                oneDriveError = null,
-                isAuthenticatingOneDrive = false,
-                isSyncingOneDrive = false,
-            )
-        }
-    }
-
-    fun disconnectGoogle() {
-        googleSlidesClient.disconnect()
-        _uiState.update {
-            it.copy(
-                googleAccount = null,
-                googleDecks = emptyList(),
-                googleError = null,
-                isAuthenticatingGoogle = false,
-                isSyncingGoogle = false,
-            )
-        }
-    }
-
-    fun refreshOneDriveDecks() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSyncingOneDrive = true, oneDriveError = null) }
-            oneDriveClient.listPresentations()
-                .onSuccess { decks ->
-                    _uiState.update {
-                        it.copy(oneDriveDecks = decks, isSyncingOneDrive = false, oneDriveError = null)
-                    }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSyncingOneDrive = false,
-                            oneDriveError = err.localizedMessage ?: "Failed to sync OneDrive decks.",
-                        )
-                    }
-                }
-        }
-    }
-
-    fun refreshGoogleDecks() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSyncingGoogle = true, googleError = null) }
-            googleSlidesClient.listPresentations()
-                .onSuccess { decks ->
-                    _uiState.update {
-                        it.copy(googleDecks = decks, isSyncingGoogle = false, googleError = null)
-                    }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSyncingGoogle = false,
-                            googleError = err.localizedMessage ?: "Failed to sync Google Slides decks.",
-                        )
-                    }
-                }
-        }
-    }
-
-    fun startCloudDeckPresentation(
-        deck: CloudDeckItem,
+    fun startSharedLinkPresentation(
+        rawUrl: String,
+        customTitle: String = "",
+        onNotice: (String) -> Unit = {},
         onError: (String) -> Unit,
         onBroadcastReady: (ActivePresentationState) -> Unit,
     ) {
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
+                    isLoadingSharedLink = true,
+                    sharedLinkError = null,
                     presentation = ActivePresentationState(
                         isActive = true,
                         isPreparing = true,
-                        preparingMessage = "Preparing ${deck.title}…",
-                        deckId = deck.id,
-                        deckKey = deck.safeCacheKey,
-                        title = deck.title,
-                        provider = deck.provider,
-                        embedBaseUrl = deck.embedUrl,
-                        webUrl = deck.webUrl,
+                        preparingMessage = "Loading shared slides…",
+                        title = customTitle.trim().ifBlank { "Shared Presentation" },
                     ),
                 )
             }
-            val progressCb: (String) -> Unit = { msg ->
-                _uiState.update { s ->
-                    s.copy(presentation = s.presentation.copy(preparingMessage = msg))
+            val result = sharedLinkClient.loadPresentation(
+                context = getApplication(),
+                rawUrl = rawUrl,
+                customTitle = customTitle,
+                onProgress = { msg ->
+                    _uiState.update { s ->
+                        s.copy(presentation = s.presentation.copy(preparingMessage = msg))
+                    }
+                },
+            )
+            result.onSuccess { loaded ->
+                when (loaded) {
+                    is SharedPresentationLoadResult.RenderedSlides -> {
+                        val r = loaded.resolved
+                        recordRecentDeck(
+                            CloudDeckItem(
+                                id = r.deckKey,
+                                provider = r.provider,
+                                title = r.title,
+                                webUrl = r.normalizedUrl,
+                                embedUrl = r.embedUrl,
+                                slideCountHint = loaded.slides.size,
+                            ),
+                        )
+                        val ready = ActivePresentationState(
+                            isActive = true,
+                            isPreparing = false,
+                            deckId = r.deckKey,
+                            deckKey = r.deckKey,
+                            title = r.title,
+                            provider = r.provider,
+                            slides = loaded.slides,
+                            currentIndex = 0,
+                            screenState = PresentationScreenState.SLIDE,
+                            controlMode = PresentationControlMode.SLIDE_IMAGES,
+                            embedBaseUrl = r.embedUrl,
+                            webUrl = r.normalizedUrl,
+                            timerRunning = true,
+                            elapsedSeconds = 0,
+                            revision = System.currentTimeMillis(),
+                        )
+                        _uiState.update {
+                            it.copy(
+                                isLoadingSharedLink = false,
+                                sharedLinkError = null,
+                                presentation = ready,
+                            )
+                        }
+                        restartPresenterTimer()
+                        onBroadcastReady(ready)
+                    }
+                    is SharedPresentationLoadResult.LiveEmbedFallback -> {
+                        val r = loaded.resolved
+                        recordRecentDeck(
+                            CloudDeckItem(
+                                id = r.deckKey,
+                                provider = r.provider,
+                                title = r.title,
+                                webUrl = r.normalizedUrl,
+                                embedUrl = r.embedUrl,
+                            ),
+                        )
+                        val ready = ActivePresentationState(
+                            isActive = true,
+                            isPreparing = false,
+                            deckId = r.deckKey,
+                            deckKey = r.deckKey,
+                            title = r.title,
+                            provider = r.provider,
+                            slides = emptyList(),
+                            currentIndex = 0,
+                            screenState = PresentationScreenState.SLIDE,
+                            controlMode = PresentationControlMode.LIVE_EMBED,
+                            embedBaseUrl = r.embedUrl,
+                            webUrl = r.normalizedUrl,
+                            timerRunning = true,
+                            elapsedSeconds = 0,
+                            revision = System.currentTimeMillis(),
+                        )
+                        _uiState.update {
+                            it.copy(
+                                isLoadingSharedLink = false,
+                                sharedLinkError = null,
+                                presentation = ready,
+                            )
+                        }
+                        restartPresenterTimer()
+                        onNotice(loaded.notice)
+                        onBroadcastReady(ready)
+                    }
                 }
-            }
-            val result = when (deck.provider) {
-                RemoteDeckProvider.ONEDRIVE_POWERPOINT -> oneDriveClient.syncDeckSlides(deck, progressCb)
-                RemoteDeckProvider.GOOGLE_SLIDES -> googleSlidesClient.syncDeckSlides(deck, progressCb)
-                RemoteDeckProvider.LOCAL_PDF -> Result.failure(IllegalArgumentException("Use local PDF loader."))
-            }
-            result.onSuccess { slides ->
-                val ready = ActivePresentationState(
-                    isActive = true,
-                    isPreparing = false,
-                    deckId = deck.id,
-                    deckKey = deck.safeCacheKey,
-                    title = deck.title,
-                    provider = deck.provider,
-                    slides = slides,
-                    currentIndex = 0,
-                    screenState = PresentationScreenState.SLIDE,
-                    controlMode = PresentationControlMode.SLIDE_IMAGES,
-                    embedBaseUrl = deck.embedUrl,
-                    webUrl = deck.webUrl,
-                    timerRunning = true,
-                    elapsedSeconds = 0,
-                    revision = System.currentTimeMillis(),
-                )
-                _uiState.update { it.copy(presentation = ready) }
-                restartPresenterTimer()
-                onBroadcastReady(ready)
             }.onFailure { err ->
-                _uiState.update { it.copy(presentation = ActivePresentationState()) }
-                onError(err.localizedMessage ?: "Could not prepare presentation.")
+                val msg = err.localizedMessage
+                    ?: "Could not load slides. Make sure sharing is set to 'Anyone with the link'."
+                _uiState.update {
+                    it.copy(
+                        isLoadingSharedLink = false,
+                        sharedLinkError = msg,
+                        presentation = ActivePresentationState(),
+                    )
+                }
+                onError(msg)
             }
         }
     }
@@ -323,6 +225,13 @@ class CloudSlidesViewModel(application: Application) : AndroidViewModel(applicat
                 _uiState.update { it.copy(presentation = ActivePresentationState()) }
                 onError(err.localizedMessage ?: "Could not open PDF.")
             }
+        }
+    }
+
+    private fun recordRecentDeck(deck: CloudDeckItem) {
+        _uiState.update { s ->
+            val updated = (listOf(deck) + s.recentSharedDecks.filterNot { it.webUrl == deck.webUrl }).take(6)
+            s.copy(recentSharedDecks = updated)
         }
     }
 
@@ -418,8 +327,7 @@ class CloudSlidesViewModel(application: Application) : AndroidViewModel(applicat
         timerJob?.cancel()
         autoAdvanceJob?.cancel()
         val key = _uiState.value.presentation.deckKey
-        val provider = _uiState.value.presentation.provider
-        if (provider == RemoteDeckProvider.LOCAL_PDF && key.isNotBlank()) {
+        if (key.isNotBlank()) {
             SlidePdfRenderer.clearDeckCache(getApplication(), key)
         }
         _uiState.update { it.copy(presentation = ActivePresentationState()) }
