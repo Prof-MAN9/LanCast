@@ -4,12 +4,16 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
+import android.text.format.DateFormat
+import android.util.Base64
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,11 +25,14 @@ import com.example.castor.YouTubeClientHeaders
 import com.example.data.LanCastPreferences
 import com.example.model.AppMode
 import com.example.model.AudioQualityPreset
+import com.example.model.BoardAddonKind
 import com.example.model.BoardBackgroundConfig
 import com.example.model.BoardBackgroundType
 import com.example.model.BoardConfig
 import com.example.model.BoardEmbedHelper
+import com.example.model.BoardLayout
 import com.example.model.BoardPreset
+import com.example.model.BoardSituation
 import com.example.model.BoardTheme
 import com.example.model.BoardTimerMode
 import com.example.model.BroadcastUiState
@@ -57,6 +64,7 @@ import com.example.ui.components.WebViewHarvestPayload
 import com.example.util.DiagnosticLogger
 import com.example.util.NetworkUtils
 import com.example.webrtc.PeerJsSignalingClient
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -72,6 +80,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.webrtc.VideoTrack
@@ -165,11 +174,13 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode
             else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
         } else 1L
+        val is24h = DateFormat.is24HourFormat(appContext)
         _uiState.update {
             it.copy(
                 hasMicPermission = hasMic,
                 appVersionName = versionName,
                 appVersionCode = versionCode,
+                boardDraft = BoardPreset.forSituation(BoardSituation.WELCOME, use24Hour = is24h),
             )
         }
 
@@ -1493,7 +1504,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     extractionStageText = when {
                         skipBrowserCookies -> "Retrying without cookies via yt-dlp…"
                         isDirect -> "Verifying direct stream…"
-                        else -> "Opening locked page & harvesting cookies…"
+                        else -> "Opening desktop page & pressing play…"
                     },
                     extractionIsDirectUrl = isDirect,
                     extractionCompleted = false,
@@ -1506,7 +1517,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             val harvest = if (skipBrowserCookies) {
                 null
             } else {
-                withTimeoutOrNull(7_000L) { harvestDeferred.await() }
+                withTimeoutOrNull(12_000L) { harvestDeferred.await() }
             }
             if (reqSeq != extractRequestSeq) return@launch
 
@@ -2300,18 +2311,71 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val entry = server.localMediaStore.register(uri, CastMediaKind.IMAGE)
             val path = "/api/local/${entry.id}"
+            val dataUri = withContext(Dispatchers.IO) { encodeDownscaledBoardPhotoDataUri(uri) }.orEmpty()
             val current = _uiState.value.boardDraft
+            val nextBgType = if (current.layout == BoardLayout.CUSTOM) {
+                BoardBackgroundType.IMAGE
+            } else {
+                current.background.type
+            }
+            val nextAddon = if (current.layout != BoardLayout.CUSTOM &&
+                current.layout != BoardLayout.WELCOME_SPLIT &&
+                current.addonKind != BoardAddonKind.PHOTO
+            ) {
+                BoardAddonKind.PHOTO
+            } else {
+                current.addonKind
+            }
             val next = current.copy(
+                addonKind = nextAddon,
                 background = current.background.copy(
-                    type = BoardBackgroundType.IMAGE,
+                    type = nextBgType,
                     imageMediaId = entry.id,
                     imagePath = path,
+                    imageDataUri = dataUri,
                 ),
             )
             updateBoardDraft(next)
-            _uiState.update { it.copy(statusMessage = "Loaded local background image.") }
+            _uiState.update { it.copy(statusMessage = "Loaded board photo.") }
         }
     }
+
+    private fun encodeDownscaledBoardPhotoDataUri(uri: Uri): String? = runCatching {
+        val resolver = appContext.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (maxDim / sample > 1280) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        val scale = if (maxOf(decoded.width, decoded.height) > 1280) {
+            1280f / maxOf(decoded.width, decoded.height).toFloat()
+        } else 1f
+        val bmp = if (scale < 0.99f) {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            decoded
+        }
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+        var bytes = baos.toByteArray()
+        if (bytes.size > 250_000) {
+            baos.reset()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 66, baos)
+            bytes = baos.toByteArray()
+        }
+        if (bmp !== decoded) bmp.recycle()
+        decoded.recycle()
+        "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }.getOrNull()
 
     fun resolveLocalBoardImageUrl(path: String): String {
         if (path.isBlank()) return ""
@@ -2492,7 +2556,27 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     val base = maxOf(cfg.timerEndEpochMs, now)
                     cfg.copy(timerEndEpochMs = base + 60_000L, countdownDurationSec = cfg.countdownDurationSec + 60)
                 } else {
-                    cfg.copy(timerPausedRemainingSec = cfg.timerPausedRemainingSec + 60)
+                    val nextRem = cfg.timerPausedRemainingSec + 60
+                    cfg.copy(
+                        timerRunning = true,
+                        timerEndEpochMs = now + nextRem * 1000L,
+                        timerPausedRemainingSec = nextRem,
+                        countdownDurationSec = maxOf(cfg.countdownDurationSec, nextRem),
+                    )
+                }
+            } else cfg
+            "add300" -> if (cfg.timerMode.isCountdownLike) {
+                if (cfg.timerRunning) {
+                    val base = maxOf(cfg.timerEndEpochMs, now)
+                    cfg.copy(timerEndEpochMs = base + 300_000L, countdownDurationSec = cfg.countdownDurationSec + 300)
+                } else {
+                    val nextRem = cfg.timerPausedRemainingSec + 300
+                    cfg.copy(
+                        timerRunning = true,
+                        timerEndEpochMs = now + nextRem * 1000L,
+                        timerPausedRemainingSec = nextRem,
+                        countdownDurationSec = maxOf(cfg.countdownDurationSec, nextRem),
+                    )
                 }
             } else cfg
             "sub60" -> if (cfg.timerMode.isCountdownLike) {
@@ -2501,6 +2585,16 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     cfg.copy(timerPausedRemainingSec = (cfg.timerPausedRemainingSec - 60).coerceAtLeast(0))
                 }
+            } else cfg
+            "start_now" -> if (cfg.timerMode.isCountdownLike) {
+                cfg.copy(
+                    timerRunning = false,
+                    timerEndEpochMs = now,
+                    timerPausedRemainingSec = 0,
+                )
+            } else cfg
+            "serving_inc" -> if (cfg.isNumericServing()) {
+                cfg.withIncrementedServing()
             } else cfg
             "reset" -> cfg.activateTimers(now)
             "toggle" -> when {
@@ -2522,14 +2616,15 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             else -> cfg
         }
         val nextJson = nextCfg.toJsonString()
+        val nextTitle = if (action == "serving_inc") nextCfg.title.ifBlank { pb.activeTitle } else pb.activeTitle
         server.updateCastState(
             active = true,
-            title = pb.activeTitle,
+            title = nextTitle,
             streamUrl = pb.activeStreamUrl,
             status = StreamStatus.CASTING,
             directUrl = pb.directStreamUrl,
             mediaKind = CastMediaKind.TEXT.name,
-            boardTitle = pb.boardTitle,
+            boardTitle = nextTitle,
             boardBody = pb.boardBody,
             boardConfigJson = nextJson,
             loop = pb.loopEnabled,
@@ -2538,11 +2633,23 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { s ->
             val qIdx = s.currentQueueIndex
             val nextQueue = if (qIdx in s.castQueue.indices) {
-                s.castQueue.toMutableList().apply { this[qIdx] = this[qIdx].copy(boardConfigJson = nextJson) }
+                s.castQueue.toMutableList().apply {
+                    this[qIdx] = this[qIdx].copy(title = nextTitle, boardConfigJson = nextJson)
+                }
             } else s.castQueue
+            val nextDraft = if (action == "serving_inc" && s.boardDraft.layout == BoardLayout.NOW_SERVING) {
+                s.boardDraft.withIncrementedServing()
+            } else {
+                s.boardDraft
+            }
             s.copy(
+                boardDraft = nextDraft,
                 castQueue = nextQueue,
-                castPlayback = s.castPlayback.copy(boardConfigJson = nextJson),
+                castPlayback = s.castPlayback.copy(
+                    activeTitle = nextTitle,
+                    boardTitle = nextTitle,
+                    boardConfigJson = nextJson,
+                ),
             )
         }
     }

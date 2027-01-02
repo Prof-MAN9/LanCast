@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -387,6 +389,7 @@ private fun MediaTileButton(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActiveNonVideoCastCard(
     playback: CastPlaybackState,
@@ -473,31 +476,13 @@ fun ActiveNonVideoCastCard(
             }
             if (boardCfg != null && (boardCfg.timerMode.isCountdownLike || boardCfg.timerMode == BoardTimerMode.STOPWATCH)) {
                 Spacer(Modifier.height(10.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    FilledTonalButton(
-                        onClick = { onAdjustBoardTimer("toggle") },
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("board_timer_toggle_button"),
-                    ) {
-                        Text(if (boardCfg.timerRunning) "Pause" else "Resume", maxLines = 1)
-                    }
                     if (boardCfg.timerMode.isCountdownLike) {
-                        OutlinedButton(
-                            onClick = { onAdjustBoardTimer("sub60") },
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("board_timer_sub60_button"),
-                        ) {
-                            Text("-1m", maxLines = 1)
-                        }
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { onAdjustBoardTimer("add60") },
                             contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier
@@ -506,6 +491,33 @@ fun ActiveNonVideoCastCard(
                         ) {
                             Text("+1m", maxLines = 1)
                         }
+                        FilledTonalButton(
+                            onClick = { onAdjustBoardTimer("add300") },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("board_timer_add300_button"),
+                        ) {
+                            Text("+5m", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onAdjustBoardTimer("start_now") },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("board_timer_start_now_button"),
+                        ) {
+                            Text("Start now", maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { onAdjustBoardTimer("toggle") },
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("board_timer_toggle_button"),
+                    ) {
+                        Text(if (boardCfg.timerRunning) "Pause" else "Resume", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onAdjustBoardTimer("reset") },
@@ -516,6 +528,18 @@ fun ActiveNonVideoCastCard(
                     ) {
                         Text("Reset", maxLines = 1)
                     }
+                }
+            }
+            if (boardCfg != null && boardCfg.isNumericServing()) {
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = { onAdjustBoardTimer("serving_inc") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("board_serving_inc_button"),
+                ) {
+                    Text("+1 Next (${boardCfg.title.trim()})", maxLines = 1)
                 }
             }
         }

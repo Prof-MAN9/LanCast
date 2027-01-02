@@ -1,14 +1,20 @@
 package com.example
 
+import com.example.model.BoardAddonKind
 import com.example.model.BoardBgAnimation
 import com.example.model.BoardConfig
 import com.example.model.BoardElement
 import com.example.model.BoardElementKind
 import com.example.model.BoardEmbedHelper
 import com.example.model.BoardFontFamily
+import com.example.model.BoardLayout
 import com.example.model.BoardLoopTextAnimation
 import com.example.model.BoardOpenAnimation
+import com.example.model.BoardOverflowHelper
 import com.example.model.BoardPreset
+import com.example.model.BoardScheduleHelper
+import com.example.model.BoardScheduleState
+import com.example.model.BoardSituation
 import com.example.model.BoardTheme
 import com.example.model.BoardTimerMode
 import com.example.model.BoardWidgetKind
@@ -17,6 +23,7 @@ import com.example.server.BoardReceiverAssets
 import com.example.server.WatchWebAssets
 import com.example.ui.theme.LanCastThemePalette
 import com.example.ui.theme.resolveMaterialYouSecondaryWaveColor
+import java.util.Calendar
 import android.content.Context
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -41,7 +48,7 @@ class BoardStudioTest {
     @Test
     fun builtInShowcasePresets_coverFullPotentialAndAreValid() {
         val presets = BoardPreset.builtInPresets("192.168.1.42", 8080, "123456")
-        assertEquals("Expected exactly 6 curated realistic presets", 6, presets.size)
+        assertEquals("Expected all 9 clean situations", 9, presets.size)
 
         val ids = presets.map { it.id }.toSet()
         assertEquals("Preset IDs must be unique", presets.size, ids.size)
@@ -49,18 +56,23 @@ class BoardStudioTest {
         val hexRegex = Regex("^#[0-9A-Fa-f]{6}$")
         presets.forEach { preset ->
             assertTrue("Preset ${preset.id} must have displayable content", preset.config.hasDisplayableContent())
+            assertTrue("Preset ${preset.id} must use structured layout", preset.config.layout != BoardLayout.CUSTOM)
+            assertEquals("Preset ${preset.id} must not animate background by default", BoardBgAnimation.NONE, preset.config.background.loopAnimation)
             assertTrue("Invalid startHex in ${preset.id}", hexRegex.matches(preset.config.background.startHex))
             assertTrue("Invalid endHex in ${preset.id}", hexRegex.matches(preset.config.background.endHex))
             assertTrue("Invalid accentHex in ${preset.id}", hexRegex.matches(preset.config.theme.accentHex))
+            val copy = listOf(preset.config.title, preset.config.body, preset.config.footer).joinToString(" ")
+            assertFalse("Preset ${preset.id} must not leak IP on TV", copy.contains("192.168.1.42"))
+            assertFalse("Preset ${preset.id} must not leak pairing code on TV", copy.contains("123456"))
+            assertFalse("Preset ${preset.id} must not contain setup instructions", copy.contains("Edit network", ignoreCase = true))
         }
 
-        // Verify realistic variety across lobby, Wi-Fi QR, countdown, agenda, embed deck, and meeting room
-        assertTrue(presets.any { it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.QR_CODE && el.qrSize > 0 } })
-        assertTrue(presets.any { it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.AGENDA } })
-        assertTrue(presets.any { it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.EMBED_LINK } })
-        assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.MOVING_BLURS && it.config.background.glassEnabled })
+        // Verify all key situation capabilities
+        assertTrue(presets.any { it.config.layout == BoardLayout.WIFI_SPLIT && it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.QR_CODE && el.qrSize > 0 } })
+        assertTrue(presets.any { it.config.layout == BoardLayout.SCHEDULE_TWO_LEVEL && it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.AGENDA } })
         assertTrue(presets.any { it.config.timerMode == BoardTimerMode.COUNTDOWN })
         assertTrue(presets.any { it.config.timerMode == BoardTimerMode.COUNTDOWN_TO_TIME })
+        assertTrue(presets.any { it.config.layout == BoardLayout.NOW_SERVING && it.config.isNumericServing() })
     }
 
     @Test
@@ -187,9 +199,9 @@ class BoardStudioTest {
     }
 
     @Test
-    fun builtInPresets_useRichFontsHighContrastAnimationsAndNonOverlappingJoinQr() {
+    fun builtInPresets_useRichFontsStaticDefaultsAndCleanWifiQr() {
         val presets = BoardPreset.builtInPresets("192.168.1.42", 8080, "123456")
-        assertEquals("Expected 6 curated showcase presets", 6, presets.size)
+        assertEquals("Expected 9 curated situations", 9, presets.size)
 
         val usedFonts = presets.flatMap { it.config.elements }.map { it.fontFamily }.toSet()
         assertTrue(
@@ -198,20 +210,19 @@ class BoardStudioTest {
                 listOf(
                     BoardFontFamily.CLASSIC,
                     BoardFontFamily.ROUNDED,
-                    BoardFontFamily.SERIF,
                     BoardFontFamily.DISPLAY,
+                    BoardFontFamily.POSTER,
                     BoardFontFamily.MONO,
                 )
             )
         )
-        assertTrue(presets.any { it.config.background.loopAnimation == BoardBgAnimation.PULSE_WAVE })
 
-        val joinPreset = presets.firstOrNull { it.id == "builtin_wifi" }
-        assertNotNull("Guest Wi-Fi QR preset must exist", joinPreset)
-        val titleEl = joinPreset!!.config.elementById("title")!!
-        val qrEl = joinPreset.config.elements.first { it.widgetKind == BoardWidgetKind.QR_CODE }
-        assertTrue("Guest Wi-Fi title must sit cleanly on left column", titleEl.xPct < 0.45f)
-        assertTrue("Guest Wi-Fi QR widget must sit cleanly on right column", qrEl.xPct > 0.65f)
+        val wifiPreset = presets.firstOrNull { it.id == "builtin_wifi" }
+        assertNotNull("Guest Wi-Fi QR preset must exist", wifiPreset)
+        assertEquals(BoardLayout.WIFI_SPLIT, wifiPreset!!.config.layout)
+        val qrEl = wifiPreset.config.elements.first { it.widgetKind == BoardWidgetKind.QR_CODE }
+        assertTrue("Wi-Fi QR must encode WIFI payload", qrEl.qrPayload.startsWith("WIFI:"))
+        assertEquals("Wi-Fi QR must remain static", BoardLoopTextAnimation.NONE, qrEl.loopTextAnimation)
     }
 
     @Test
@@ -462,5 +473,132 @@ class BoardStudioTest {
         assertTrue("Netlify receiver must render AGENDA", netlifyHtml.contains("wk === 'AGENDA'"))
         assertTrue("Netlify receiver must render INFO_CARD", netlifyHtml.contains("wk === 'INFO_CARD'"))
         assertTrue("Netlify receiver must render PROGRESS", netlifyHtml.contains("wk === 'PROGRESS'"))
+    }
+
+    @Test
+    fun boardCodec_persistsStructuredLayoutFieldsAndLoadsLegacyAsCustom() {
+        val legacyMissingLayout = JSONObject().apply {
+            put("title", "Legacy Sign")
+            put("body", "Kept intact")
+        }
+        val loadedLegacy = BoardConfig.fromJson(legacyMissingLayout)
+        assertEquals("Legacy boards without layout must load as CUSTOM", BoardLayout.CUSTOM, loadedLegacy.layout)
+
+        val structured = BoardPreset.forSituation(BoardSituation.DND, BoardTheme.NEON_ROSE, use24Hour = true)
+            .withAddon(BoardAddonKind.PHOTO)
+            .copy(
+                dndHasEndTime = true,
+                targetTimeHour = 17,
+                targetTimeMinute = 30,
+                embedAsQr = true,
+                background = BoardPreset.forSituation(BoardSituation.DND).background.copy(
+                    imageDataUri = "data:image/jpeg;base64,/9j/4AAQ",
+                ),
+            )
+        val restored = BoardConfig.fromJsonString(structured.toJsonString())
+        assertNotNull(restored)
+        restored!!
+        assertEquals(BoardLayout.DND_MESSAGE, restored.layout)
+        assertEquals(BoardSituation.DND, restored.situation)
+        assertEquals(BoardAddonKind.PHOTO, restored.addonKind)
+        assertTrue(restored.embedAsQr)
+        assertTrue(restored.use24Hour)
+        assertTrue(restored.dndHasEndTime)
+        assertEquals("data:image/jpeg;base64,/9j/4AAQ", restored.background.imageDataUri)
+    }
+
+    @Test
+    fun targetTime_rollsOverTomorrowAndRespects12And24HourFormat() {
+        val nowCal = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 10, 14, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val nowMs = nowCal.timeInMillis
+
+        val earlierToday = BoardConfig(targetTimeHour = 9, targetTimeMinute = 15, use24Hour = false)
+        assertEquals("Tomorrow 9:15 AM", earlierToday.formattedTargetTime(nowMs, use24Hour = false))
+        assertEquals("Tomorrow 09:15", earlierToday.formattedTargetTime(nowMs, use24Hour = true))
+
+        val laterToday = BoardConfig(targetTimeHour = 18, targetTimeMinute = 5, use24Hour = false)
+        assertEquals("6:05 PM", laterToday.formattedTargetTime(nowMs, use24Hour = false))
+        assertEquals("18:05", laterToday.formattedTargetTime(nowMs, use24Hour = true))
+    }
+
+    @Test
+    fun scheduleHelper_evaluatesBeforeActiveAndFinishedFromClock() {
+        val rows = BoardScheduleHelper.parseRows(
+            "09:30 | Arrival & Coffee\n10:00 | Keynote\n11:00 - 12:00 | Q&A",
+        )
+        assertEquals(3, rows.size)
+
+        val before = BoardScheduleHelper.evaluateAtMinutes(rows, 9 * 60)
+        assertEquals(BoardScheduleState.BEFORE_FIRST, before.state)
+        assertEquals("Arrival & Coffee", before.next?.title)
+
+        val duringFirst = BoardScheduleHelper.evaluateAtMinutes(rows, 9 * 60 + 45)
+        assertEquals(BoardScheduleState.ACTIVE, duringFirst.state)
+        assertEquals("Arrival & Coffee", duringFirst.current?.title)
+        assertEquals("Keynote", duringFirst.next?.title)
+
+        val duringLast = BoardScheduleHelper.evaluateAtMinutes(rows, 11 * 60 + 30)
+        assertEquals(BoardScheduleState.ACTIVE, duringLast.state)
+        assertEquals("Q&A", duringLast.current?.title)
+        assertEquals(null, duringLast.next)
+
+        val afterLast = BoardScheduleHelper.evaluateAtMinutes(rows, 12 * 60 + 5)
+        assertEquals(BoardScheduleState.FINISHED, afterLast.state)
+    }
+
+    @Test
+    fun nowServing_andOverflowHelper_behaveAsExpected() {
+        val numeric = BoardPreset.forSituation(BoardSituation.NOW_SERVING)
+        assertTrue(numeric.isNumericServing())
+        assertEquals("43", numeric.withIncrementedServing().title)
+
+        val prefixed = numeric.updateRoleText("title", "A-09") { numeric.elementById("title")!! }
+        assertTrue(prefixed.isNumericServing())
+        assertEquals("A-10", prefixed.withIncrementedServing().title)
+
+        val named = numeric.updateRoleText("title", "Sarah Connor") { numeric.elementById("title")!! }
+        assertFalse(named.isNumericServing())
+
+        val shortOk = BoardOverflowHelper.check(BoardPreset.forSituation(BoardSituation.ANNOUNCEMENT))
+        assertFalse(shortOk.isOverflowing)
+
+        val longText = BoardPreset.forSituation(BoardSituation.ANNOUNCEMENT).updateRoleText(
+            "body",
+            List(180) { "announcement" }.joinToString(" "),
+        ) { numeric.elementById("body")!! }
+        assertTrue(BoardOverflowHelper.check(longText).isOverflowing)
+    }
+
+    @Test
+    fun tvAndNetlifyRenderers_supportStructuredLayoutsAndGoogleFonts() {
+        val script = BoardReceiverAssets.buildBoardScript("identityUrl")
+        listOf(
+            "CENTERED_TIMER",
+            "TIMER_QR",
+            "LARGE_TIME",
+            "WIFI_SPLIT",
+            "SCHEDULE_TWO_LEVEL",
+            "DND_MESSAGE",
+            "NOW_SERVING",
+            "computeBoardCountdownRem",
+            "evaluateBoardSchedule",
+        ).forEach { token ->
+            assertTrue("TV script missing $token", script.contains(token))
+        }
+        assertTrue(BoardReceiverAssets.BOARD_CSS.contains(".b-struct-stage"))
+        assertTrue(BoardReceiverAssets.BOARD_CSS.contains("64px * var(--b-scale)"))
+        assertTrue(BoardReceiverAssets.BOARD_CSS.contains("tabular-nums"))
+
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val netlifyHtml = ctx.assets.open("netlify_receiver.html").bufferedReader().use { it.readText() }
+        assertTrue("Netlify must load Google Fonts", netlifyHtml.contains("fonts.googleapis.com/css2"))
+        listOf("Space+Grotesk", "Plus+Jakarta+Sans", "Playfair+Display", "JetBrains+Mono", "Bebas+Neue").forEach { fam ->
+            assertTrue("Netlify Google Fonts missing $fam", netlifyHtml.contains(fam))
+        }
+        assertTrue("Netlify must include structured stage CSS", netlifyHtml.contains(".b-struct-stage"))
+        assertTrue("Netlify must evaluate schedules", netlifyHtml.contains("evaluateBoardSchedule"))
     }
 }

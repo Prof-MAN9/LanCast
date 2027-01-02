@@ -447,4 +447,20 @@ class WebViewExtractionTest {
             t.interrupt()
         }
     }
+
+    @Test
+    fun `desktop viewport and play script enforces desktop layout, muted video, and safe play selectors`() {
+        val script = WebViewCookieHarvester.DESKTOP_VIEWPORT_AND_PLAY_SCRIPT
+        assertTrue(script.contains("width=1280"))
+        assertTrue(script.contains("v.muted = true"))
+        assertTrue(script.contains("v.play()"))
+        assertTrue(script.contains(".ytp-large-play-button"))
+        assertTrue(script.contains(".vjs-big-play-button"))
+        assertTrue(script.contains("lancastClicked"))
+        assertTrue(script.contains("google play"))
+        assertFalse(
+            "Desktop User-Agent must not contain Mobile token",
+            com.example.castor.YouTubeClientHeaders.CHROME_DESKTOP_UA.contains("Mobile"),
+        )
+    }
 }

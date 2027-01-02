@@ -68,6 +68,168 @@ object WebViewCookieHarvester {
         })();
     """
 
+    /**
+     * Injected into the extraction WebView once the DOM is interactive/finished:
+     * enforces a 1280px desktop layout viewport, mutes all media elements, and presses
+     * visible video player Play controls (plus `video.play()`) so lazy-loaded streams
+     * actually request their manifest/video URLs and playback cookies.
+     */
+    const val DESKTOP_VIEWPORT_AND_PLAY_SCRIPT = """
+        (() => {
+          try {
+            const res = { viewportApplied: false, clickedPlay: false, playedVideo: false, videoCount: 0, hasPlayingSource: false };
+            const applyDesktopViewport = (doc) => {
+              if (!doc) return;
+              const head = doc.head || doc.documentElement;
+              if (!head) return;
+              let vp = doc.querySelector('meta[name="viewport"]');
+              if (!vp) {
+                vp = doc.createElement('meta');
+                vp.setAttribute('name', 'viewport');
+                head.appendChild(vp);
+              }
+              const desired = 'width=1280, initial-scale=0.35';
+              if (vp.getAttribute('content') !== desired) {
+                vp.setAttribute('content', desired);
+              }
+              res.viewportApplied = true;
+            };
+            applyDesktopViewport(document);
+
+            const isBlockedLabel = (el) => {
+              const label = [
+                el.getAttribute && el.getAttribute('aria-label'),
+                el.getAttribute && el.getAttribute('title'),
+                el.id,
+                typeof el.className === 'string' ? el.className : '',
+                (el.textContent || '').trim().slice(0, 48)
+              ].filter(Boolean).join(' ').toLowerCase();
+              if (!label) return false;
+              return /\b(pause|stop|replay|playlist|autoplay|google play|download|install|mute|unmute|volume|fullscreen|next|prev|previous|share|subscribe|like|dislike|settings|captions|theater|miniplayer)\b/.test(label);
+            };
+
+            const isNavAnchor = (el) => {
+              if (!el || !el.tagName || el.tagName.toLowerCase() !== 'a') return false;
+              const href = (el.getAttribute('href') || '').trim().toLowerCase();
+              return Boolean(href && !href.startsWith('#') && !href.startsWith('javascript:'));
+            };
+
+            const triggerClick = (el) => {
+              if (!el || el.dataset && el.dataset.lancastClicked === '1') return false;
+              try {
+                const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                if (rect && (rect.width < 12 || rect.height < 12)) return false;
+                if (el.dataset) el.dataset.lancastClicked = '1';
+                const opts = { bubbles: true, cancelable: true, view: window };
+                ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach((evt) => {
+                  try { el.dispatchEvent(new MouseEvent(evt, opts)); } catch (_) {}
+                });
+                if (typeof el.click === 'function') {
+                  el.click();
+                } else {
+                  el.dispatchEvent(new MouseEvent('click', opts));
+                }
+                return true;
+              } catch (_) {
+                return false;
+              }
+            };
+
+            const triggerInDoc = (doc, depth) => {
+              if (!doc || depth > 1) return;
+              const videos = doc.querySelectorAll('video');
+              res.videoCount += videos.length;
+              videos.forEach((v) => {
+                try {
+                  v.muted = true;
+                  v.volume = 0;
+                  v.playsInline = true;
+                  v.setAttribute('playsinline', '');
+                  v.setAttribute('webkit-playsinline', '');
+                  const hasSrc = Boolean(v.currentSrc || v.src);
+                  if (!v.paused && !v.ended && v.readyState >= 2 && hasSrc) {
+                    res.hasPlayingSource = true;
+                    return;
+                  }
+                  if (typeof v.play === 'function') {
+                    const p = v.play();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                    res.playedVideo = true;
+                  }
+                } catch (_) {}
+              });
+              doc.querySelectorAll('audio').forEach((a) => {
+                try { a.muted = true; a.volume = 0; } catch (_) {}
+              });
+
+              if (res.hasPlayingSource) return;
+
+              const selectors = [
+                '.ytp-large-play-button',
+                '.ytp-play-button[aria-label*="Play" i]',
+                '.vjs-big-play-button',
+                '.vjs-play-control.vjs-paused',
+                '.plyr__control--overlaid',
+                'button[data-plyr="play"]',
+                '.jw-display-icon-container',
+                '.jw-icon-display',
+                '.jw-icon-playback',
+                '.fp-play',
+                '.mejs__overlay-play',
+                '.dplayer-play-icon',
+                '.art-icon-play',
+                'button[aria-label="Play" i]',
+                'button[aria-label*="Play video" i]',
+                '[role="button"][aria-label="Play" i]',
+                '[role="button"][aria-label*="Play video" i]',
+                '[data-testid*="play" i]',
+                '.player .play-btn',
+                '.player .play-button',
+                '#player .play-btn',
+                '#player .play-button',
+                '[class*="video-player" i] button[class*="play" i]',
+                '[id*="player" i] button[class*="play" i]'
+              ];
+
+              for (const sel of selectors) {
+                if (res.clickedPlay) break;
+                let nodes = [];
+                try { nodes = doc.querySelectorAll(sel); } catch (_) { continue; }
+                for (const el of nodes) {
+                  if (isNavAnchor(el) || isBlockedLabel(el)) continue;
+                  const style = doc.defaultView && doc.defaultView.getComputedStyle ? doc.defaultView.getComputedStyle(el) : null;
+                  if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) continue;
+                  if (triggerClick(el)) {
+                    res.clickedPlay = true;
+                    break;
+                  }
+                }
+              }
+
+              if (!res.clickedPlay) {
+                for (const v of videos) {
+                  if (!(v.currentSrc || v.src) && triggerClick(v)) {
+                    res.clickedPlay = true;
+                    break;
+                  }
+                }
+              }
+
+              doc.querySelectorAll('iframe').forEach((frame) => {
+                try {
+                  if (frame.contentDocument) triggerInDoc(frame.contentDocument, depth + 1);
+                } catch (_) {}
+              });
+            };
+
+            triggerInDoc(document, 0);
+            return JSON.stringify(res);
+          } catch (_) {
+            return JSON.stringify({ viewportApplied: false, clickedPlay: false, playedVideo: false, videoCount: 0, hasPlayingSource: false });
+          }
+        })();
+    """
+
     fun loadExtractorScript(context: Context): String {
         return runCatching {
             context.assets.open(SCRIPT_ASSET_NAME).bufferedReader(Charsets.UTF_8).use { it.readText() }

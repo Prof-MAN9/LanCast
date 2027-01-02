@@ -309,6 +309,65 @@ enum class BoardWidgetKind(val label: String) {
     }
 }
 
+enum class BoardLayout(val label: String) {
+    CUSTOM("Custom"),
+    CENTERED_TIMER("Centered Timer"),
+    TIMER_QR("Timer & Q&A"),
+    LARGE_TIME("Return Time"),
+    LEFT_ANNOUNCEMENT("Announcement"),
+    WELCOME_SPLIT("Welcome"),
+    WIFI_SPLIT("Wi-Fi Split"),
+    SCHEDULE_TWO_LEVEL("Schedule"),
+    DND_MESSAGE("Do Not Disturb"),
+    NOW_SERVING("Now Serving"),
+    ;
+
+    companion object {
+        fun fromName(raw: String?): BoardLayout =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: CUSTOM
+    }
+}
+
+enum class BoardSituation(
+    val label: String,
+    val shortHint: String,
+    val defaultLayout: BoardLayout,
+    val presetId: String,
+) {
+    STARTING_SOON("Starting soon", "Countdown to start", BoardLayout.CENTERED_TIMER, "builtin_starting_soon"),
+    QA("Q&A", "Timer then question QR", BoardLayout.TIMER_QR, "builtin_qa"),
+    BREAK("Break", "Back at target time", BoardLayout.LARGE_TIME, "builtin_break"),
+    ANNOUNCEMENT("Announcement", "Big headline & detail", BoardLayout.LEFT_ANNOUNCEMENT, "builtin_announcement"),
+    WELCOME("Welcome", "Greeting + optional photo", BoardLayout.WELCOME_SPLIT, "builtin_welcome"),
+    WIFI("Wi-Fi", "Network & scannable QR", BoardLayout.WIFI_SPLIT, "builtin_wifi"),
+    SCHEDULE("Schedule", "Current & next item", BoardLayout.SCHEDULE_TWO_LEVEL, "builtin_schedule"),
+    DND("Do not disturb", "Status & optional end time", BoardLayout.DND_MESSAGE, "builtin_dnd"),
+    NOW_SERVING("Now serving", "Large number or name", BoardLayout.NOW_SERVING, "builtin_now_serving"),
+    ;
+
+    companion object {
+        fun fromName(raw: String?): BoardSituation =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: WELCOME
+
+        fun fromLayout(layout: BoardLayout): BoardSituation? =
+            entries.firstOrNull { it.defaultLayout == layout }
+    }
+}
+
+enum class BoardAddonKind(val label: String) {
+    NONE("None"),
+    QR_CODE("QR code"),
+    WEB_PAGE("Web page"),
+    PHOTO("Photo"),
+    CLOCK("Clock"),
+    ;
+
+    companion object {
+        fun fromName(raw: String?): BoardAddonKind =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NONE
+    }
+}
+
 data class BoardBackgroundConfig(
     val type: BoardBackgroundType = BoardBackgroundType.RADIAL_GRADIENT,
     val startHex: String = BoardTheme.EMERALD.bgStartHex,
@@ -320,6 +379,7 @@ data class BoardBackgroundConfig(
     val ledGridOpacity: Float = 0.22f,
     val imageMediaId: String? = null,
     val imagePath: String = "",
+    val imageDataUri: String = "",
     val imageScrimOpacity: Float = 0.45f,
     val loopAnimation: BoardBgAnimation = BoardBgAnimation.NONE,
     val motionSpeed: Float = 1.0f,
@@ -518,6 +578,12 @@ object BoardEmbedHelper {
 
 data class BoardConfig(
     val schemaVersion: Int = 2,
+    val layout: BoardLayout = BoardLayout.CUSTOM,
+    val situation: BoardSituation = BoardSituation.WELCOME,
+    val addonKind: BoardAddonKind = BoardAddonKind.NONE,
+    val embedAsQr: Boolean = false,
+    val use24Hour: Boolean = false,
+    val dndHasEndTime: Boolean = false,
     val aspectRatio: BoardAspectRatio = BoardAspectRatio.RATIO_16_9,
     val displayMode: BoardDisplayMode = BoardDisplayMode.FIT,
     val transition: BoardScreenTransition = BoardScreenTransition.FADE,
@@ -528,12 +594,12 @@ data class BoardConfig(
     val elements: List<BoardElement> = defaultElements(
         badge = "",
         title = "Welcome!",
-        body = "Make yourself at home.",
+        body = "Glad you're here",
         footer = "",
         theme = BoardTheme.EMERALD,
         animation = BoardAnimation.FADE_IN,
         alignment = BoardAlignment.CENTER,
-        fontSize = BoardFontSize.STANDARD,
+        fontSize = BoardFontSize.LARGE,
         timerMode = BoardTimerMode.NONE,
     ),
     val selectedElementId: String = "title",
@@ -544,7 +610,7 @@ data class BoardConfig(
     val showProgressBar: Boolean = true,
     val timerWarnings: Boolean = true,
     val allowOvertime: Boolean = false,
-    val timerFinishedText: String = "Time's Up!",
+    val timerFinishedText: String = "Starting now",
     val timerEndEpochMs: Long = 0L,
     val timerStartEpochMs: Long = 0L,
     val timerRunning: Boolean = false,
@@ -663,6 +729,9 @@ data class BoardConfig(
 
     fun matchesPreset(preset: BoardPreset): Boolean {
         val p = preset.config
+        if (layout != BoardLayout.CUSTOM && p.layout != BoardLayout.CUSTOM) {
+            return situation == p.situation && layout == p.layout
+        }
         if (theme != p.theme || timerMode != p.timerMode) return false
         if (background.loopAnimation != p.background.loopAnimation) return false
         if (title != p.title) return false
@@ -673,7 +742,82 @@ data class BoardConfig(
         return true
     }
 
-    fun withAddedQrSplit(qrPayload: String, qrCaption: String = "Scan to Join"): BoardConfig {
+    fun isNumericServing(): Boolean {
+        if (layout != BoardLayout.NOW_SERVING && situation != BoardSituation.NOW_SERVING) return false
+        return BoardServingHelper.canIncrement(title)
+    }
+
+    fun withIncrementedServing(): BoardConfig {
+        val nextTitle = BoardServingHelper.increment(title)
+        return updateRoleText("title", nextTitle) {
+            BoardElement(
+                id = "title",
+                name = "Headline",
+                fontFamily = BoardFontFamily.DISPLAY,
+                fontWeight = BoardFontWeight.BLACK,
+                fontSizeSp = 140f,
+                textColorHex = theme.textHex,
+            )
+        }
+    }
+
+    fun withAddon(kind: BoardAddonKind): BoardConfig {
+        var next = copy(
+            addonKind = kind,
+            showClockCorner = kind == BoardAddonKind.CLOCK,
+        )
+        when (kind) {
+            BoardAddonKind.NONE -> Unit
+            BoardAddonKind.CLOCK -> Unit
+            BoardAddonKind.QR_CODE -> {
+                val hasQr = next.elements.any { it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.QR_CODE }
+                if (!hasQr) {
+                    val qrEl = BoardElement(
+                        id = "qr_${UUID.randomUUID().toString().take(5)}",
+                        kind = BoardElementKind.WIDGET,
+                        widgetKind = BoardWidgetKind.QR_CODE,
+                        name = "QR Code",
+                        xPct = 0.78f,
+                        yPct = 0.50f,
+                        widthPct = 0.28f,
+                        text = "",
+                        textColorHex = theme.textHex,
+                        pillColorHex = "#FFFFFF",
+                        openAnimation = BoardOpenAnimation.FADE_IN,
+                        loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    )
+                    next = next.copy(elements = next.elements + qrEl)
+                }
+            }
+            BoardAddonKind.WEB_PAGE -> {
+                val hasEmbed = next.elements.any { it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.EMBED_LINK }
+                if (!hasEmbed) {
+                    val embedEl = BoardElement(
+                        id = "embed_${UUID.randomUUID().toString().take(5)}",
+                        kind = BoardElementKind.WIDGET,
+                        widgetKind = BoardWidgetKind.EMBED_LINK,
+                        name = "Web Page",
+                        visible = true,
+                        xPct = 0.5f,
+                        yPct = 0.54f,
+                        widthPct = 0.88f,
+                        heightPct = 0.74f,
+                        textColorHex = theme.textHex,
+                        embedUrl = "",
+                        embedLabel = "",
+                        showEmbedChrome = true,
+                        openAnimation = BoardOpenAnimation.FADE_IN,
+                        loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    )
+                    next = next.copy(elements = next.elements + embedEl)
+                }
+            }
+            BoardAddonKind.PHOTO -> Unit
+        }
+        return next
+    }
+
+    fun withAddedQrSplit(qrPayload: String, qrCaption: String = ""): BoardConfig {
         val roleIds = setOf("badge", "title", "body", "footer", "timer")
         val existingQr = elements.firstOrNull { it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.QR_CODE }
         val nextElements = elements.map { el ->
@@ -694,8 +838,9 @@ data class BoardConfig(
                 else -> el
             }
         }
+        val nextAddon = if (layout != BoardLayout.CUSTOM && addonKind == BoardAddonKind.NONE) BoardAddonKind.QR_CODE else addonKind
         return if (existingQr != null) {
-            copy(elements = nextElements, selectedElementId = existingQr.id)
+            copy(elements = nextElements, addonKind = nextAddon, selectedElementId = existingQr.id)
         } else {
             val id = "qr_${UUID.randomUUID().toString().take(5)}"
             val qrEl = BoardElement(
@@ -710,10 +855,10 @@ data class BoardConfig(
                 textColorHex = theme.textHex,
                 pillColorHex = "#FFFFFF",
                 animation = BoardAnimation.FADE_IN,
-                openAnimation = BoardOpenAnimation.ZOOM_IN,
+                openAnimation = BoardOpenAnimation.FADE_IN,
                 loopTextAnimation = BoardLoopTextAnimation.NONE,
             ).withQrPayload(qrPayload)
-            copy(elements = nextElements + qrEl, selectedElementId = id)
+            copy(elements = nextElements + qrEl, addonKind = nextAddon, selectedElementId = id)
         }
     }
 
@@ -723,14 +868,14 @@ data class BoardConfig(
         val provider = BoardEmbedHelper.detectProvider(embedUrl)
         val cleanLabel = label.trim().ifBlank {
             when (provider) {
-                "GOOGLE SLIDES" -> "Google Slides Deck"
+                "GOOGLE SLIDES" -> "Google Slides"
                 "GOOGLE DOCS" -> "Google Doc"
                 "GOOGLE SHEETS" -> "Google Sheet"
-                "ONEDRIVE" -> "OneDrive Presentation"
-                "YOUTUBE" -> "YouTube Video"
-                "VIMEO" -> "Vimeo Video"
-                "FIGMA" -> "Figma Prototype"
-                else -> BoardEmbedHelper.extractDomain(embedUrl).ifBlank { "Live Embed" }
+                "ONEDRIVE" -> "OneDrive Slides"
+                "YOUTUBE" -> "YouTube"
+                "VIMEO" -> "Vimeo"
+                "FIGMA" -> "Figma"
+                else -> BoardEmbedHelper.extractDomain(embedUrl).ifBlank { "Web Page" }
             }
         }
         val existingEmbed = elements.firstOrNull {
@@ -761,11 +906,13 @@ data class BoardConfig(
                 else -> el
             }
         }
+        val nextAddon = if (layout != BoardLayout.CUSTOM) BoardAddonKind.WEB_PAGE else addonKind
         return if (existingEmbed != null) {
             copy(
                 elements = updatedElements,
+                addonKind = nextAddon,
+                embedAsQr = false,
                 timerMode = BoardTimerMode.NONE,
-                showClockCorner = true,
                 selectedElementId = existingEmbed.id,
             )
         } else {
@@ -774,7 +921,7 @@ data class BoardConfig(
                 id = id,
                 kind = BoardElementKind.WIDGET,
                 widgetKind = BoardWidgetKind.EMBED_LINK,
-                name = "Embed Link",
+                name = "Web Page",
                 visible = true,
                 xPct = 0.5f,
                 yPct = 0.55f,
@@ -784,13 +931,14 @@ data class BoardConfig(
                 embedUrl = embedUrl,
                 embedLabel = cleanLabel,
                 showEmbedChrome = true,
-                openAnimation = BoardOpenAnimation.ZOOM_IN,
+                openAnimation = BoardOpenAnimation.FADE_IN,
                 loopTextAnimation = BoardLoopTextAnimation.NONE,
             )
             copy(
                 elements = updatedElements + embedEl,
+                addonKind = nextAddon,
+                embedAsQr = false,
                 timerMode = BoardTimerMode.NONE,
-                showClockCorner = true,
                 selectedElementId = id,
             )
         }
@@ -874,21 +1022,18 @@ data class BoardConfig(
         return cal.timeInMillis
     }
 
-    fun formattedTargetTime(nowMs: Long = System.currentTimeMillis()): String {
+    fun formattedTargetTime(
+        nowMs: Long = System.currentTimeMillis(),
+        use24Hour: Boolean = this.use24Hour,
+    ): String {
         val h24 = targetTimeHour.coerceIn(0, 23)
         val m = targetTimeMinute.coerceIn(0, 59)
-        val amPm = if (h24 < 12) "AM" else "PM"
-        val h12 = when {
-            h24 == 0 -> 12
-            h24 > 12 -> h24 - 12
-            else -> h24
-        }
         val targetMs = computeNextTargetEpochMs(nowMs)
         val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
         val tgtCal = Calendar.getInstance().apply { timeInMillis = targetMs }
         val tomorrow = tgtCal.get(Calendar.DAY_OF_YEAR) != nowCal.get(Calendar.DAY_OF_YEAR) ||
             tgtCal.get(Calendar.YEAR) != nowCal.get(Calendar.YEAR)
-        val timeStr = String.format(Locale.US, "%d:%02d %s", h12, m, amPm)
+        val timeStr = formatClockParts(h24, m, use24Hour)
         return if (tomorrow) "Tomorrow $timeStr" else timeStr
     }
 
@@ -1248,10 +1393,300 @@ data class BoardConfig(
             }
         }
 
+        fun formatClockParts(hour24: Int, minute: Int, use24Hour: Boolean): String {
+            val h24 = hour24.coerceIn(0, 23)
+            val m = minute.coerceIn(0, 59)
+            if (use24Hour) {
+                return String.format(Locale.US, "%02d:%02d", h24, m)
+            }
+            val amPm = if (h24 < 12) "AM" else "PM"
+            val h12 = when {
+                h24 == 0 -> 12
+                h24 > 12 -> h24 - 12
+                else -> h24
+            }
+            return String.format(Locale.US, "%d:%02d %s", h12, m, amPm)
+        }
+
         fun fromJson(obj: org.json.JSONObject?): BoardConfig = BoardCodec.fromJson(obj)
         fun fromJsonString(raw: String): BoardConfig? = BoardCodec.fromJsonString(raw)
     }
 }
+
+data class BoardScheduleRow(
+    val timeText: String,
+    val title: String,
+    val startMinutes: Int? = null,
+    val endMinutes: Int? = null,
+)
+
+enum class BoardScheduleState {
+    EMPTY,
+    BEFORE_FIRST,
+    ACTIVE,
+    FINISHED,
+}
+
+data class BoardScheduleEvaluation(
+    val state: BoardScheduleState,
+    val current: BoardScheduleRow?,
+    val next: BoardScheduleRow?,
+    val allRows: List<BoardScheduleRow>,
+)
+
+object BoardScheduleHelper {
+    private val TIME_RANGE_REGEX = Regex(
+        """^\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?(?:\s*[-–]\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?)?\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun parseMinutes(rawTime: String): Int? {
+        val m = TIME_RANGE_REGEX.matchEntire(rawTime.trim()) ?: return null
+        val hRaw = m.groupValues[1].toIntOrNull() ?: return null
+        val min = (m.groupValues[2].toIntOrNull() ?: 0).coerceIn(0, 59)
+        val amPm = m.groupValues[3].uppercase(Locale.US)
+        val h24 = when {
+            amPm == "AM" -> if (hRaw == 12) 0 else hRaw.coerceIn(0, 11)
+            amPm == "PM" -> if (hRaw == 12) 12 else (hRaw % 12) + 12
+            else -> hRaw.coerceIn(0, 23)
+        }
+        return h24 * 60 + min
+    }
+
+    private fun parseEndMinutes(rawTime: String): Int? {
+        val m = TIME_RANGE_REGEX.matchEntire(rawTime.trim()) ?: return null
+        val endHS = m.groupValues[4]
+        if (endHS.isBlank()) return null
+        val hRaw = endHS.toIntOrNull() ?: return null
+        val min = (m.groupValues[5].toIntOrNull() ?: 0).coerceIn(0, 59)
+        val amPm = m.groupValues[6].uppercase(Locale.US)
+        val h24 = when {
+            amPm == "AM" -> if (hRaw == 12) 0 else hRaw.coerceIn(0, 11)
+            amPm == "PM" -> if (hRaw == 12) 12 else (hRaw % 12) + 12
+            else -> hRaw.coerceIn(0, 23)
+        }
+        return h24 * 60 + min
+    }
+
+    fun parseRows(raw: String): List<BoardScheduleRow> =
+        raw.split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { line ->
+                val idx = line.indexOf('|')
+                val timePart = if (idx >= 0) line.substring(0, idx).trim() else ""
+                val titlePart = if (idx >= 0) line.substring(idx + 1).trim() else line
+                BoardScheduleRow(
+                    timeText = timePart,
+                    title = titlePart,
+                    startMinutes = if (timePart.isNotEmpty()) parseMinutes(timePart) else null,
+                    endMinutes = if (timePart.isNotEmpty()) parseEndMinutes(timePart) else null,
+                )
+            }
+            .filter { it.title.isNotEmpty() || it.timeText.isNotEmpty() }
+
+    fun serializeRows(rows: List<BoardScheduleRow>): String =
+        rows.joinToString("\n") { row ->
+            val t = row.timeText.trim()
+            val title = row.title.trim()
+            if (t.isNotEmpty()) "$t | $title" else title
+        }
+
+    fun evaluate(raw: String, nowMs: Long = System.currentTimeMillis()): BoardScheduleEvaluation {
+        val rows = parseRows(raw)
+        if (rows.isEmpty()) {
+            return BoardScheduleEvaluation(BoardScheduleState.EMPTY, null, null, emptyList())
+        }
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return evaluateAtMinutes(rows, nowMin)
+    }
+
+    fun evaluateAtMinutes(rows: List<BoardScheduleRow>, nowMinutes: Int): BoardScheduleEvaluation {
+        if (rows.isEmpty()) {
+            return BoardScheduleEvaluation(BoardScheduleState.EMPTY, null, null, emptyList())
+        }
+        val timed = rows.filter { it.startMinutes != null }.sortedBy { it.startMinutes!! }
+        if (timed.isEmpty()) {
+            return BoardScheduleEvaluation(
+                state = BoardScheduleState.ACTIVE,
+                current = rows.firstOrNull(),
+                next = rows.getOrNull(1),
+                allRows = rows,
+            )
+        }
+        if (nowMinutes < timed.first().startMinutes!!) {
+            return BoardScheduleEvaluation(
+                state = BoardScheduleState.BEFORE_FIRST,
+                current = null,
+                next = timed.first(),
+                allRows = timed,
+            )
+        }
+        var currentIdx = -1
+        for (i in timed.indices) {
+            if (nowMinutes >= timed[i].startMinutes!!) {
+                currentIdx = i
+            } else {
+                break
+            }
+        }
+        if (currentIdx in 0 until timed.lastIndex) {
+            return BoardScheduleEvaluation(
+                state = BoardScheduleState.ACTIVE,
+                current = timed[currentIdx],
+                next = timed[currentIdx + 1],
+                allRows = timed,
+            )
+        }
+        val last = timed.last()
+        val gaps = timed.zipWithNext { a, b -> (b.startMinutes!! - a.startMinutes!!).coerceAtLeast(15) }
+        val defaultLastDuration = if (gaps.isNotEmpty()) {
+            gaps.sorted()[gaps.size / 2].coerceIn(15, 60)
+        } else {
+            60
+        }
+        val lastEnd = last.endMinutes ?: (last.startMinutes!! + defaultLastDuration)
+        return if (nowMinutes >= lastEnd) {
+            BoardScheduleEvaluation(
+                state = BoardScheduleState.FINISHED,
+                current = null,
+                next = null,
+                allRows = timed,
+            )
+        } else {
+            BoardScheduleEvaluation(
+                state = BoardScheduleState.ACTIVE,
+                current = last,
+                next = null,
+                allRows = timed,
+            )
+        }
+    }
+}
+
+object BoardServingHelper {
+    private val TRAILING_NUM_REGEX = Regex("""^(.*?)(\d+)\s*$""")
+
+    fun canIncrement(value: String): Boolean {
+        val clean = value.trim()
+        return clean.isNotEmpty() && TRAILING_NUM_REGEX.matches(clean)
+    }
+
+    fun increment(value: String): String {
+        val clean = value.trim()
+        val match = TRAILING_NUM_REGEX.matchEntire(clean) ?: return clean
+        val prefix = match.groupValues[1]
+        val digits = match.groupValues[2]
+        val num = digits.toLongOrNull() ?: return clean
+        val nextNum = num + 1L
+        val padded = if (digits.length > 1 && digits.startsWith('0')) {
+            nextNum.toString().padStart(digits.length, '0')
+        } else {
+            nextNum.toString()
+        }
+        return "$prefix$padded"
+    }
+}
+
+data class BoardOverflowWarning(
+    val isOverflowing: Boolean,
+    val message: String = "",
+)
+
+object BoardOverflowHelper {
+    private const val MIN_READABLE_PX = 32f
+    private const val SAFE_MARGIN_PX = 64f
+    private const val REF_WIDTH_PX = 1280f
+
+    fun check(config: BoardConfig): BoardOverflowWarning {
+        if (config.layout == BoardLayout.CUSTOM) return BoardOverflowWarning(false)
+        val stageW = REF_WIDTH_PX
+        val stageH = REF_WIDTH_PX / config.aspectRatio.ratio
+        val hasSplit = config.layout == BoardLayout.WIFI_SPLIT ||
+            config.layout == BoardLayout.TIMER_QR ||
+            config.addonKind == BoardAddonKind.QR_CODE ||
+            config.addonKind == BoardAddonKind.PHOTO ||
+            (config.layout == BoardLayout.WELCOME_SPLIT && config.hasPhoto())
+        val availW = ((stageW - SAFE_MARGIN_PX * 2f) * if (hasSplit) 0.56f else 1.0f).coerceAtLeast(300f)
+        val availH = (stageH - SAFE_MARGIN_PX * 2f).coerceAtLeast(200f)
+
+        val charWidthAtMin = MIN_READABLE_PX * 0.54f
+        val lineHeightAtMin = MIN_READABLE_PX * 1.18f
+        val maxCharsPerLine = (availW / charWidthAtMin).toInt().coerceAtLeast(10)
+        val maxLinesTotal = (availH / lineHeightAtMin).toInt().coerceAtLeast(3)
+
+        val textsToCheck = buildList {
+            when (config.layout) {
+                BoardLayout.SCHEDULE_TWO_LEVEL -> {
+                    val agenda = config.elements.firstOrNull { it.widgetKind == BoardWidgetKind.AGENDA }?.text.orEmpty()
+                    BoardScheduleHelper.parseRows(agenda).forEach { add("${it.timeText} ${it.title}".trim()) }
+                }
+                else -> {
+                    if (config.title.isNotBlank()) add(config.title)
+                    if (config.body.isNotBlank()) add(config.body)
+                }
+            }
+        }
+
+        if (textsToCheck.isEmpty()) return BoardOverflowWarning(false)
+
+        var totalLines = 0
+        for (txt in textsToCheck) {
+            val words = txt.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (words.any { it.length > maxCharsPerLine + 2 }) {
+                return BoardOverflowWarning(
+                    isOverflowing = true,
+                    message = "A word is too long to fit cleanly at readable TV size (32px). Shorten it so nothing clips.",
+                )
+            }
+            val lines = estimateLines(txt, maxCharsPerLine)
+            totalLines += lines
+        }
+
+        val reservedLines = when {
+            config.timerMode != BoardTimerMode.NONE -> 3
+            config.layout == BoardLayout.WIFI_SPLIT -> 2
+            else -> 0
+        }
+        return if (totalLines + reservedLines > maxLinesTotal) {
+            BoardOverflowWarning(
+                isOverflowing = true,
+                message = "Text is too long to fit cleanly on TV at minimum readable size (32px). Shorten it to prevent clipping.",
+            )
+        } else {
+            BoardOverflowWarning(false)
+        }
+    }
+
+    private fun estimateLines(text: String, maxCharsPerLine: Int): Int {
+        var count = 0
+        for (para in text.split('\n')) {
+            val clean = para.trim()
+            if (clean.isEmpty()) {
+                count++
+                continue
+            }
+            var cur = 0
+            var paraLines = 1
+            for (word in clean.split(Regex("\\s+"))) {
+                if (cur == 0) {
+                    cur = word.length
+                } else if (cur + 1 + word.length <= maxCharsPerLine) {
+                    cur += 1 + word.length
+                } else {
+                    paraLines++
+                    cur = word.length
+                }
+            }
+            count += paraLines
+        }
+        return count
+    }
+}
+
+fun BoardConfig.hasPhoto(): Boolean =
+    background.imageDataUri.isNotBlank() || background.imagePath.isNotBlank()
 
 data class BoardPreset(
     val id: String = UUID.randomUUID().toString(),
@@ -1262,207 +1697,267 @@ data class BoardPreset(
     fun toJson() = BoardCodec.presetToJson(this)
 
     companion object {
-        fun builtInPresets(localIp: String, serverPort: Int, syncCode: String): List<BoardPreset> {
-            val nextHour = (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) + 1) % 24
-            val agendaBase = BoardConfig.quick(
-                badge = "SCHEDULE",
-                title = "Today's Agenda",
-                body = "",
-                footer = "Display $syncCode · $localIp:$serverPort",
-                theme = BoardTheme.MIDNIGHT,
-                openAnimation = BoardOpenAnimation.FADE_IN,
-                loopTextAnimation = BoardLoopTextAnimation.NONE,
-                bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                motionSpeed = 0.7f,
-                glassEnabled = true,
-                alignment = BoardAlignment.CENTER,
-                fontSize = BoardFontSize.STANDARD,
-                titleFontFamily = BoardFontFamily.DISPLAY,
-                bodyFontFamily = BoardFontFamily.SANS,
-                showClockCorner = true,
-            ).let { cfg ->
-                val adjusted = cfg.elements.map { el ->
-                    when (el.id) {
-                        "badge" -> el.copy(yPct = 0.11f)
-                        "title" -> el.copy(yPct = 0.21f, fontSizeSp = 46f)
-                        "footer" -> el.copy(yPct = 0.90f, visible = true)
-                        else -> el
-                    }
-                }
-                val agendaWidget = BoardElement(
-                    id = "agenda_main",
-                    kind = BoardElementKind.WIDGET,
-                    widgetKind = BoardWidgetKind.AGENDA,
-                    name = "Agenda",
-                    visible = true,
-                    xPct = 0.5f,
-                    yPct = 0.56f,
-                    widthPct = 0.78f,
-                    heightPct = 0.48f,
-                    text = "10:00 | Welcome & Coffee\n10:15 | Keynote Demo\n11:00 | Open Q&A",
-                    fontFamily = BoardFontFamily.SANS,
-                    fontWeight = BoardFontWeight.SEMIBOLD,
-                    fontSizeSp = 24f,
+        fun forSituation(
+            situation: BoardSituation,
+            theme: BoardTheme = BoardTheme.EMERALD,
+            use24Hour: Boolean = false,
+        ): BoardConfig {
+            val cal = Calendar.getInstance().apply { add(Calendar.MINUTE, 15) }
+            val breakH = cal.get(Calendar.HOUR_OF_DAY)
+            val breakM = cal.get(Calendar.MINUTE)
+            val dndCal = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) }
+            val dndH = dndCal.get(Calendar.HOUR_OF_DAY)
+
+            return when (situation) {
+                BoardSituation.STARTING_SOON -> BoardConfig.quick(
+                    title = "Movie",
+                    body = "",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
+                    titleFontFamily = BoardFontFamily.DISPLAY,
+                    bodyFontFamily = BoardFontFamily.SANS,
+                    timerMode = BoardTimerMode.COUNTDOWN,
+                    countdownDurationSec = 300,
+                    timerFinishedText = "Starting now",
+                    showProgressBar = true,
+                    timerWarnings = true,
+                ).copy(
+                    layout = BoardLayout.CENTERED_TIMER,
+                    situation = BoardSituation.STARTING_SOON,
+                    use24Hour = use24Hour,
+                )
+
+                BoardSituation.QA -> BoardConfig.quick(
+                    title = "Q&A",
+                    body = "",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
+                    titleFontFamily = BoardFontFamily.DISPLAY,
+                    bodyFontFamily = BoardFontFamily.SANS,
+                    timerMode = BoardTimerMode.COUNTDOWN,
+                    countdownDurationSec = 300,
+                    timerFinishedText = "Ask your questions",
+                    showProgressBar = true,
+                    timerWarnings = true,
+                ).copy(
+                    layout = BoardLayout.TIMER_QR,
+                    situation = BoardSituation.QA,
+                    use24Hour = use24Hour,
+                )
+
+                BoardSituation.BREAK -> BoardConfig.quick(
+                    title = "Back at",
+                    body = "",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
+                    titleFontFamily = BoardFontFamily.DISPLAY,
+                    bodyFontFamily = BoardFontFamily.SANS,
+                    timerMode = BoardTimerMode.COUNTDOWN_TO_TIME,
+                    targetTimeHour = breakH,
+                    targetTimeMinute = breakM,
+                    timerFinishedText = "Starting now",
+                    showProgressBar = true,
+                    timerWarnings = false,
+                ).copy(
+                    layout = BoardLayout.LARGE_TIME,
+                    situation = BoardSituation.BREAK,
+                    use24Hour = use24Hour,
+                )
+
+                BoardSituation.ANNOUNCEMENT -> BoardConfig.quick(
+                    title = "Doors are open",
+                    body = "Take any open seat inside",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
                     alignment = BoardAlignment.LEFT,
-                    textColorHex = BoardTheme.MIDNIGHT.textHex,
-                    openAnimation = BoardOpenAnimation.SLIDE_UP,
-                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    titleFontFamily = BoardFontFamily.DISPLAY,
+                    bodyFontFamily = BoardFontFamily.SANS,
+                ).copy(
+                    layout = BoardLayout.LEFT_ANNOUNCEMENT,
+                    situation = BoardSituation.ANNOUNCEMENT,
+                    use24Hour = use24Hour,
                 )
-                cfg.copy(elements = adjusted + agendaWidget)
-            }
 
-            val embedBase = BoardConfig.quick(
-                badge = "PRESENTATION",
-                title = "Live Slides",
-                body = "",
-                footer = "Paste a Google Slides, OneDrive, or YouTube link in Widgets",
-                theme = BoardTheme.EMERALD,
-                openAnimation = BoardOpenAnimation.FADE_IN,
-                loopTextAnimation = BoardLoopTextAnimation.NONE,
-                bgAnimation = BoardBgAnimation.NONE,
-                glassEnabled = true,
-                alignment = BoardAlignment.CENTER,
-                fontSize = BoardFontSize.COMPACT,
-                titleFontFamily = BoardFontFamily.CLASSIC,
-                bodyFontFamily = BoardFontFamily.SANS,
-                showClockCorner = true,
-            ).let { cfg ->
-                val adjusted = cfg.elements.map { el ->
-                    when (el.id) {
-                        "badge" -> el.copy(visible = false)
-                        "title" -> el.copy(yPct = 0.11f, fontSizeSp = 36f)
-                        "footer" -> el.copy(yPct = 0.92f, visible = true, fontSizeSp = 15f)
-                        else -> el
-                    }
-                }
-                val embedWidget = BoardElement(
-                    id = "embed_main",
-                    kind = BoardElementKind.WIDGET,
-                    widgetKind = BoardWidgetKind.EMBED_LINK,
-                    name = "Embed Link",
-                    visible = true,
-                    xPct = 0.5f,
-                    yPct = 0.51f,
-                    widthPct = 0.84f,
-                    heightPct = 0.64f,
-                    textColorHex = BoardTheme.EMERALD.textHex,
-                    embedUrl = "",
-                    embedLabel = "Slides · OneDrive · Web Deck",
-                    showEmbedChrome = true,
-                    openAnimation = BoardOpenAnimation.ZOOM_IN,
+                BoardSituation.WELCOME -> BoardConfig.quick(
+                    title = "Welcome!",
+                    body = "Glad you're here",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
                     loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
+                    alignment = BoardAlignment.CENTER,
+                    titleFontFamily = BoardFontFamily.CLASSIC,
+                    bodyFontFamily = BoardFontFamily.SANS,
+                ).copy(
+                    layout = BoardLayout.WELCOME_SPLIT,
+                    situation = BoardSituation.WELCOME,
+                    use24Hour = use24Hour,
                 )
-                cfg.copy(elements = adjusted + embedWidget)
-            }
 
-            return listOf(
-                BoardPreset(
-                    id = "builtin_welcome",
-                    name = "Lobby Welcome",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "WELCOME",
-                        title = "Welcome!",
-                        body = "Please check in at the front desk.",
-                        footer = "Reception · Floor 2",
-                        theme = BoardTheme.EMERALD,
-                        openAnimation = BoardOpenAnimation.SLIDE_UP,
-                        loopTextAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.PULSE_WAVE,
-                        motionSpeed = 0.85f,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.CLASSIC,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                        showClockCorner = true,
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_wifi",
-                    name = "Guest Wi-Fi",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "GUEST WI-FI",
-                        title = "Connect to Wi-Fi",
-                        body = "Scan the code with your phone camera to join automatically.",
-                        footer = "Edit network name & password in Widgets",
-                        theme = BoardTheme.MIDNIGHT,
+                BoardSituation.WIFI -> BoardConfig.quick(
+                    title = "Guest Wi-Fi",
+                    body = "",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
+                    alignment = BoardAlignment.LEFT,
+                    titleFontFamily = BoardFontFamily.ROUNDED,
+                    bodyFontFamily = BoardFontFamily.MONO,
+                    qrPayload = BoardWifiQr.encodePayload("Guest Wi-Fi", "", BoardWifiQr.Security.OPEN),
+                    qrCaption = "",
+                ).copy(
+                    layout = BoardLayout.WIFI_SPLIT,
+                    situation = BoardSituation.WIFI,
+                    use24Hour = use24Hour,
+                )
+
+                BoardSituation.SCHEDULE -> {
+                    val base = BoardConfig.quick(
+                        title = "Schedule",
+                        body = "",
+                        theme = theme,
                         openAnimation = BoardOpenAnimation.FADE_IN,
                         loopTextAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                        motionSpeed = 0.7f,
-                        glassCard = true,
-                        alignment = BoardAlignment.LEFT,
-                        fontSize = BoardFontSize.STANDARD,
-                        titleFontFamily = BoardFontFamily.ROUNDED,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                        qrPayload = BoardWifiQr.encodePayload("GuestWiFi", "", BoardWifiQr.Security.OPEN),
-                        qrCaption = "Scan for Wi-Fi",
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_break",
-                    name = "Break Countdown",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "INTERMISSION",
-                        title = "Short Break",
-                        body = "We'll resume shortly — grab coffee or stretch.",
-                        theme = BoardTheme.SUNSET,
-                        openAnimation = BoardOpenAnimation.FADE_IN,
-                        loopTextAnimation = BoardLoopTextAnimation.NONE,
-                        bgAnimation = BoardBgAnimation.MOVING_BLURS,
-                        motionSpeed = 0.75f,
-                        fontSize = BoardFontSize.LARGE,
-                        titleFontFamily = BoardFontFamily.SERIF,
-                        bodyFontFamily = BoardFontFamily.SANS,
-                        timerMode = BoardTimerMode.COUNTDOWN,
-                        countdownDurationSec = 300,
-                        showProgressBar = true,
-                        timerWarnings = true,
-                        timerFinishedText = "We're Back!",
-                    ),
-                ),
-                BoardPreset(
-                    id = "builtin_agenda",
-                    name = "Event Agenda",
-                    isBuiltIn = true,
-                    config = agendaBase,
-                ),
-                BoardPreset(
-                    id = "builtin_embed",
-                    name = "Live Presentation",
-                    isBuiltIn = true,
-                    config = embedBase,
-                ),
-                BoardPreset(
-                    id = "builtin_paper",
-                    name = "Meeting Room",
-                    isBuiltIn = true,
-                    config = BoardConfig.quick(
-                        badge = "ROOM A",
-                        title = "Meeting in Progress",
-                        body = "Next open slot begins when the timer ends.",
-                        footer = "Please knock softly",
-                        theme = BoardTheme.MINIMAL_LIGHT,
-                        openAnimation = BoardOpenAnimation.FADE_IN,
-                        loopTextAnimation = BoardLoopTextAnimation.NONE,
-                        bodyLoopAnimation = BoardLoopTextAnimation.NONE,
                         bgAnimation = BoardBgAnimation.NONE,
-                        glassEnabled = true,
-                        fontSize = BoardFontSize.STANDARD,
-                        titleFontFamily = BoardFontFamily.SERIF,
+                        alignment = BoardAlignment.LEFT,
+                        titleFontFamily = BoardFontFamily.DISPLAY,
                         bodyFontFamily = BoardFontFamily.SANS,
-                        timerMode = BoardTimerMode.COUNTDOWN_TO_TIME,
-                        targetTimeHour = nextHour,
-                        targetTimeMinute = 0,
-                        showProgressBar = true,
-                        timerWarnings = true,
-                        timerFinishedText = "Room Available",
-                        showClockCorner = true,
-                    ),
-                ),
-            )
+                    )
+                    val agendaWidget = BoardElement(
+                        id = "agenda_main",
+                        kind = BoardElementKind.WIDGET,
+                        widgetKind = BoardWidgetKind.AGENDA,
+                        name = "Schedule",
+                        visible = true,
+                        xPct = 0.5f,
+                        yPct = 0.56f,
+                        widthPct = 0.84f,
+                        heightPct = 0.54f,
+                        text = "09:30 | Arrival & Coffee\n10:00 | Main Session\n11:00 | Q&A",
+                        fontFamily = BoardFontFamily.SANS,
+                        fontWeight = BoardFontWeight.BOLD,
+                        fontSizeSp = 40f,
+                        alignment = BoardAlignment.LEFT,
+                        textColorHex = theme.textHex,
+                        openAnimation = BoardOpenAnimation.FADE_IN,
+                        loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    )
+                    base.copy(
+                        layout = BoardLayout.SCHEDULE_TWO_LEVEL,
+                        situation = BoardSituation.SCHEDULE,
+                        use24Hour = use24Hour,
+                        elements = base.elements + agendaWidget,
+                    )
+                }
+
+                BoardSituation.DND -> BoardConfig.quick(
+                    title = "Recording",
+                    body = "",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
+                    alignment = BoardAlignment.CENTER,
+                    titleFontFamily = BoardFontFamily.POSTER,
+                    bodyFontFamily = BoardFontFamily.SANS,
+                    targetTimeHour = dndH,
+                    targetTimeMinute = 0,
+                ).copy(
+                    layout = BoardLayout.DND_MESSAGE,
+                    situation = BoardSituation.DND,
+                    dndHasEndTime = false,
+                    use24Hour = use24Hour,
+                )
+
+                BoardSituation.NOW_SERVING -> BoardConfig.quick(
+                    badge = "NOW SERVING",
+                    title = "42",
+                    body = "",
+                    theme = theme,
+                    openAnimation = BoardOpenAnimation.FADE_IN,
+                    loopTextAnimation = BoardLoopTextAnimation.NONE,
+                    bgAnimation = BoardBgAnimation.NONE,
+                    alignment = BoardAlignment.CENTER,
+                    titleFontFamily = BoardFontFamily.DISPLAY,
+                    bodyFontFamily = BoardFontFamily.SANS,
+                ).copy(
+                    layout = BoardLayout.NOW_SERVING,
+                    situation = BoardSituation.NOW_SERVING,
+                    use24Hour = use24Hour,
+                )
+            }
         }
+
+        fun builtInPresets(
+            localIp: String = "",
+            serverPort: Int = 8080,
+            syncCode: String = "",
+            use24Hour: Boolean = false,
+        ): List<BoardPreset> = listOf(
+            BoardPreset(
+                id = BoardSituation.STARTING_SOON.presetId,
+                name = BoardSituation.STARTING_SOON.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.STARTING_SOON, BoardTheme.EMERALD, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.QA.presetId,
+                name = BoardSituation.QA.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.QA, BoardTheme.MIDNIGHT, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.BREAK.presetId,
+                name = BoardSituation.BREAK.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.BREAK, BoardTheme.SUNSET, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.ANNOUNCEMENT.presetId,
+                name = BoardSituation.ANNOUNCEMENT.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.ANNOUNCEMENT, BoardTheme.MIDNIGHT, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.WELCOME.presetId,
+                name = BoardSituation.WELCOME.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.WELCOME, BoardTheme.EMERALD, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.WIFI.presetId,
+                name = BoardSituation.WIFI.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.WIFI, BoardTheme.MIDNIGHT, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.SCHEDULE.presetId,
+                name = BoardSituation.SCHEDULE.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.SCHEDULE, BoardTheme.AMBER_GOLD, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.DND.presetId,
+                name = BoardSituation.DND.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.DND, BoardTheme.NEON_ROSE, use24Hour),
+            ),
+            BoardPreset(
+                id = BoardSituation.NOW_SERVING.presetId,
+                name = BoardSituation.NOW_SERVING.label,
+                isBuiltIn = true,
+                config = forSituation(BoardSituation.NOW_SERVING, BoardTheme.MINIMAL_LIGHT, use24Hour),
+            ),
+        )
 
         fun serializeList(presets: List<BoardPreset>): String = BoardCodec.serializePresets(presets)
         fun deserializeList(raw: String): List<BoardPreset> = BoardCodec.deserializePresets(raw)

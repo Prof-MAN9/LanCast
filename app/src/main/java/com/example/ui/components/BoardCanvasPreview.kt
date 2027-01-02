@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Base64
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -68,11 +69,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.BoardAddonKind
 import com.example.model.BoardAlignment
 import com.example.model.BoardBackgroundType
 import com.example.model.BoardBgAnimation
@@ -81,17 +86,26 @@ import com.example.model.BoardDisplayMode
 import com.example.model.BoardElement
 import com.example.model.BoardElementKind
 import com.example.model.BoardEmbedHelper
+import com.example.model.BoardLayout
 import com.example.model.BoardLoopTextAnimation
 import com.example.model.BoardOpenAnimation
+import com.example.model.BoardScheduleHelper
+import com.example.model.BoardScheduleState
 import com.example.model.BoardShapeType
+import com.example.model.BoardTheme
 import com.example.model.BoardTimerMode
 import com.example.model.BoardWidgetKind
+import com.example.model.BoardWifiQr
+import com.example.model.hasPhoto
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.PlusJakartaSansFont
+import com.example.ui.theme.SpaceGrotesk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
@@ -118,9 +132,12 @@ fun BoardCanvasPreview(
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val hasClock = config.showClockCorner ||
+        config.addonKind == BoardAddonKind.CLOCK ||
+        config.layout == BoardLayout.SCHEDULE_TWO_LEVEL ||
+        config.layout == BoardLayout.DND_MESSAGE ||
         config.timerMode != BoardTimerMode.NONE ||
         config.elements.any { it.visible && it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.CLOCK }
-    LaunchedEffect(hasClock, config.timerMode) {
+    LaunchedEffect(hasClock, config.timerMode, config.layout) {
         if (hasClock) {
             while (true) {
                 nowMs = System.currentTimeMillis()
@@ -129,7 +146,9 @@ fun BoardCanvasPreview(
         }
     }
 
+    val isStructLayout = config.layout != BoardLayout.CUSTOM
     val hasAnyLoopAnim = config.background.loopAnimation != BoardBgAnimation.NONE ||
+        (!isStructLayout && false) ||
         config.elements.any { it.visible && it.loopTextAnimation != BoardLoopTextAnimation.NONE }
     val motionPhase: Float = if (hasAnyLoopAnim) {
         val infinite = rememberInfiniteTransition(label = "boardMotion")
@@ -159,12 +178,23 @@ fun BoardCanvasPreview(
     }
     val openP = openProgress.value
 
-    var localBgBmp by remember(bgImageUrl) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(bgImageUrl) {
-        localBgBmp = if (bgImageUrl.isNullOrBlank()) null else withContext(Dispatchers.IO) {
-            runCatching {
-                URL(bgImageUrl).openStream().use { s -> BitmapFactory.decodeStream(s) }
-            }.getOrNull()
+    val bgDataUri = config.background.imageDataUri
+    var localBgBmp by remember(bgImageUrl, bgDataUri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(bgImageUrl, bgDataUri) {
+        localBgBmp = withContext(Dispatchers.IO) {
+            if (bgDataUri.startsWith("data:image", ignoreCase = true) && bgDataUri.contains(",")) {
+                runCatching {
+                    val rawB64 = bgDataUri.substringAfter(",")
+                    val bytes = Base64.decode(rawB64, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+            } else if (!bgImageUrl.isNullOrBlank()) {
+                runCatching {
+                    URL(bgImageUrl).openStream().use { s -> BitmapFactory.decodeStream(s) }
+                }.getOrNull()
+            } else {
+                null
+            }
         }
     }
 
@@ -172,8 +202,9 @@ fun BoardCanvasPreview(
     var snapGuideY by remember { mutableStateOf(false) }
     val latestConfig by rememberUpdatedState(config)
 
-    val cornerClockStr = remember(nowMs / 1000L) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs))
+    val cornerClockStr = remember(nowMs / 1000L, config.use24Hour) {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        BoardConfig.formatClockParts(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), config.use24Hour)
     }
 
     BoxWithConstraints(
@@ -182,7 +213,8 @@ fun BoardCanvasPreview(
             .aspectRatio(config.aspectRatio.ratio)
             .clip(RoundedCornerShape(16.dp))
             .border(1.5.dp, accent.copy(alpha = 0.52f), RoundedCornerShape(16.dp))
-            .pointerInput(Unit) {
+            .pointerInput(isStructLayout) {
+                if (isStructLayout) return@pointerInput
                 detectTransformGestures { _, _, zoom, _ ->
                     if (kotlin.math.abs(zoom - 1f) > 0.004f) {
                         val curCfg = latestConfig
@@ -205,12 +237,15 @@ fun BoardCanvasPreview(
         val sCol = parseBoardHex(bg.startHex, parseBoardHex(config.theme.bgStartHex))
         val mCol = parseBoardHex(bg.midHex, sCol)
         val eCol = parseBoardHex(bg.endHex, parseBoardHex(config.theme.bgEndHex))
+        val usesSplitPhoto = isStructLayout &&
+            localBgBmp != null &&
+            (config.layout == BoardLayout.WELCOME_SPLIT || config.addonKind == BoardAddonKind.PHOTO)
 
-        when (bg.type) {
-            BoardBackgroundType.SOLID -> {
+        when {
+            bg.type == BoardBackgroundType.SOLID -> {
                 Box(Modifier.fillMaxSize().background(sCol))
             }
-            BoardBackgroundType.LINEAR_GRADIENT -> {
+            bg.type == BoardBackgroundType.LINEAR_GRADIENT -> {
                 val rad = Math.toRadians(bg.angleDeg.toDouble())
                 val dx = cos(rad).toFloat() * canvasW * 0.5f
                 val dy = sin(rad).toFloat() * canvasH * 0.5f
@@ -226,7 +261,7 @@ fun BoardCanvasPreview(
                         ),
                 )
             }
-            BoardBackgroundType.IMAGE -> {
+            bg.type == BoardBackgroundType.IMAGE && !usesSplitPhoto -> {
                 Box(Modifier.fillMaxSize().background(eCol)) {
                     localBgBmp?.let { bmp ->
                         Image(
@@ -243,7 +278,7 @@ fun BoardCanvasPreview(
                     )
                 }
             }
-            BoardBackgroundType.RADIAL_GRADIENT -> {
+            else -> {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -372,104 +407,120 @@ fun BoardCanvasPreview(
                     scaleY = boardZoom
                 },
         ) {
-        config.elements.forEach { el ->
-            if (!el.visible) return@forEach
-            if (el.kind == BoardElementKind.WIDGET && el.widgetKind == BoardWidgetKind.TIMER && config.timerMode == BoardTimerMode.NONE) {
-                return@forEach
-            }
-            if (el.kind == BoardElementKind.TEXT && el.text.isBlank()) return@forEach
-
-            val selected = el.id == config.selectedElementId
-            val boxW = with(density) { (el.widthPct * canvasW * el.scale).toDp() }.coerceAtLeast(36.dp)
-            val centerX = el.xPct * canvasW
-            val centerY = el.yPct * canvasH
-
-            Box(
-                modifier = Modifier
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                        layout(constraints.maxWidth, constraints.maxHeight) {
-                            val px = (centerX - placeable.width * 0.5f).roundToInt()
-                            val py = (centerY - placeable.height * 0.5f).roundToInt()
-                            placeable.placeRelative(px, py)
-                        }
-                    }
-                    .then(
-                        if (el.kind == BoardElementKind.WIDGET && el.widgetKind == BoardWidgetKind.QR_CODE) {
-                            Modifier
-                        } else {
-                            Modifier.width(boxW)
-                        },
-                    )
-                    .graphicsLayer {
-                        if (openP < 0.999f) {
-                            applyPreviewOpenTransform(el.openAnimation, openP, density.density)
-                        }
-                        applyPreviewLoopTransform(el.loopTextAnimation, motionPhase, accent)
-                    }
-                    .then(
-                        if (selected) {
-                            Modifier.border(
-                                1.dp,
-                                accent.copy(alpha = 0.80f),
-                                RoundedCornerShape(6.dp),
-                            )
-                        } else Modifier,
-                    )
-                    .clickable { onSelectElement(el.id) }
-                    .pointerInput(el.id, el.locked) {
-                        if (el.locked) return@pointerInput
-                        detectDragGestures(
-                            onDragStart = { onSelectElement(el.id) },
-                            onDragEnd = {
-                                snapGuideX = false
-                                snapGuideY = false
-                            },
-                            onDragCancel = {
-                                snapGuideX = false
-                                snapGuideY = false
-                            },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            val curCfg = latestConfig
-                            val curEl = curCfg.elementById(el.id) ?: return@detectDragGestures
-                            var nx = (curEl.xPct + dragAmount.x / canvasW).coerceIn(0.06f, 0.94f)
-                            var ny = (curEl.yPct + dragAmount.y / canvasH).coerceIn(0.06f, 0.94f)
-                            val snapX = kotlin.math.abs(nx - 0.5f) < 0.025f
-                            val snapY = kotlin.math.abs(ny - 0.5f) < 0.025f
-                            if (snapX) nx = 0.5f
-                            if (snapY) ny = 0.5f
-                            snapGuideX = snapX
-                            snapGuideY = snapY
-                            onUpdateConfig(
-                                curCfg.updateElement(el.id) { it.copy(xPct = nx, yPct = ny) },
-                            )
-                        }
-                    }
-                    .padding(horizontal = 3.dp, vertical = 2.dp),
-                contentAlignment = when (el.alignment) {
-                    BoardAlignment.LEFT -> Alignment.CenterStart
-                    BoardAlignment.RIGHT -> Alignment.CenterEnd
-                    BoardAlignment.CENTER -> Alignment.Center
-                },
-            ) {
-                CanvasElementContent(
-                    el = el,
+            if (isStructLayout) {
+                StructuredBoardCanvasPreview(
                     config = config,
+                    canvasW = canvasW,
+                    canvasH = canvasH,
                     scale = scale,
                     nowMs = nowMs,
                     countdownRem = countdownRem,
                     accent = accent,
                     muted = muted,
-                    motionPhase = motionPhase,
-                    openProgress = openP,
+                    isLightBg = isLightBg,
+                    localBgBmp = localBgBmp,
+                    cornerClockStr = cornerClockStr,
                 )
+            } else {
+                config.elements.forEach { el ->
+                    if (!el.visible) return@forEach
+                    if (el.kind == BoardElementKind.WIDGET && el.widgetKind == BoardWidgetKind.TIMER && config.timerMode == BoardTimerMode.NONE) {
+                        return@forEach
+                    }
+                    if (el.kind == BoardElementKind.TEXT && el.text.isBlank()) return@forEach
+
+                    val selected = el.id == config.selectedElementId
+                    val boxW = with(density) { (el.widthPct * canvasW * el.scale).toDp() }.coerceAtLeast(36.dp)
+                    val centerX = el.xPct * canvasW
+                    val centerY = el.yPct * canvasH
+
+                    Box(
+                        modifier = Modifier
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                    val px = (centerX - placeable.width * 0.5f).roundToInt()
+                                    val py = (centerY - placeable.height * 0.5f).roundToInt()
+                                    placeable.placeRelative(px, py)
+                                }
+                            }
+                            .then(
+                                if (el.kind == BoardElementKind.WIDGET && el.widgetKind == BoardWidgetKind.QR_CODE) {
+                                    Modifier
+                                } else {
+                                    Modifier.width(boxW)
+                                },
+                            )
+                            .graphicsLayer {
+                                if (openP < 0.999f) {
+                                    applyPreviewOpenTransform(el.openAnimation, openP, density.density)
+                                }
+                                applyPreviewLoopTransform(el.loopTextAnimation, motionPhase, accent)
+                            }
+                            .then(
+                                if (selected) {
+                                    Modifier.border(
+                                        1.dp,
+                                        accent.copy(alpha = 0.80f),
+                                        RoundedCornerShape(6.dp),
+                                    )
+                                } else Modifier,
+                            )
+                            .clickable { onSelectElement(el.id) }
+                            .pointerInput(el.id, el.locked) {
+                                if (el.locked) return@pointerInput
+                                detectDragGestures(
+                                    onDragStart = { onSelectElement(el.id) },
+                                    onDragEnd = {
+                                        snapGuideX = false
+                                        snapGuideY = false
+                                    },
+                                    onDragCancel = {
+                                        snapGuideX = false
+                                        snapGuideY = false
+                                    },
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    val curCfg = latestConfig
+                                    val curEl = curCfg.elementById(el.id) ?: return@detectDragGestures
+                                    var nx = (curEl.xPct + dragAmount.x / canvasW).coerceIn(0.06f, 0.94f)
+                                    var ny = (curEl.yPct + dragAmount.y / canvasH).coerceIn(0.06f, 0.94f)
+                                    val snapX = kotlin.math.abs(nx - 0.5f) < 0.025f
+                                    val snapY = kotlin.math.abs(ny - 0.5f) < 0.025f
+                                    if (snapX) nx = 0.5f
+                                    if (snapY) ny = 0.5f
+                                    snapGuideX = snapX
+                                    snapGuideY = snapY
+                                    onUpdateConfig(
+                                        curCfg.updateElement(el.id) { it.copy(xPct = nx, yPct = ny) },
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 3.dp, vertical = 2.dp),
+                        contentAlignment = when (el.alignment) {
+                            BoardAlignment.LEFT -> Alignment.CenterStart
+                            BoardAlignment.RIGHT -> Alignment.CenterEnd
+                            BoardAlignment.CENTER -> Alignment.Center
+                        },
+                    ) {
+                        CanvasElementContent(
+                            el = el,
+                            config = config,
+                            scale = scale,
+                            nowMs = nowMs,
+                            countdownRem = countdownRem,
+                            accent = accent,
+                            muted = muted,
+                            motionPhase = motionPhase,
+                            openProgress = openP,
+                        )
+                    }
+                }
             }
-        }
         }
 
         // 6. Corner Clock, Display Mode Pill & Progress Bar
-        if (config.showClockCorner && config.timerMode != BoardTimerMode.CLOCK) {
+        if (!isStructLayout && config.showClockCorner && config.timerMode != BoardTimerMode.CLOCK) {
             Text(
                 text = cornerClockStr,
                 style = TextStyle(
@@ -1339,4 +1390,790 @@ private fun CanvasElementContent(
             }
         }
     }
+}
+
+@Composable
+private fun StructuredBoardCanvasPreview(
+    config: BoardConfig,
+    canvasW: Float,
+    canvasH: Float,
+    scale: Float,
+    nowMs: Long,
+    countdownRem: Int,
+    accent: Color,
+    muted: Color,
+    isLightBg: Boolean,
+    localBgBmp: Bitmap?,
+    cornerClockStr: String,
+) {
+    val density = LocalDensity.current
+    val vSp: (Float) -> androidx.compose.ui.unit.TextUnit = { v -> with(density) { (v * scale).coerceAtLeast(1f).toSp() } }
+    val vDp: (Float) -> androidx.compose.ui.unit.Dp = { v -> with(density) { (v * scale).coerceAtLeast(0f).toDp() } }
+
+    val titleEl = config.elementById("title")
+    val bodyEl = config.elementById("body")
+    val badgeEl = config.elementById("badge")
+    val qrEl = config.elements.firstOrNull { it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.QR_CODE }
+    val embedEl = config.elements.firstOrNull { it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.EMBED_LINK }
+    val agendaEl = config.elements.firstOrNull { it.kind == BoardElementKind.WIDGET && it.widgetKind == BoardWidgetKind.AGENDA }
+
+    val titleText = config.title.trim()
+    val bodyText = config.body.trim()
+    val finishedTxt = config.timerFinishedText.trim().ifBlank { "Starting now" }
+    val titleFont = resolveBoardFontFamily(titleEl?.fontFamily ?: com.example.model.BoardFontFamily.DISPLAY)
+    val bodyFont = resolveBoardFontFamily(bodyEl?.fontFamily ?: com.example.model.BoardFontFamily.SANS)
+    val textCol = parseBoardHex(titleEl?.textColorHex ?: config.theme.textHex, Color.White)
+    val hasQrMatrix = qrEl != null && qrEl.qrSize > 0 && qrEl.qrMatrix.isNotBlank()
+
+    val safePadPx = (64f * scale).coerceAtLeast(6f)
+    val availH = (canvasH - safePadPx * 2f).coerceAtLeast(40f)
+    val isFullWebEmbed = config.addonKind == BoardAddonKind.WEB_PAGE && !config.embedAsQr
+
+    if (isFullWebEmbed) {
+        val safeUrl = remember(embedEl?.embedUrl) { BoardEmbedHelper.toEmbedUrl(embedEl?.embedUrl.orEmpty()) }
+        val provider = remember(safeUrl) { if (safeUrl.isBlank()) "WEB PAGE" else BoardEmbedHelper.detectProvider(safeUrl) }
+        val domain = remember(safeUrl) { BoardEmbedHelper.extractDomain(safeUrl) }
+        val radius = vDp(20f).coerceAtLeast(6.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vDp(28f).coerceAtLeast(4.dp)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(radius))
+                    .background(if (isLightBg) Color.White.copy(alpha = 0.86f) else Color.White.copy(alpha = 0.09f))
+                    .border(1.dp, if (isLightBg) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.24f), RoundedCornerShape(radius))
+                    .padding(vDp(20f).coerceAtLeast(6.dp)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = if (isLightBg) 0.16f else 0.22f),
+                ) {
+                    Text(
+                        text = provider,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = vSp(28f),
+                        color = if (isLightBg) Color(0xFF043730) else accent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = vDp(16f).coerceAtLeast(6.dp), vertical = vDp(6f).coerceAtLeast(2.dp)),
+                    )
+                }
+                Spacer(Modifier.height(vDp(12f).coerceAtLeast(4.dp)))
+                Text(
+                    text = if (safeUrl.isBlank()) "Paste a web link" else (embedEl?.embedLabel?.ifBlank { titleText.ifBlank { domain } } ?: domain),
+                    fontFamily = titleFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = vSp(44f),
+                    color = textCol,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (safeUrl.isNotBlank()) {
+                    Spacer(Modifier.height(vDp(6f).coerceAtLeast(2.dp)))
+                    Text(
+                        text = domain.ifBlank { safeUrl },
+                        fontFamily = JetBrainsMono,
+                        fontSize = vSp(26f),
+                        color = muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val remSec = when (config.timerMode) {
+        BoardTimerMode.COUNTDOWN -> if (config.timerRunning && config.timerEndEpochMs > 0L) {
+            ((config.timerEndEpochMs - nowMs) / 1000L).toInt()
+        } else {
+            config.timerPausedRemainingSec.takeIf { config.timerEndEpochMs > 0L } ?: config.countdownDurationSec
+        }
+        BoardTimerMode.COUNTDOWN_TO_TIME -> ((config.computeNextTargetEpochMs(nowMs) - nowMs) / 1000L).toInt().coerceAtLeast(0)
+        else -> 0
+    }
+
+    val qaHasLiveQr = config.layout == BoardLayout.TIMER_QR && remSec <= 0 && hasQrMatrix
+    val showAddonPhoto = (config.addonKind == BoardAddonKind.PHOTO || config.layout == BoardLayout.WELCOME_SPLIT) && localBgBmp != null
+    val showAddonQr = (config.addonKind == BoardAddonKind.QR_CODE && hasQrMatrix) ||
+        (config.addonKind == BoardAddonKind.WEB_PAGE && config.embedAsQr && hasQrMatrix)
+    val showSplit = qaHasLiveQr ||
+        (config.layout == BoardLayout.WIFI_SPLIT && hasQrMatrix) ||
+        showAddonPhoto ||
+        showAddonQr
+
+    val mainAvailW = ((canvasW - safePadPx * 2f) * if (showSplit) 0.58f else 1.0f).coerceAtLeast(40f)
+    val isCentered = !showSplit && config.layout !in setOf(
+        BoardLayout.LEFT_ANNOUNCEMENT,
+        BoardLayout.WIFI_SPLIT,
+        BoardLayout.SCHEDULE_TWO_LEVEL,
+    )
+    val textAlign = if (isCentered) TextAlign.Center else TextAlign.Start
+    val colAlign = if (isCentered) Alignment.CenterHorizontally else Alignment.Start
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(with(density) { safePadPx.toDp() }),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(vDp(32f).coerceAtLeast(6.dp)),
+        ) {
+            Column(
+                modifier = Modifier.weight(if (showSplit) 0.58f else 1f),
+                horizontalAlignment = colAlign,
+                verticalArrangement = Arrangement.spacedBy(vDp(16f).coerceAtLeast(3.dp), Alignment.CenterVertically),
+            ) {
+                when (config.layout) {
+                    BoardLayout.CENTERED_TIMER -> {
+                        val isDone = remSec <= 0 && !config.allowOvertime
+                        if (isDone) {
+                            StructuredAutoFitText(
+                                text = finishedTxt,
+                                fontFamily = titleFont,
+                                fontWeight = FontWeight.Black,
+                                color = textCol,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * if (bodyText.isNotEmpty()) 0.56f else 0.78f,
+                                minRefPx = 48f,
+                                maxRefPx = 160f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        } else {
+                            val timerCol = if (config.timerWarnings) {
+                                when {
+                                    remSec <= 15 -> Color(0xFFFF3B30)
+                                    remSec <= 60 -> Color(0xFFFACC15)
+                                    else -> accent
+                                }
+                            } else accent
+                            StructuredAutoFitText(
+                                text = if (titleText.isNotEmpty()) "$titleText starts in" else "Starting in",
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accent,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.16f,
+                                minRefPx = 32f,
+                                maxRefPx = 54f,
+                                scale = scale,
+                                maxLines = 2,
+                                uppercase = true,
+                            )
+                            StructuredAutoFitText(
+                                text = formatBoardClockShort(remSec),
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Black,
+                                color = timerCol,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * if (bodyText.isNotEmpty()) 0.52f else 0.66f,
+                                minRefPx = 100f,
+                                maxRefPx = 340f,
+                                scale = scale,
+                                maxLines = 1,
+                            )
+                        }
+                        if (bodyText.isNotEmpty()) {
+                            StructuredAutoFitText(
+                                text = bodyText,
+                                fontFamily = bodyFont,
+                                fontWeight = FontWeight.SemiBold,
+                                color = muted,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.24f,
+                                minRefPx = 32f,
+                                maxRefPx = 54f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        }
+                    }
+
+                    BoardLayout.TIMER_QR -> {
+                        val qaLive = remSec <= 0
+                        if (qaLive) {
+                            StructuredAutoFitText(
+                                text = finishedTxt.ifBlank { "Ask your questions" },
+                                fontFamily = titleFont,
+                                fontWeight = FontWeight.Black,
+                                color = textCol,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * if (bodyText.isNotEmpty()) 0.54f else 0.76f,
+                                minRefPx = 48f,
+                                maxRefPx = 150f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        } else {
+                            val timerCol = if (config.timerWarnings) {
+                                when {
+                                    remSec <= 15 -> Color(0xFFFF3B30)
+                                    remSec <= 60 -> Color(0xFFFACC15)
+                                    else -> accent
+                                }
+                            } else accent
+                            val kicker = if (titleText.isNotEmpty() && !titleText.equals("Q&A", ignoreCase = true)) {
+                                "$titleText in"
+                            } else "Q&A in"
+                            StructuredAutoFitText(
+                                text = kicker,
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accent,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.16f,
+                                minRefPx = 32f,
+                                maxRefPx = 54f,
+                                scale = scale,
+                                maxLines = 2,
+                                uppercase = true,
+                            )
+                            StructuredAutoFitText(
+                                text = formatBoardClockShort(remSec),
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Black,
+                                color = timerCol,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * if (bodyText.isNotEmpty()) 0.52f else 0.66f,
+                                minRefPx = 100f,
+                                maxRefPx = 340f,
+                                scale = scale,
+                                maxLines = 1,
+                            )
+                        }
+                        if (bodyText.isNotEmpty()) {
+                            StructuredAutoFitText(
+                                text = bodyText,
+                                fontFamily = bodyFont,
+                                fontWeight = FontWeight.SemiBold,
+                                color = muted,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.24f,
+                                minRefPx = 32f,
+                                maxRefPx = 52f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        }
+                    }
+
+                    BoardLayout.LARGE_TIME -> {
+                        val prefix = titleText.ifBlank { "Back at" }
+                        val headStr = "$prefix ${config.formattedTargetTime(nowMs, config.use24Hour)}"
+                        StructuredAutoFitText(
+                            text = headStr,
+                            fontFamily = titleFont,
+                            fontWeight = FontWeight.Black,
+                            color = textCol,
+                            textAlign = textAlign,
+                            availW = mainAvailW,
+                            maxH = availH * 0.36f,
+                            minRefPx = 44f,
+                            maxRefPx = 140f,
+                            scale = scale,
+                            maxLines = 2,
+                        )
+                        StructuredAutoFitText(
+                            text = if (remSec <= 0) finishedTxt else formatBoardClockShort(remSec),
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Black,
+                            color = accent,
+                            textAlign = textAlign,
+                            availW = mainAvailW,
+                            maxH = availH * if (bodyText.isNotEmpty()) 0.38f else 0.48f,
+                            minRefPx = 80f,
+                            maxRefPx = 240f,
+                            scale = scale,
+                            maxLines = 1,
+                        )
+                        if (bodyText.isNotEmpty()) {
+                            StructuredAutoFitText(
+                                text = bodyText,
+                                fontFamily = bodyFont,
+                                fontWeight = FontWeight.SemiBold,
+                                color = muted,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.22f,
+                                minRefPx = 32f,
+                                maxRefPx = 52f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        }
+                    }
+
+                    BoardLayout.WIFI_SPLIT -> {
+                        val parsed = qrEl?.qrPayload?.let { BoardWifiQr.parsePayload(it) }
+                        val ssid = parsed?.first?.ifBlank { titleText.ifBlank { "Guest Wi-Fi" } } ?: titleText.ifBlank { "Guest Wi-Fi" }
+                        val pass = if (parsed != null) {
+                            if (parsed.third == BoardWifiQr.Security.OPEN) "Open network" else parsed.second
+                        } else bodyText
+                        Text(
+                            text = "NETWORK",
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = vSp(32f),
+                            color = accent,
+                            maxLines = 1,
+                        )
+                        StructuredAutoFitText(
+                            text = ssid,
+                            fontFamily = titleFont,
+                            fontWeight = FontWeight.Black,
+                            color = textCol,
+                            textAlign = TextAlign.Start,
+                            availW = mainAvailW,
+                            maxH = availH * if (pass.isNotEmpty()) 0.44f else 0.68f,
+                            minRefPx = 40f,
+                            maxRefPx = 128f,
+                            scale = scale,
+                            maxLines = 2,
+                        )
+                        if (pass.isNotEmpty()) {
+                            Spacer(Modifier.height(vDp(6f).coerceAtLeast(2.dp)))
+                            Text(
+                                text = "PASSWORD",
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = vSp(32f),
+                                color = accent,
+                                maxLines = 1,
+                            )
+                            StructuredAutoFitText(
+                                text = pass,
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textCol,
+                                textAlign = TextAlign.Start,
+                                availW = mainAvailW,
+                                maxH = availH * 0.24f,
+                                minRefPx = 34f,
+                                maxRefPx = 64f,
+                                scale = scale,
+                                maxLines = 2,
+                            )
+                        }
+                    }
+
+                    BoardLayout.SCHEDULE_TWO_LEVEL -> {
+                        val ev = remember(agendaEl?.text, nowMs / 30_000L) {
+                            BoardScheduleHelper.evaluate(agendaEl?.text.orEmpty(), nowMs)
+                        }
+                        when (ev.state) {
+                            BoardScheduleState.EMPTY -> {
+                                StructuredAutoFitText(
+                                    text = titleText.ifBlank { "No schedule items" },
+                                    fontFamily = titleFont,
+                                    fontWeight = FontWeight.Black,
+                                    color = textCol,
+                                    textAlign = TextAlign.Start,
+                                    availW = mainAvailW,
+                                    maxH = availH * 0.60f,
+                                    minRefPx = 44f,
+                                    maxRefPx = 136f,
+                                    scale = scale,
+                                    maxLines = 3,
+                                )
+                            }
+                            BoardScheduleState.BEFORE_FIRST -> {
+                                val first = ev.next!!
+                                Text(
+                                    text = if (first.timeText.isNotBlank()) "NEXT · ${first.timeText}" else "NEXT",
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = vSp(34f),
+                                    color = accent,
+                                    maxLines = 1,
+                                )
+                                StructuredAutoFitText(
+                                    text = first.title,
+                                    fontFamily = titleFont,
+                                    fontWeight = FontWeight.Black,
+                                    color = textCol,
+                                    textAlign = TextAlign.Start,
+                                    availW = mainAvailW,
+                                    maxH = availH * 0.56f,
+                                    minRefPx = 44f,
+                                    maxRefPx = 136f,
+                                    scale = scale,
+                                    maxLines = 3,
+                                )
+                            }
+                            BoardScheduleState.FINISHED -> {
+                                StructuredAutoFitText(
+                                    text = "All done for today",
+                                    fontFamily = titleFont,
+                                    fontWeight = FontWeight.Black,
+                                    color = textCol,
+                                    textAlign = TextAlign.Start,
+                                    availW = mainAvailW,
+                                    maxH = availH * 0.58f,
+                                    minRefPx = 48f,
+                                    maxRefPx = 140f,
+                                    scale = scale,
+                                    maxLines = 2,
+                                )
+                            }
+                            BoardScheduleState.ACTIVE -> {
+                                val cur = ev.current!!
+                                Text(
+                                    text = if (cur.timeText.isNotBlank()) "NOW · ${cur.timeText}" else "NOW",
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = vSp(34f),
+                                    color = accent,
+                                    maxLines = 1,
+                                )
+                                StructuredAutoFitText(
+                                    text = cur.title,
+                                    fontFamily = titleFont,
+                                    fontWeight = FontWeight.Black,
+                                    color = textCol,
+                                    textAlign = TextAlign.Start,
+                                    availW = mainAvailW,
+                                    maxH = availH * if (ev.next != null) 0.46f else 0.62f,
+                                    minRefPx = 44f,
+                                    maxRefPx = 136f,
+                                    scale = scale,
+                                    maxLines = 3,
+                                )
+                                ev.next?.let { nxt ->
+                                    val radius = vDp(20f).coerceAtLeast(6.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(radius))
+                                            .background(if (isLightBg) Color.White.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.10f))
+                                            .border(1.dp, if (isLightBg) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.22f), RoundedCornerShape(radius))
+                                            .padding(horizontal = vDp(24f).coerceAtLeast(8.dp), vertical = vDp(16f).coerceAtLeast(6.dp)),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(vDp(16f).coerceAtLeast(5.dp)),
+                                    ) {
+                                        Text(
+                                            text = "NEXT",
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = vSp(32f),
+                                            color = accent,
+                                            maxLines = 1,
+                                        )
+                                        if (nxt.timeText.isNotBlank()) {
+                                            Text(
+                                                text = nxt.timeText,
+                                                fontFamily = JetBrainsMono,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = vSp(36f),
+                                                color = accent,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Text(
+                                            text = nxt.title,
+                                            fontFamily = bodyFont,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = vSp(38f),
+                                            color = textCol,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    BoardLayout.DND_MESSAGE -> {
+                        StructuredAutoFitText(
+                            text = titleText.ifBlank { "Do not disturb" },
+                            fontFamily = titleFont,
+                            fontWeight = FontWeight.Black,
+                            color = textCol,
+                            textAlign = textAlign,
+                            availW = mainAvailW,
+                            maxH = availH * if (config.dndHasEndTime || bodyText.isNotEmpty()) 0.56f else 0.80f,
+                            minRefPx = 48f,
+                            maxRefPx = 160f,
+                            scale = scale,
+                            maxLines = 3,
+                        )
+                        if (config.dndHasEndTime) {
+                            StructuredAutoFitText(
+                                text = "Until ${config.formattedTargetTime(nowMs, config.use24Hour)}",
+                                fontFamily = bodyFont,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.20f,
+                                minRefPx = 34f,
+                                maxRefPx = 64f,
+                                scale = scale,
+                                maxLines = 1,
+                            )
+                        }
+                        if (bodyText.isNotEmpty()) {
+                            StructuredAutoFitText(
+                                text = bodyText,
+                                fontFamily = bodyFont,
+                                fontWeight = FontWeight.SemiBold,
+                                color = muted,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.22f,
+                                minRefPx = 32f,
+                                maxRefPx = 52f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        }
+                    }
+
+                    BoardLayout.NOW_SERVING -> {
+                        val kicker = badgeEl?.text?.trim().orEmpty().ifBlank { "NOW SERVING" }
+                        Text(
+                            text = kicker.uppercase(Locale.US),
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = vSp(34f),
+                            color = accent,
+                            maxLines = 1,
+                        )
+                        val servingVal = titleText.ifBlank { "1" }
+                        StructuredAutoFitText(
+                            text = servingVal,
+                            fontFamily = titleFont,
+                            fontWeight = FontWeight.Black,
+                            color = textCol,
+                            textAlign = textAlign,
+                            availW = mainAvailW,
+                            maxH = availH * if (bodyText.isNotEmpty()) 0.56f else 0.74f,
+                            minRefPx = 48f,
+                            maxRefPx = if (servingVal.length <= 6) 280f else 150f,
+                            scale = scale,
+                            maxLines = if (servingVal.length <= 6) 1 else 2,
+                        )
+                        if (bodyText.isNotEmpty()) {
+                            StructuredAutoFitText(
+                                text = bodyText,
+                                fontFamily = bodyFont,
+                                fontWeight = FontWeight.SemiBold,
+                                color = muted,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * 0.22f,
+                                minRefPx = 32f,
+                                maxRefPx = 52f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        }
+                    }
+
+                    BoardLayout.LEFT_ANNOUNCEMENT, BoardLayout.WELCOME_SPLIT, BoardLayout.CUSTOM -> {
+                        if (titleText.isNotEmpty()) {
+                            StructuredAutoFitText(
+                                text = titleText,
+                                fontFamily = titleFont,
+                                fontWeight = FontWeight.Black,
+                                color = textCol,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * if (bodyText.isNotEmpty()) 0.58f else 0.84f,
+                                minRefPx = 44f,
+                                maxRefPx = 160f,
+                                scale = scale,
+                                maxLines = 3,
+                            )
+                        }
+                        if (bodyText.isNotEmpty()) {
+                            StructuredAutoFitText(
+                                text = bodyText,
+                                fontFamily = bodyFont,
+                                fontWeight = FontWeight.SemiBold,
+                                color = muted,
+                                textAlign = textAlign,
+                                availW = mainAvailW,
+                                maxH = availH * if (titleText.isNotEmpty()) 0.32f else 0.80f,
+                                minRefPx = 32f,
+                                maxRefPx = 56f,
+                                scale = scale,
+                                maxLines = 4,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showSplit) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.38f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (showAddonPhoto && localBgBmp != null) {
+                        Image(
+                            bitmap = localBgBmp.asImageBitmap(),
+                            contentDescription = "Board photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(4f / 3f)
+                                .clip(RoundedCornerShape(vDp(24f).coerceAtLeast(8.dp)))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(vDp(24f).coerceAtLeast(8.dp))),
+                        )
+                    } else if (qrEl != null && hasQrMatrix) {
+                        val cap = if (config.addonKind == BoardAddonKind.WEB_PAGE && config.embedAsQr) {
+                            qrEl.text.trim().ifBlank { embedEl?.embedLabel.orEmpty() }
+                        } else {
+                            qrEl.text.trim()
+                        }
+                        val minQrSide = vDp(300f)
+                        val maxSideByWidth = with(density) { (canvasW * 0.34f).toDp() }
+                        val maxSideByHeight = with(density) { ((availH - (if (cap.isNotEmpty()) 90f * scale else 44f * scale))).toDp() }
+                        val side = minOf(maxSideByWidth, maxSideByHeight).coerceAtLeast(minQrSide.coerceAtMost(maxSideByWidth))
+                        Surface(
+                            shape = RoundedCornerShape(vDp(22f).coerceAtLeast(6.dp)),
+                            color = Color.White,
+                            shadowElevation = 4.dp,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(vDp(16f).coerceAtLeast(4.dp)),
+                            ) {
+                                Canvas(modifier = Modifier.size(side)) {
+                                    val cell = size.width / qrEl.qrSize
+                                    val dark = Color(0xFF042720)
+                                    for (y in 0 until qrEl.qrSize) {
+                                        for (x in 0 until qrEl.qrSize) {
+                                            if (qrEl.qrMatrix.getOrNull(y * qrEl.qrSize + x) == '1') {
+                                                drawRect(
+                                                    color = dark,
+                                                    topLeft = Offset(x * cell, y * cell),
+                                                    size = Size(cell + 0.5f, cell + 0.5f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (cap.isNotEmpty()) {
+                                    Spacer(Modifier.height(vDp(10f).coerceAtLeast(3.dp)))
+                                    Text(
+                                        text = cap,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = vSp(32f),
+                                        color = Color(0xFF043730),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (config.addonKind == BoardAddonKind.CLOCK) {
+            Text(
+                text = cornerClockStr,
+                style = TextStyle(
+                    fontFamily = JetBrainsMono,
+                    fontSize = vSp(34f),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = muted,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StructuredAutoFitText(
+    text: String,
+    fontFamily: FontFamily,
+    fontWeight: FontWeight,
+    color: Color,
+    textAlign: TextAlign,
+    availW: Float,
+    maxH: Float,
+    minRefPx: Float,
+    maxRefPx: Float,
+    scale: Float,
+    maxLines: Int,
+    uppercase: Boolean = false,
+) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val display = if (uppercase) text.uppercase(Locale.US) else text
+    val fittedPx = remember(display, fontFamily, fontWeight, availW, maxH, minRefPx, maxRefPx, scale, maxLines) {
+        val loInit = (minRefPx * scale).coerceAtLeast(6f)
+        val hiInit = (maxRefPx * scale).coerceAtLeast(loInit)
+        var lo = loInit
+        var hi = hiInit
+        var best = lo
+        val maxWInt = availW.roundToInt().coerceAtLeast(16)
+        repeat(10) {
+            val mid = (lo + hi) * 0.5f
+            val sp = with(density) { mid.toSp() }
+            val result = measurer.measure(
+                text = display,
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = fontWeight,
+                    fontSize = sp,
+                    lineHeight = sp * 1.12f,
+                ),
+                constraints = Constraints(maxWidth = maxWInt),
+                maxLines = maxLines,
+                overflow = TextOverflow.Clip,
+            )
+            if (!result.hasVisualOverflow && result.size.height <= maxH + 1f && result.size.width <= availW + 1f) {
+                best = mid
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        best
+    }
+    val sp = with(density) { fittedPx.toSp() }
+    Text(
+        text = display,
+        style = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = fontWeight,
+            fontSize = sp,
+            lineHeight = sp * 1.12f,
+            color = color,
+            textAlign = textAlign,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        ),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
 }

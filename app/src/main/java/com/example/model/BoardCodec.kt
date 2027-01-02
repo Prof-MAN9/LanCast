@@ -8,6 +8,12 @@ internal object BoardCodec {
 
     fun toJson(cfg: BoardConfig): JSONObject = JSONObject().apply {
         put("schemaVersion", 2)
+        put("layout", cfg.layout.name)
+        put("situation", cfg.situation.name)
+        put("addonKind", cfg.addonKind.name)
+        put("embedAsQr", cfg.embedAsQr)
+        put("use24Hour", cfg.use24Hour)
+        put("dndHasEndTime", cfg.dndHasEndTime)
         put("aspectRatio", cfg.aspectRatio.name)
         put("displayMode", cfg.displayMode.name)
         put("transition", cfg.transition.name)
@@ -45,6 +51,7 @@ internal object BoardCodec {
                 put("ledGridOpacity", bg.ledGridOpacity.toDouble())
                 if (!bg.imageMediaId.isNullOrBlank()) put("imageMediaId", bg.imageMediaId)
                 if (bg.imagePath.isNotBlank()) put("imagePath", bg.imagePath)
+                if (bg.imageDataUri.isNotBlank()) put("imageDataUri", bg.imageDataUri)
                 put("imageScrimOpacity", bg.imageScrimOpacity.toDouble())
                 put("loopAnimation", bg.loopAnimation.name)
                 put("motionSpeed", bg.motionSpeed.toDouble())
@@ -150,6 +157,18 @@ internal object BoardCodec {
         val theme = BoardTheme.fromName(obj.optString("theme"))
         val timerMode = BoardTimerMode.fromName(obj.optString("timerMode"))
 
+        val loadedLayout = if (obj.has("layout")) {
+            BoardLayout.fromName(obj.optString("layout"))
+        } else {
+            BoardLayout.CUSTOM
+        }
+        val loadedSituation = if (obj.has("situation")) {
+            BoardSituation.fromName(obj.optString("situation"))
+        } else {
+            BoardSituation.fromLayout(loadedLayout) ?: BoardSituation.WELCOME
+        }
+        val loadedUse24Hour = obj.optBoolean("use24Hour", false)
+
         if (version < 2 || !obj.has("elements")) {
             return BoardConfig.quick(
                 badge = obj.optString("badge", ""),
@@ -170,6 +189,12 @@ internal object BoardCodec {
                 timerFinishedText = obj.optString("timerFinishedText", "Time's Up!"),
                 showClockCorner = obj.optBoolean("showClockCorner", false),
             ).copy(
+                layout = loadedLayout,
+                situation = loadedSituation,
+                addonKind = BoardAddonKind.fromName(obj.optString("addonKind")),
+                embedAsQr = obj.optBoolean("embedAsQr", false),
+                use24Hour = loadedUse24Hour,
+                dndHasEndTime = obj.optBoolean("dndHasEndTime", false),
                 timerEndEpochMs = obj.optLong("timerEndEpochMs", 0L),
                 timerStartEpochMs = obj.optLong("timerStartEpochMs", 0L),
                 timerRunning = obj.optBoolean("timerRunning", false),
@@ -191,6 +216,7 @@ internal object BoardCodec {
                 ledGridOpacity = bgObj.optDouble("ledGridOpacity", 0.22).toFloat().coerceIn(0f, 1f),
                 imageMediaId = bgObj.optString("imageMediaId").takeIf { it.isNotBlank() },
                 imagePath = bgObj.optString("imagePath", ""),
+                imageDataUri = bgObj.optString("imageDataUri", ""),
                 imageScrimOpacity = bgObj.optDouble("imageScrimOpacity", 0.45).toFloat().coerceIn(0f, 0.9f),
                 loopAnimation = BoardBgAnimation.fromName(bgObj.optString("loopAnimation")),
                 motionSpeed = bgObj.optDouble("motionSpeed", 1.0).toFloat().coerceIn(0.4f, 2.2f),
@@ -218,6 +244,12 @@ internal object BoardCodec {
 
         return BoardConfig(
             schemaVersion = 2,
+            layout = loadedLayout,
+            situation = loadedSituation,
+            addonKind = BoardAddonKind.fromName(obj.optString("addonKind")),
+            embedAsQr = obj.optBoolean("embedAsQr", false),
+            use24Hour = loadedUse24Hour,
+            dndHasEndTime = obj.optBoolean("dndHasEndTime", false),
             aspectRatio = BoardAspectRatio.fromName(obj.optString("aspectRatio")),
             displayMode = BoardDisplayMode.fromName(obj.optString("displayMode")),
             transition = BoardScreenTransition.fromName(obj.optString("transition")),
@@ -234,7 +266,7 @@ internal object BoardCodec {
             showProgressBar = obj.optBoolean("showProgressBar", true),
             timerWarnings = obj.optBoolean("timerWarnings", true),
             allowOvertime = obj.optBoolean("allowOvertime", false),
-            timerFinishedText = obj.optString("timerFinishedText", "Time's Up!"),
+            timerFinishedText = obj.optString("timerFinishedText", "Starting now"),
             timerEndEpochMs = obj.optLong("timerEndEpochMs", 0L),
             timerStartEpochMs = obj.optLong("timerStartEpochMs", 0L),
             timerRunning = obj.optBoolean("timerRunning", false),

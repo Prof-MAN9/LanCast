@@ -384,6 +384,7 @@ fun CastorScreen(
                     onDuplicatePreset = onDuplicateBoardPreset,
                     onDeletePreset = onDeleteBoardPreset,
                     onAdjustBoardTimer = onAdjustBoardTimer,
+                    onStopCast = onStopCast,
                 )
             }
         } else {

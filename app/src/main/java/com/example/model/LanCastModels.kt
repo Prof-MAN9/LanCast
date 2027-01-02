@@ -456,7 +456,7 @@ data class BroadcastUiState(
     val defaultPlaybackSpeed: Float = 1.0f,
     val appVersionName: String = "",
     val appVersionCode: Long = 0L,
-    val boardDraft: BoardConfig = BoardConfig(),
+    val boardDraft: BoardConfig = BoardPreset.forSituation(BoardSituation.WELCOME),
     val customBoardPresets: List<BoardPreset> = emptyList(),
     val boardInstantSync: Boolean = false,
     val boardSlideQueue: List<BoardPreset> = emptyList(),

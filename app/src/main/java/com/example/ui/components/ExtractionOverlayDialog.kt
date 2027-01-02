@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -81,13 +82,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.castor.ScriptHarvestResult
 import com.example.castor.WebViewCookieHarvester
+import com.example.castor.YouTubeClientHeaders
 import com.example.model.CastStreamMode
 import com.example.model.ExtractedMedia
 import com.example.model.StreamCandidate
 import com.example.ui.theme.JetBrainsMono
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -108,11 +111,6 @@ private tailrec fun Context.findActivityContext(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivityContext()
     else -> null
 }
-
-private fun hasHardwareRenderNode(): Boolean = runCatching {
-    val driDir = File("/dev/dri")
-    driDir.isDirectory && driDir.listFiles()?.any { it.name.startsWith("renderD") } == true
-}.getOrDefault(false)
 
 @OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -141,15 +139,18 @@ fun ExtractionOverlayDialog(
     val latestActiveStreamMode by rememberUpdatedState(activeStreamMode)
 
     val extractorScript = remember(context) { WebViewCookieHarvester.loadExtractorScript(context) }
-    val useSoftwareLayer = remember { !hasHardwareRenderNode() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var pageProgress by remember(nonce) { mutableIntStateOf(0) }
     var webViewRef by remember(nonce) { mutableStateOf<WebView?>(null) }
     var webViewReleased by remember(nonce) { mutableStateOf(false) }
+    val webViewReleasedFlag = remember(nonce) { AtomicBoolean(false) }
     var rendererCrashed by remember(nonce) { mutableStateOf(false) }
+    val rendererCrashedFlag = remember(nonce) { AtomicBoolean(false) }
     var elapsedMs by remember(nonce) { mutableLongStateOf(0L) }
     var liveSniffedCount by remember(nonce) { mutableIntStateOf(0) }
     var autoPlayProgress by remember(nonce, isCompleted) { mutableFloatStateOf(1f) }
     val pendingHarvestRunnable = remember(nonce) { mutableStateOf<Runnable?>(null) }
+    val pendingPlayRunnable = remember(nonce) { mutableStateOf<Runnable?>(null) }
     val activeFinalizeHarvest = remember(nonce) { mutableStateOf<((String?) -> Unit)?>(null) }
     val harvestSent = remember(nonce) { AtomicBoolean(false) }
     val webViewDestroyed = remember(nonce) { AtomicBoolean(false) }
@@ -157,6 +158,7 @@ fun ExtractionOverlayDialog(
     val networkUrlMimes = remember(nonce) { ConcurrentHashMap<String, String>() }
     val sniffedCounter = remember(nonce) { AtomicInteger(0) }
     val fastPathScheduled = remember(nonce) { AtomicBoolean(false) }
+    val progressPlayTriggered = remember(nonce) { AtomicBoolean(false) }
 
     val safeNoOpWebViewClient = remember(nonce) {
         object : WebViewClient() {
@@ -174,20 +176,41 @@ fun ExtractionOverlayDialog(
             runCatching { webViewRef?.removeCallbacks(pending) }
             pendingHarvestRunnable.value = null
         }
+        val playPending = pendingPlayRunnable.value
+        if (playPending != null) {
+            runCatching { wv?.removeCallbacks(playPending) }
+            runCatching { webViewRef?.removeCallbacks(playPending) }
+            pendingPlayRunnable.value = null
+        }
+    }
+
+    fun triggerDesktopPlay(wv: WebView?) {
+        if (wv == null || harvestSent.get() || webViewDestroyed.get() || webViewReleasedFlag.get() || rendererCrashedFlag.get()) {
+            return
+        }
+        runCatching {
+            wv.evaluateJavascript(WebViewCookieHarvester.DESKTOP_VIEWPORT_AND_PLAY_SCRIPT, null)
+        }
     }
 
     fun destroyWebViewSafely(wv: WebView?) {
         if (wv == null) return
         if (!webViewDestroyed.compareAndSet(false, true)) return
+        webViewReleasedFlag.set(true)
         cancelPendingRunnable(wv)
         if (webViewRef === wv) webViewRef = null
-        runCatching { wv.stopLoading() }
-        runCatching { wv.onPause() }
+        if (!rendererCrashedFlag.get()) {
+            runCatching { wv.stopLoading() }
+            runCatching { wv.onPause() }
+        }
         runCatching { wv.webChromeClient = null }
         runCatching { wv.webViewClient = safeNoOpWebViewClient }
         runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
-        runCatching { wv.removeAllViews() }
-        runCatching { wv.destroy() }
+        // Defer native WebView destruction to the next main-loop turn so any in-flight
+        // Chromium/Compose callback unwinds cleanly without tearing down AwContents mid-call.
+        mainHandler.post {
+            runCatching { wv.destroy() }
+        }
     }
 
     fun triggerHarvest(wv: WebView?, fallbackUrl: String) {
@@ -195,7 +218,7 @@ fun ExtractionOverlayDialog(
         cancelPendingRunnable(wv)
         val effectivePageUrl = runCatching { wv?.url }.getOrNull()?.takeIf { it.startsWith("http", true) } ?: fallbackUrl
         val ua = runCatching { wv?.settings?.userAgentString }.getOrNull().orEmpty()
-            .ifBlank { com.example.castor.YouTubeClientHeaders.ANDROID_MOBILE_UA }
+            .ifBlank { YouTubeClientHeaders.CHROME_DESKTOP_UA }
 
         val harvestFinalized = AtomicBoolean(false)
         val finalizeHarvest: (String?) -> Unit = { rawJs ->
@@ -204,6 +227,7 @@ fun ExtractionOverlayDialog(
                 cancelPendingRunnable(wv)
                 // Tear down the temporary WebView as soon as metadata is captured so heavy pages
                 // never keep consuming Chromium renderer RAM/CPU while yt-dlp resolves the stream.
+                webViewReleasedFlag.set(true)
                 webViewReleased = true
                 scope.launch {
                     val cookiesMap = WebViewCookieHarvester.collectCookiesForUrlAsync(
@@ -298,13 +322,13 @@ fun ExtractionOverlayDialog(
                 fastPathScheduled.compareAndSet(false, true)
             ) {
                 latestOnStageUpdate("Stream detected — capturing cookies & clean URL…")
-                scheduleHarvest(webViewRef, targetUrl, 450L)
+                scheduleHarvest(webViewRef, targetUrl, 650L)
             }
             delay(100L)
         }
     }
 
-    // Fast-path direct media URLs and enforce a strict upper wait bound on webpage loading
+    // Fast-path direct media URLs and enforce an upper wait bound on desktop page loading + play click
     // so slow ad scripts never stall cookie + clean-URL extraction.
     LaunchedEffect(nonce, isDirectUrl, isCompleted) {
         if (isCompleted) return@LaunchedEffect
@@ -313,7 +337,7 @@ fun ExtractionOverlayDialog(
             triggerHarvest(webViewRef, targetUrl)
             return@LaunchedEffect
         }
-        delay(4_500L)
+        delay(8_500L)
         if (!harvestSent.get()) {
             latestOnStageUpdate("Running extractor script & cookies…")
             triggerHarvest(webViewRef, targetUrl)
@@ -541,17 +565,17 @@ fun ExtractionOverlayDialog(
                                         )
                                     }
                                 } else {
-                                    AndroidView(
+                                    key(nonce) {
+                                        AndroidView(
                                         factory = { ctx ->
                                             val hostCtx = ctx.findActivityContext() ?: ctx
                                             WebView(hostCtx).apply {
                                                 id = View.generateViewId()
                                                 setBackgroundColor(android.graphics.Color.BLACK)
-                                                if (useSoftwareLayer) {
-                                                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                                                }
                                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
+                                                    // Keep renderer priority IMPORTANT during active extraction so
+                                                    // low-memory devices/emulators don't SIGKILL it mid-harvest.
+                                                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                                                 }
                                                 webViewRef = this
                                                 isClickable = false
@@ -568,17 +592,21 @@ fun ExtractionOverlayDialog(
                                                     setAcceptThirdPartyCookies(webViewInstance, true)
                                                 }
                                                 settings.apply {
+                                                    userAgentString = YouTubeClientHeaders.CHROME_DESKTOP_UA
                                                     javaScriptEnabled = true
                                                     domStorageEnabled = true
-                                                    blockNetworkImage = true
-                                                    loadsImagesAutomatically = false
+                                                    databaseEnabled = false
+                                                    blockNetworkImage = false
+                                                    loadsImagesAutomatically = true
                                                     allowFileAccess = false
                                                     allowContentAccess = false
                                                     javaScriptCanOpenWindowsAutomatically = false
                                                     setSupportMultipleWindows(false)
-                                                    mediaPlaybackRequiresUserGesture = true
+                                                    setGeolocationEnabled(false)
+                                                    mediaPlaybackRequiresUserGesture = false
                                                     useWideViewPort = true
                                                     loadWithOverviewMode = true
+                                                    textZoom = 100
                                                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                                         safeBrowsingEnabled = false
@@ -586,14 +614,22 @@ fun ExtractionOverlayDialog(
                                                 }
                                                 webChromeClient = object : WebChromeClient() {
                                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                                        if (!webViewDestroyed.get() && !webViewReleased) {
+                                                        if (!webViewDestroyed.get() && !webViewReleasedFlag.get()) {
                                                             pageProgress = newProgress
+                                                            if (newProgress >= 65 && progressPlayTriggered.compareAndSet(false, true)) {
+                                                                triggerDesktopPlay(view)
+                                                            }
                                                         }
+                                                    }
+
+                                                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                                        // Prevent HTML5 players from opening a fullscreen video surface inside the dialog
+                                                        runCatching { callback?.onCustomViewHidden() }
                                                     }
                                                 }
                                                 webViewClient = object : WebViewClient() {
                                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                                        if (webViewDestroyed.get() || webViewReleased) return
+                                                        if (webViewDestroyed.get() || webViewReleasedFlag.get()) return
                                                         if (!url.isNullOrBlank()) {
                                                             runCatching {
                                                                 val u = URI(url)
@@ -602,14 +638,14 @@ fun ExtractionOverlayDialog(
                                                                 }
                                                             }
                                                         }
-                                                        latestOnStageUpdate("Loading page & collecting cookies…")
+                                                        latestOnStageUpdate("Loading desktop page & collecting cookies…")
                                                     }
 
                                                     override fun shouldInterceptRequest(
                                                         view: WebView?,
                                                         request: WebResourceRequest?,
                                                     ): WebResourceResponse? {
-                                                        if (webViewDestroyed.get() || webViewReleased) return null
+                                                        if (webViewDestroyed.get() || webViewReleasedFlag.get()) return null
                                                         val reqUrl = request?.url?.toString().orEmpty()
                                                         if (reqUrl.startsWith("http", ignoreCase = true)) {
                                                             runCatching {
@@ -632,9 +668,18 @@ fun ExtractionOverlayDialog(
                                                     }
 
                                                     override fun onPageFinished(view: WebView?, url: String?) {
-                                                        if (harvestSent.get() || webViewDestroyed.get() || webViewReleased) return
-                                                        val settleMs = if (sniffedCounter.get() > 0) 500L else 1_100L
-                                                        latestOnStageUpdate("Page ready — running script & cookie harvest…")
+                                                        if (harvestSent.get() || webViewDestroyed.get() || webViewReleasedFlag.get()) return
+                                                        triggerDesktopPlay(view)
+                                                        latestOnStageUpdate("Desktop mode · pressing play to load stream…")
+                                                        val playRetry = Runnable {
+                                                            pendingPlayRunnable.value = null
+                                                            if (!harvestSent.get() && !webViewDestroyed.get() && !webViewReleasedFlag.get() && sniffedCounter.get() == 0) {
+                                                                triggerDesktopPlay(view)
+                                                            }
+                                                        }
+                                                        pendingPlayRunnable.value = playRetry
+                                                        view?.postDelayed(playRetry, 800L)
+                                                        val settleMs = if (sniffedCounter.get() > 0) 650L else 2_600L
                                                         scheduleHarvest(view, url ?: targetUrl, settleMs)
                                                     }
 
@@ -651,7 +696,10 @@ fun ExtractionOverlayDialog(
                                                             "ExtractionOverlay",
                                                             "WebView renderer gone (didCrash=$crashed); falling back to collected cookies & hits",
                                                         )
+                                                        rendererCrashedFlag.set(true)
+                                                        webViewReleasedFlag.set(true)
                                                         cancelPendingRunnable(view)
+                                                        runCatching { view?.webChromeClient = null }
                                                         runCatching { view?.webViewClient = safeNoOpWebViewClient }
                                                         rendererCrashed = true
                                                         // Flip Compose state so AndroidView unmounts cleanly and invokes onRelease
@@ -679,7 +727,8 @@ fun ExtractionOverlayDialog(
                                             destroyWebViewSafely(wv)
                                         },
                                         modifier = Modifier.fillMaxSize(),
-                                    )
+                                        )
+                                    }
                                 }
 
                                 // Compose-level pointer swallow overlay so touches/scrolls never reach WebView
@@ -716,7 +765,7 @@ fun ExtractionOverlayDialog(
                                             modifier = Modifier.size(13.dp),
                                         )
                                         Text(
-                                            text = "Touch Locked · Extracting",
+                                            text = "Desktop · Touch Locked",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = Color.White,

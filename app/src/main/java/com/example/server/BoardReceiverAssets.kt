@@ -547,6 +547,188 @@ object BoardReceiverAssets {
     #boardStage.tr-fade { animation: bStageFade 0.48s cubic-bezier(0.22, 1, 0.36, 1) both; }
     #boardStage.tr-slide { animation: bStageSlide 0.52s cubic-bezier(0.22, 1, 0.36, 1) both; }
     #boardStage.tr-zoom { animation: bStageZoom 0.48s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    /* Structured non-custom TV layouts (safe 64px margin, flex stack/split, 32px+ min text) */
+    .b-struct-stage {
+      position: absolute;
+      inset: 0;
+      box-sizing: border-box;
+      padding: calc(64px * var(--b-scale));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: calc(36px * var(--b-scale));
+      overflow: hidden;
+    }
+    .b-struct-stage.is-embed-full {
+      padding: calc(28px * var(--b-scale));
+    }
+    .b-struct-main {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 0;
+      max-height: 100%;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: calc(20px * var(--b-scale));
+    }
+    .b-struct-main.is-centered {
+      align-items: center;
+      text-align: center;
+    }
+    .b-struct-main.is-left {
+      align-items: flex-start;
+      text-align: left;
+    }
+    .b-struct-stage.has-split .b-struct-main {
+      flex: 1 1 58%;
+      max-width: 58%;
+      align-items: flex-start;
+      text-align: left;
+    }
+    .b-struct-side {
+      flex: 0 0 38%;
+      width: 38%;
+      max-width: 38%;
+      min-width: 0;
+      max-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: calc(16px * var(--b-scale));
+    }
+    .b-struct-kicker {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      font-size: calc(34px * var(--b-scale));
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      color: var(--b-accent);
+      line-height: 1.15;
+      max-width: 100%;
+    }
+    .b-struct-title {
+      font-weight: 900;
+      line-height: 1.04;
+      color: var(--b-text);
+      max-width: 100%;
+      overflow-wrap: break-word;
+      word-break: normal;
+    }
+    .b-struct-detail {
+      font-weight: 600;
+      line-height: 1.24;
+      color: var(--b-muted);
+      max-width: 100%;
+      overflow-wrap: break-word;
+      word-break: normal;
+      white-space: pre-wrap;
+    }
+    .b-struct-timer {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      line-height: 0.98;
+      color: var(--b-accent);
+      max-width: 100%;
+      transition: color 0.3s ease;
+    }
+    .b-struct-serving {
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.0;
+      color: var(--b-text);
+      max-width: 100%;
+      overflow-wrap: break-word;
+      word-break: normal;
+    }
+    .b-struct-wifi-block {
+      display: flex;
+      flex-direction: column;
+      gap: calc(6px * var(--b-scale));
+      max-width: 100%;
+    }
+    .b-struct-wifi-label {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      font-size: calc(32px * var(--b-scale));
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--b-accent);
+      line-height: 1.15;
+    }
+    .b-struct-wifi-pass {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      font-size: calc(46px * var(--b-scale));
+      color: var(--b-text);
+      line-height: 1.15;
+      overflow-wrap: anywhere;
+    }
+    .b-struct-next-card {
+      margin-top: calc(10px * var(--b-scale));
+      width: 100%;
+      box-sizing: border-box;
+      padding: calc(20px * var(--b-scale)) calc(28px * var(--b-scale));
+      border-radius: calc(22px * var(--b-scale));
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: flex;
+      align-items: baseline;
+      gap: calc(20px * var(--b-scale));
+    }
+    #boardStage.light-theme .b-struct-next-card {
+      background: rgba(255, 255, 255, 0.84);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+    .b-struct-qr-card {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: calc(14px * var(--b-scale));
+      padding: calc(18px * var(--b-scale));
+      border-radius: calc(24px * var(--b-scale));
+      background: #FFFFFF;
+      color: #043730;
+      box-shadow: 0 20px 54px rgba(0, 0, 0, 0.38);
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .b-struct-qr-cap {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      font-size: calc(32px * var(--b-scale));
+      line-height: 1.18;
+      text-align: center;
+      color: #043730;
+      max-width: 100%;
+      overflow-wrap: break-word;
+    }
+    .b-struct-photo {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      max-height: 100%;
+      border-radius: calc(26px * var(--b-scale));
+      object-fit: cover;
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: block;
+    }
+    .b-struct-clock-pill {
+      position: absolute;
+      top: calc(24px * var(--b-scale));
+      right: calc(64px * var(--b-scale));
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: calc(34px * var(--b-scale));
+      font-weight: 800;
+      color: var(--b-muted);
+      z-index: 60;
+      text-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    }
     """.trimIndent()
 
     val BOARD_HTML_MARKUP: String = """
@@ -727,9 +909,66 @@ object BoardReceiverAssets {
       refitBoardText();
     }
 
+    function fitTwoWayText(el, scale, stageW, stageH) {
+      if (!el || el.style.display === 'none') return;
+      const parent = el.parentElement;
+      const innerH = Math.max(120, stageH - 128 * scale);
+      const availW = Math.max(60, (parent && parent.clientWidth > 20 ? parent.clientWidth : (stageW - 128 * scale)) - 2);
+      const hShare = Number(el.dataset.fitHshare || 0.62);
+      const availH = Math.max(36 * scale, innerH * hShare);
+      const minPx = Number(el.dataset.fitMin || 32) * scale;
+      const maxPx = Math.max(minPx, Number(el.dataset.fitMax || 160) * scale);
+      let lo = minPx, hi = maxPx, best = minPx;
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) * 0.5;
+        el.style.fontSize = mid.toFixed(1) + 'px';
+        if (el.scrollWidth <= availW + 1 && el.scrollHeight <= availH + 1) {
+          best = mid;
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      el.style.fontSize = best.toFixed(1) + 'px';
+    }
+
+    function refitStructuredBoard() {
+      const stage = document.getElementById('boardStage');
+      if (!stage) return;
+      const struct = stage.querySelector('.b-struct-stage');
+      if (!struct) return;
+      const w = stage.clientWidth || 1280;
+      const h = stage.clientHeight || 720;
+      const scale = Math.max(0.2, w / 1280);
+      const innerH = Math.max(120, h - 128 * scale);
+      // Size QR canvases >= 300px at 720p while fitting smaller 21:9 aspect ratios cleanly
+      struct.querySelectorAll('canvas[data-struct-qr="1"]').forEach((qc) => {
+        const hasCap = qc.dataset.hasCap === '1';
+        const capReserve = hasCap ? 74 * scale : 24 * scale;
+        const maxSideH = Math.max(120 * scale, innerH - capReserve - 24 * scale);
+        const sidePane = qc.closest('.b-struct-side');
+        const maxSideW = sidePane && sidePane.clientWidth > 40 ? (sidePane.clientWidth - 38 * scale) : (360 * scale);
+        const target = Math.min(340 * scale, maxSideH, maxSideW);
+        const clamped = Math.max(Math.min(300 * scale, maxSideH, maxSideW), target);
+        qc.style.width = Math.round(clamped) + 'px';
+        qc.style.height = Math.round(clamped) + 'px';
+      });
+      struct.querySelectorAll('.b-fit').forEach((el) => fitTwoWayText(el, scale, w, h));
+      const main = struct.querySelector('.b-struct-main');
+      if (main && main.scrollHeight > innerH + 2) {
+        const ratio = Math.max(0.55, innerH / Math.max(1, main.scrollHeight));
+        main.querySelectorAll('.b-fit').forEach((el) => {
+          const minPx = Number(el.dataset.fitMin || 32) * scale;
+          const cur = parseFloat(el.style.fontSize || '40');
+          el.style.fontSize = Math.max(minPx, cur * ratio).toFixed(1) + 'px';
+        });
+      }
+    }
+
     function refitBoardText() {
       const stage = document.getElementById('boardStage');
       if (!stage) return;
+      refitStructuredBoard();
       const maxH = (stage.clientHeight || 720) * 0.44;
       stage.querySelectorAll('.b-text-box[data-autofit="1"]').forEach((box) => {
         const layer = box.closest('.b-layer');
@@ -742,6 +981,120 @@ object BoardReceiverAssets {
           box.style.fontSize = 'calc(' + (base * mult).toFixed(1) + 'px * var(--b-scale))';
         }
       });
+    }
+
+    function formatBoardClockParts(h24, min, use24) {
+      const hh = Math.max(0, Math.min(23, Number(h24 || 0)));
+      const mm = String(Math.max(0, Math.min(59, Number(min || 0)))).padStart(2, '0');
+      if (use24) return String(hh).padStart(2, '0') + ':' + mm;
+      const ampm = hh < 12 ? 'AM' : 'PM';
+      const h12 = hh === 0 ? 12 : (hh > 12 ? hh - 12 : hh);
+      return h12 + ':' + mm + ' ' + ampm;
+    }
+
+    function computeBoardTargetEpochMs(c, now) {
+      const d = new Date(now);
+      d.setHours(Number(c.targetTimeHour || 0), Number(c.targetTimeMinute || 0), 0, 0);
+      if (d.getTime() <= now + 1000) d.setDate(d.getDate() + 1);
+      return d.getTime();
+    }
+
+    function formatBoardTargetTime(c, now) {
+      const tMs = (c.timerRunning && c.timerEndEpochMs > 0) ? c.timerEndEpochMs : computeBoardTargetEpochMs(c, now);
+      const dNow = new Date(now);
+      const dTgt = new Date(tMs);
+      const tomorrow = dTgt.getFullYear() !== dNow.getFullYear() || dTgt.getMonth() !== dNow.getMonth() || dTgt.getDate() !== dNow.getDate();
+      const h24 = (c.timerRunning && c.timerEndEpochMs > 0) ? dTgt.getHours() : Number(c.targetTimeHour || 0);
+      const min = (c.timerRunning && c.timerEndEpochMs > 0) ? dTgt.getMinutes() : Number(c.targetTimeMinute || 0);
+      const tStr = formatBoardClockParts(h24, min, !!c.use24Hour);
+      return tomorrow ? ('Tomorrow ' + tStr) : tStr;
+    }
+
+    function computeBoardCountdownRem(c, now) {
+      if (c.timerRunning && c.timerEndEpochMs > 0) {
+        return (c.timerEndEpochMs - now) / 1000;
+      }
+      if (c.timerEndEpochMs > 0 && c.timerPausedRemainingSec === 0) {
+        return 0;
+      }
+      if (typeof c.timerPausedRemainingSec === 'number' && c.timerPausedRemainingSec > 0) {
+        return c.timerPausedRemainingSec;
+      }
+      if (String(c.timerMode || '').toUpperCase() === 'COUNTDOWN_TO_TIME') {
+        return Math.max(0, (computeBoardTargetEpochMs(c, now) - now) / 1000);
+      }
+      return Number(c.countdownDurationSec || 0);
+    }
+
+    function parseWifiQrPayload(raw) {
+      if (!raw || !/^WIFI:/i.test(raw)) return null;
+      const body = raw.slice(5);
+      const tokens = {};
+      let cur = '', esc = false;
+      for (let i = 0; i < body.length; i++) {
+        const ch = body.charAt(i);
+        if (esc) { cur += '\\' + ch; esc = false; }
+        else if (ch === '\\') { esc = true; }
+        else if (ch === ';') {
+          const idx = cur.indexOf(':');
+          if (idx > 0) {
+            tokens[cur.slice(0, idx).toUpperCase()] = cur.slice(idx + 1).replace(/\\(.)/g, '$1');
+          }
+          cur = '';
+        } else { cur += ch; }
+      }
+      return { ssid: tokens.S || '', pass: tokens.P || '', sec: (tokens.T || 'WPA').toUpperCase() };
+    }
+
+    function parseScheduleTimeMin(raw, isEnd) {
+      const m = String(raw || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?(?:\s*[-–]\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
+      if (!m) return null;
+      const hRawS = isEnd ? m[4] : m[1];
+      if (!hRawS) return null;
+      const hRaw = parseInt(hRawS, 10);
+      const min = Math.max(0, Math.min(59, parseInt((isEnd ? m[5] : m[2]) || '0', 10)));
+      const ampm = String((isEnd ? m[6] : m[3]) || '').toUpperCase();
+      let h24 = hRaw;
+      if (ampm === 'AM') h24 = hRaw === 12 ? 0 : Math.max(0, Math.min(11, hRaw));
+      else if (ampm === 'PM') h24 = hRaw === 12 ? 12 : (hRaw % 12) + 12;
+      else h24 = Math.max(0, Math.min(23, hRaw));
+      return h24 * 60 + min;
+    }
+
+    function evaluateBoardSchedule(raw, now) {
+      const rows = String(raw || '').split('\n').map(s => s.trim()).filter(Boolean).map((line) => {
+        const idx = line.indexOf('|');
+        const timeText = idx >= 0 ? line.slice(0, idx).trim() : '';
+        const title = idx >= 0 ? line.slice(idx + 1).trim() : line;
+        return {
+          timeText,
+          title,
+          startMin: timeText ? parseScheduleTimeMin(timeText, false) : null,
+          endMin: timeText ? parseScheduleTimeMin(timeText, true) : null,
+        };
+      }).filter(r => r.title || r.timeText);
+      if (!rows.length) return { state: 'EMPTY', current: null, next: null };
+      const timed = rows.filter(r => r.startMin !== null).sort((a, b) => a.startMin - b.startMin);
+      if (!timed.length) return { state: 'ACTIVE', current: rows[0], next: rows[1] || null };
+      const d = new Date(now);
+      const nowMin = d.getHours() * 60 + d.getMinutes();
+      if (nowMin < timed[0].startMin) return { state: 'BEFORE_FIRST', current: null, next: timed[0] };
+      let curIdx = -1;
+      for (let i = 0; i < timed.length; i++) {
+        if (nowMin >= timed[i].startMin) curIdx = i;
+        else break;
+      }
+      if (curIdx >= 0 && curIdx < timed.length - 1) {
+        return { state: 'ACTIVE', current: timed[curIdx], next: timed[curIdx + 1] };
+      }
+      const last = timed[timed.length - 1];
+      const gaps = [];
+      for (let i = 0; i < timed.length - 1; i++) gaps.push(Math.max(15, timed[i + 1].startMin - timed[i].startMin));
+      gaps.sort((a, b) => a - b);
+      const defDur = gaps.length ? Math.max(15, Math.min(60, gaps[Math.floor(gaps.length / 2)])) : 60;
+      const lastEnd = last.endMin !== null ? last.endMin : (last.startMin + defDur);
+      if (nowMin >= lastEnd) return { state: 'FINISHED', current: null, next: null };
+      return { state: 'ACTIVE', current: last, next: null };
     }
 
     function upgradeLegacyToV2(c, fallbackTitle, fallbackBody) {
@@ -908,16 +1261,21 @@ object BoardReceiverAssets {
       const secondaryAccent = c.secondaryAccent || resolveContrastPartner(accent, isLight);
       stage.classList.toggle('light-theme', isLight);
 
+      const layoutName = String(c.layout || 'CUSTOM').toUpperCase();
+      const addonKind = String(c.addonKind || 'NONE').toUpperCase();
+      const isStruct = layoutName !== 'CUSTOM';
+      const photoUri = bg.imageDataUri ? bg.imageDataUri : (bg.imagePath ? $urlResolverName(bg.imagePath) : '');
+      const usesSplitPhoto = isStruct && !!photoUri && (layoutName === 'WELCOME_SPLIT' || addonKind === 'PHOTO');
+
       bgImg.style.display = 'none';
       bgScrim.style.display = 'none';
       if (bgType === 'SOLID') {
         stage.style.background = sHex;
       } else if (bgType === 'LINEAR_GRADIENT') {
         stage.style.background = 'linear-gradient(' + (bg.angleDeg || 145) + 'deg, ' + sHex + ' 0%, ' + mHex + ' 48%, ' + eHex + ' 100%)';
-      } else if (bgType === 'IMAGE' && (bg.imageDataUri || bg.imagePath)) {
+      } else if (bgType === 'IMAGE' && photoUri && !usesSplitPhoto) {
         stage.style.background = eHex;
-        const resolved = bg.imageDataUri ? bg.imageDataUri : $urlResolverName(bg.imagePath);
-        bgImg.src = resolved;
+        bgImg.src = photoUri;
         bgImg.style.display = 'block';
         bgScrim.style.opacity = String(typeof bg.imageScrimOpacity === 'number' ? bg.imageScrimOpacity : 0.45);
         bgScrim.style.display = 'block';
@@ -966,422 +1324,882 @@ object BoardReceiverAssets {
       else if (tr === 'SLIDE') stage.classList.add('tr-slide');
       else if (tr === 'ZOOM') stage.classList.add('tr-zoom');
 
-      // Render Multi-Element Layers
+      // Render Structured Layout OR Legacy Custom Multi-Element Layers
       layersWrap.innerHTML = '';
       const tm = (c.timerMode || 'NONE').toUpperCase();
       const timerNodes = [];
       const clockNodes = [];
       const glassOn = !!bg.glassEnabled;
-
-      (c.elements || []).forEach((el, idx) => {
-        if (!el || el.visible === false) return;
-        const kind = (el.kind || 'TEXT').toUpperCase();
-        if (kind === 'WIDGET' && (el.widgetKind || '').toUpperCase() === 'TIMER' && tm === 'NONE') return;
-
-        const layer = document.createElement('div');
-        layer.className = 'b-layer';
-        layer.style.left = ((el.xPct || 0.5) * 100) + '%';
-        layer.style.top = ((el.yPct || 0.5) * 100) + '%';
-        layer.style.width = ((el.widthPct || 0.84) * 100) + '%';
-        layer.style.zIndex = String(10 + idx);
-        const sc = Number(el.scale || 1);
-        layer.style.setProperty('--el-sc', String(sc));
-        layer.style.transform = 'translate(-50%, -50%) scale(' + sc + ')';
-
-        const align = (el.alignment || 'CENTER').toLowerCase();
-        layer.style.textAlign = align === 'left' ? 'left' : align === 'right' ? 'right' : 'center';
-
-        // Resolve dual animations with fallback to legacy `animation`
-        const legacyAnim = (el.animation || 'NONE').toUpperCase();
-        const openAnim = el.openAnimation ? String(el.openAnimation).toUpperCase() : (
-          legacyAnim === 'FADE_IN' ? 'FADE_IN' :
-          legacyAnim === 'SLIDE_UP' ? 'SLIDE_UP' :
-          legacyAnim === 'ZOOM_IN' ? 'ZOOM_IN' :
-          legacyAnim === 'TYPEWRITER' ? 'TYPEWRITER' :
-          legacyAnim === 'MARQUEE' ? 'NONE' : 'FADE_IN'
-        );
-        const loopAnim = el.loopTextAnimation ? String(el.loopTextAnimation).toUpperCase() : (
-          legacyAnim === 'PULSE_GLOW' ? 'PULSE_GLOW' :
-          legacyAnim === 'MARQUEE' ? 'MARQUEE' : 'NONE'
-        );
-
-        // Type 1: Opening animation on outer layer (with slight stagger for polish)
-        const stagger = Math.min(0.32, idx * 0.06).toFixed(2) + 's';
-        if (openAnim === 'FADE_IN') layer.style.animation = 'bElFade 0.65s ease-out ' + stagger + ' both';
-        else if (openAnim === 'SLIDE_UP') layer.style.animation = 'bElSlide 0.65s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
-        else if (openAnim === 'ZOOM_IN') layer.style.animation = 'bElZoom 0.58s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
-        else if (openAnim === 'POP_BOUNCE') layer.style.animation = 'bElBounce 0.78s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
-        else if (openAnim === 'WIPE_REVEAL') layer.style.animation = 'bElWipe 0.72s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
-        else if (openAnim === 'FLIP_IN') layer.style.animation = 'bElFlip 0.72s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
-
-        // Type 2B: Looping animation wrapper
-        const loopWrap = document.createElement('div');
-        loopWrap.className = 'b-loop-inner';
-        const lDur = (v) => (v / motionSpeed).toFixed(2) + 's';
-        if (loopAnim === 'FLOAT') loopWrap.style.animation = 'bLoopFloat ' + lDur(3.6) + ' ease-in-out infinite';
-        else if (loopAnim === 'PULSE_GLOW') loopWrap.style.animation = 'bPulseGlow ' + lDur(2.4) + ' ease-in-out infinite';
-        else if (loopAnim === 'SHIMMER') loopWrap.style.animation = 'bLoopShimmer ' + lDur(2.8) + ' ease-in-out infinite';
-        else if (loopAnim === 'JIGGLE') loopWrap.style.animation = 'bLoopJiggle ' + lDur(1.8) + ' ease-in-out infinite';
-        else if (loopAnim === 'RAINBOW') loopWrap.style.animation = 'bLoopRainbow ' + lDur(4.2) + ' linear infinite';
-
-        if (kind === 'SHAPE') {
-          layer.style.height = ((el.heightPct || 0.14) * 100) + '%';
-          const shape = document.createElement('div');
-          shape.className = 'b-shape' + (glassOn ? ' glass' : '');
-          const st = (el.shapeType || 'ROUNDED_RECT').toUpperCase();
-          shape.style.background = hexToRgba(el.fillColorHex || accent, el.fillOpacity != null ? el.fillOpacity : 0.18);
-          const bw = Number(el.borderWidthPx || 0);
-          if (bw > 0) shape.style.border = 'calc(' + bw + 'px * var(--b-scale)) solid ' + (el.borderColorHex || accent);
-          shape.style.borderRadius = st === 'PILL' ? '9999px' : st === 'CIRCLE' ? '50%' : st === 'DIVIDER' ? '9999px' : 'calc(24px * var(--b-scale))';
-          if (st === 'DIVIDER') layer.style.height = 'calc(8px * var(--b-scale))';
-          loopWrap.style.height = '100%';
-          loopWrap.appendChild(shape);
-          layer.appendChild(loopWrap);
-          layersWrap.appendChild(layer);
-        } else if (kind === 'WIDGET') {
-          const wk = (el.widgetKind || 'CLOCK').toUpperCase();
-          if (wk === 'QR_CODE') {
-            layer.style.width = 'auto';
-            const card = document.createElement('div');
-            card.className = 'b-qr-card';
-            const qCanvas = document.createElement('canvas');
-            const sidePx = Math.round(240 * Number(el.widthPct || 0.22) / 0.22);
-            qCanvas.style.width = 'calc(' + sidePx + 'px * var(--b-scale))';
-            qCanvas.style.height = 'calc(' + sidePx + 'px * var(--b-scale))';
-            drawQrCanvas(qCanvas, el.qrMatrix || '', Number(el.qrSize || 0));
-            card.appendChild(qCanvas);
-            if (el.text) {
-              const cap = document.createElement('div');
-              cap.className = 'b-qr-cap';
-              cap.textContent = el.text;
-              card.appendChild(cap);
-            }
-            loopWrap.appendChild(card);
-            layer.appendChild(loopWrap);
-          } else if (wk === 'CLOCK') {
-            const cEl = document.createElement('div');
-            cEl.style.fontFamily = el.fontFamilyCss || "'JetBrains Mono', ui-monospace, monospace";
-            cEl.style.fontWeight = String(el.fontWeightCss || 900);
-            cEl.style.fontSize = 'calc(' + (el.fontSizeSp || 84) + 'px * var(--b-scale))';
-            cEl.style.color = el.textColorHex || textCol;
-            cEl.style.fontVariantNumeric = 'tabular-nums';
-            cEl.style.lineHeight = '1.05';
-            if (el.shadowEnabled !== false) cEl.style.textShadow = '0 10px 30px rgba(0,0,0,0.42)';
-            const dEl = document.createElement('div');
-            dEl.className = 'b-clock-date';
-            dEl.style.color = mutedCol;
-            dEl.style.display = el.showDate !== false ? 'block' : 'none';
-            loopWrap.appendChild(cEl);
-            loopWrap.appendChild(dEl);
-            layer.appendChild(loopWrap);
-            clockNodes.push({ timeEl: cEl, dateEl: dEl, use24: !!el.use24Hour, showSec: !!el.showSeconds, showDate: el.showDate !== false });
-          } else if (wk === 'TIMER') {
-            const tEl = document.createElement('div');
-            tEl.style.fontFamily = el.fontFamilyCss || "'JetBrains Mono', ui-monospace, monospace";
-            tEl.style.fontWeight = String(el.fontWeightCss || 900);
-            tEl.style.fontSize = 'calc(' + (el.fontSizeSp || 88) + 'px * var(--b-scale))';
-            tEl.style.color = el.textColorHex || accent;
-            tEl.style.fontVariantNumeric = 'tabular-nums';
-            tEl.style.lineHeight = '1.04';
-            tEl.style.transition = 'color 0.3s ease';
-            if (el.shadowEnabled !== false) tEl.style.textShadow = '0 10px 34px rgba(0,0,0,0.45)';
-            const sEl = document.createElement('div');
-            sEl.className = 'b-timer-sub';
-            sEl.style.color = mutedCol;
-            sEl.style.display = (tm === 'COUNTDOWN_TO_TIME' && c.targetTimeLabel) ? 'block' : 'none';
-            sEl.textContent = c.targetTimeLabel ? ('UNTIL ' + c.targetTimeLabel) : '';
-            loopWrap.appendChild(tEl);
-            loopWrap.appendChild(sEl);
-            layer.appendChild(loopWrap);
-            timerNodes.push({ el: tEl, baseColor: el.textColorHex || accent });
-          } else if (wk === 'EMBED_LINK') {
-            layer.style.height = ((el.heightPct || 0.68) * 100) + '%';
-            loopWrap.style.height = '100%';
-            const card = document.createElement('div');
-            card.className = 'b-embed-card';
-            const rawUrl = String(el.embedUrl || '').trim();
-            const isSafe = /^https?:\/\//i.test(rawUrl);
-            let domainTxt = '';
-            if (isSafe) {
-              try { domainTxt = new URL(rawUrl).hostname.replace(/^www\./i, ''); } catch (_) {}
-            }
-            if (el.showEmbedChrome !== false) {
-              const bar = document.createElement('div');
-              bar.className = 'b-embed-bar';
-              bar.style.color = el.textColorHex || textCol;
-              const dot = document.createElement('span');
-              dot.className = 'b-embed-dot';
-              const titleSpan = document.createElement('span');
-              titleSpan.className = 'b-embed-title';
-              titleSpan.textContent = el.embedLabel || domainTxt || 'Live Embed';
-              bar.appendChild(dot);
-              bar.appendChild(titleSpan);
-              if (domainTxt) {
-                const domSpan = document.createElement('span');
-                domSpan.className = 'b-embed-domain';
-                domSpan.textContent = domainTxt;
-                bar.appendChild(domSpan);
-              }
-              card.appendChild(bar);
-            }
-            const wrap = document.createElement('div');
-            wrap.className = 'b-embed-frame-wrap';
-            if (isSafe) {
-              const iframe = document.createElement('iframe');
-              iframe.className = 'b-embed-frame';
-              iframe.src = rawUrl;
-              iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
-              iframe.setAttribute('allowfullscreen', 'true');
-              iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
-              iframe.setAttribute('loading', 'lazy');
-              wrap.appendChild(iframe);
-            } else {
-              const empty = document.createElement('div');
-              empty.className = 'b-embed-empty';
-              const badge = document.createElement('div');
-              badge.className = 'b-embed-badge';
-              badge.textContent = 'EMBED READY';
-              const msg = document.createElement('div');
-              msg.style.fontWeight = '700';
-              msg.style.fontSize = 'calc(22px * var(--b-scale))';
-              msg.style.color = el.textColorHex || textCol;
-              msg.textContent = 'Paste a Google Slides, OneDrive, or YouTube link';
-              empty.appendChild(badge);
-              empty.appendChild(msg);
-              wrap.appendChild(empty);
-            }
-            card.appendChild(wrap);
-            loopWrap.appendChild(card);
-            layer.appendChild(loopWrap);
-          } else if (wk === 'INFO_CARD') {
-            const parts = String(el.text || 'LABEL\nKey Info\nShort supporting note')
-              .split(/\n|\|/).map((s) => s.trim()).filter(Boolean);
-            const card = document.createElement('div');
-            card.className = 'b-info-card';
-            card.style.color = el.textColorHex || textCol;
-            if (parts[0]) {
-              const k = document.createElement('div');
-              k.className = 'b-info-kicker';
-              k.textContent = parts[0];
-              card.appendChild(k);
-            }
-            if (parts[1]) {
-              const v = document.createElement('div');
-              v.className = 'b-info-value';
-              v.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
-              v.style.fontSize = 'calc(' + (el.fontSizeSp || 34) + 'px * var(--b-scale))';
-              v.textContent = parts[1];
-              card.appendChild(v);
-            }
-            if (parts[2]) {
-              const n = document.createElement('div');
-              n.className = 'b-info-note';
-              n.style.color = mutedCol;
-              n.textContent = parts[2];
-              card.appendChild(n);
-            }
-            loopWrap.appendChild(card);
-            layer.appendChild(loopWrap);
-          } else if (wk === 'AGENDA') {
-            const rows = String(el.text || '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 6);
-            const card = document.createElement('div');
-            card.className = 'b-agenda-card';
-            card.style.color = el.textColorHex || textCol;
-            rows.forEach((line) => {
-              const idx = line.indexOf('|');
-              const tTxt = idx > 0 ? line.slice(0, idx).trim() : '•';
-              const lTxt = idx > 0 ? line.slice(idx + 1).trim() : line;
-              const row = document.createElement('div');
-              row.className = 'b-agenda-row';
-              const tEl = document.createElement('div');
-              tEl.className = 'b-agenda-time';
-              tEl.style.fontSize = 'calc(' + ((el.fontSizeSp || 24) * 0.85) + 'px * var(--b-scale))';
-              tEl.textContent = tTxt;
-              const lEl = document.createElement('div');
-              lEl.className = 'b-agenda-title';
-              lEl.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
-              lEl.style.fontSize = 'calc(' + (el.fontSizeSp || 24) + 'px * var(--b-scale))';
-              lEl.textContent = lTxt;
-              row.appendChild(tEl);
-              row.appendChild(lEl);
-              card.appendChild(row);
-            });
-            loopWrap.appendChild(card);
-            layer.appendChild(loopWrap);
-          } else if (wk === 'PROGRESS') {
-            const pct = Math.max(0, Math.min(100, Number(el.progressPct != null ? el.progressPct : 65)));
-            const card = document.createElement('div');
-            card.className = 'b-progress-card';
-            card.style.color = el.textColorHex || textCol;
-            const head = document.createElement('div');
-            head.className = 'b-progress-head';
-            const lbl = document.createElement('div');
-            lbl.className = 'b-progress-label';
-            lbl.textContent = el.text || 'Progress';
-            const pctEl = document.createElement('div');
-            pctEl.className = 'b-progress-pct';
-            pctEl.textContent = Math.round(pct) + '%';
-            head.appendChild(lbl);
-            head.appendChild(pctEl);
-            const track = document.createElement('div');
-            track.className = 'b-progress-track';
-            const fill = document.createElement('div');
-            fill.className = 'b-progress-fill';
-            fill.style.width = pct + '%';
-            track.appendChild(fill);
-            card.appendChild(head);
-            card.appendChild(track);
-            loopWrap.appendChild(card);
-            layer.appendChild(loopWrap);
-          }
-          layersWrap.appendChild(layer);
-        } else {
-          // TEXT
-          const txt = el.text || '';
-          if (!txt) return;
-          const box = document.createElement('div');
-          box.className = 'b-text-box' + ((el.pillEnabled && glassOn) ? ' glass-pill' : '');
-          box.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
-          box.style.fontWeight = String(el.fontWeightCss || 700);
-          box.style.fontSize = 'calc(' + (el.fontSizeSp || 44) + 'px * var(--b-scale))';
-          box.style.letterSpacing = (el.letterSpacingEm || 0) + 'em';
-          box.style.lineHeight = String(el.lineHeightMult || 1.15);
-          box.style.color = el.textColorHex || textCol;
-          box.style.whiteSpace = loopAnim === 'MARQUEE' ? 'nowrap' : 'pre-wrap';
-
-          if (el.pillEnabled) {
-            box.style.display = 'inline-flex';
-            box.style.padding = 'calc(10px * var(--b-scale)) calc(24px * var(--b-scale))';
-            box.style.borderRadius = (el.pillRadiusDp >= 80 ? '9999px' : ('calc(' + (el.pillRadiusDp || 16) + 'px * var(--b-scale))'));
-            box.style.background = hexToRgba(el.pillColorHex || accent, el.pillOpacity != null ? el.pillOpacity : 0.2);
-          }
-          if (el.outlineEnabled) {
-            box.style.webkitTextStroke = 'calc(' + (el.outlineWidthPx || 2.5) + 'px * var(--b-scale)) ' + (el.outlineColorHex || '#02100D');
-            box.style.paintOrder = 'stroke fill';
-          }
-          if (el.shadowEnabled !== false) {
-            const blur = Number(el.shadowBlurPx != null ? el.shadowBlurPx : 18);
-            box.style.textShadow = '0 6px calc(' + blur + 'px * var(--b-scale)) ' + hexToRgba(el.shadowColorHex || '#000000', 0.65);
-          }
-
-          if (loopAnim === 'MARQUEE') {
-            const mWrap = document.createElement('div');
-            mWrap.className = 'b-marquee-wrap';
-            const mTrack = document.createElement('div');
-            mTrack.className = 'b-marquee-track';
-            const gapVw = Math.round((Number(el.marqueeGapPct || 0.25)) * 100);
-            const dur = Math.max(4, Number(el.marqueeSpeedSec || 14) / motionSpeed);
-            const dirName = (el.marqueeDirection || 'LEFT').toUpperCase() === 'RIGHT' ? 'bMarqueeRight' : 'bMarqueeLeft';
-            mTrack.style.animation = dirName + ' ' + dur.toFixed(1) + 's linear infinite';
-            const span1 = document.createElement('span');
-            span1.textContent = txt;
-            span1.style.paddingRight = gapVw + '%';
-            const span2 = document.createElement('span');
-            span2.textContent = txt;
-            span2.style.paddingRight = gapVw + '%';
-            mTrack.appendChild(span1);
-            mTrack.appendChild(span2);
-            mWrap.appendChild(mTrack);
-            box.appendChild(mWrap);
-          } else if (openAnim === 'TYPEWRITER') {
-            box.textContent = '';
-            let ti = 0;
-            const tt = setInterval(() => {
-              ti++;
-              box.textContent = txt.slice(0, ti);
-              if (ti >= txt.length) clearInterval(tt);
-            }, 28);
-            boardTypeTimers.push(tt);
-          } else {
-            box.textContent = txt;
-          }
-          loopWrap.appendChild(box);
-          layer.appendChild(loopWrap);
-          layersWrap.appendChild(layer);
-          if (el.autoFit && loopAnim !== 'MARQUEE' && openAnim !== 'TYPEWRITER') {
-            box.dataset.autofit = '1';
-            box.dataset.baseFont = String(el.fontSizeSp || 44);
-            const maxH = (stage.clientHeight || 720) * 0.44;
-            let mult = 1.0;
-            while (mult > 0.42 && (box.scrollWidth > layer.clientWidth + 2 || box.scrollHeight > maxH)) {
-              mult *= 0.88;
-              box.style.fontSize = 'calc(' + ((el.fontSizeSp || 44) * mult).toFixed(1) + 'px * var(--b-scale))';
-            }
-          }
-        }
-      });
-
-      // Corner Clock & Progress Bar + Dynamic Timers
       const isCountdown = tm === 'COUNTDOWN' || tm === 'COUNTDOWN_TO_TIME';
-      const showCorner = !!c.showClockCorner && tm !== 'CLOCK';
-      const showBar = isCountdown && c.showProgressBar !== false;
       const useWarn = c.timerWarnings !== false;
       const allowOt = !!c.allowOvertime;
-      const finishedTxt = (c.timerFinishedText || "Time's Up!").trim();
+      const finishedTxt = (c.timerFinishedText || 'Starting now').trim();
       const totalDurSec = Math.max(1, Number(c.countdownDurationSec || 300));
 
-      cornerEl.style.display = showCorner ? 'block' : 'none';
-      progressWrapEl.style.display = showBar ? 'block' : 'none';
+      let structUpdater = null;
+      let structHasClock = false;
 
-      const updateDynamicWidgets = () => {
-        const now = Date.now();
-        const dNow = new Date(now);
-        if (showCorner) {
-          cornerEl.textContent = dNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        }
-        clockNodes.forEach((cn) => {
-          cn.timeEl.textContent = dNow.toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: cn.showSec ? '2-digit' : undefined,
-            hour12: !cn.use24,
-          });
-          if (cn.showDate) {
-            cn.dateEl.textContent = dNow.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+      if (isStruct) {
+        const els = Array.isArray(c.elements) ? c.elements : [];
+        const findById = (id) => els.find(e => e && e.id === id) || null;
+        const findWidget = (wk) => els.find(e => e && e.kind === 'WIDGET' && String(e.widgetKind || '').toUpperCase() === wk) || null;
+        const titleEl = findById('title');
+        const bodyEl = findById('body');
+        const badgeEl = findById('badge');
+        const qrEl = findWidget('QR_CODE');
+        const embedEl = findWidget('EMBED_LINK');
+        const agendaEl = findWidget('AGENDA');
+        const titleFont = (titleEl && titleEl.fontFamilyCss) || "'Space Grotesk', sans-serif";
+        const bodyFont = (bodyEl && bodyEl.fontFamilyCss) || "'Plus Jakarta Sans', 'Inter', sans-serif";
+        const titleText = (titleEl && titleEl.text ? titleEl.text : (fallbackTitle || '')).trim();
+        const bodyText = (bodyEl && bodyEl.text ? bodyEl.text : '').trim();
+        const shadowCss = (!isLight && (!titleEl || titleEl.shadowEnabled !== false)) ? '0 10px 30px rgba(0,0,0,0.42)' : 'none';
+
+        const struct = document.createElement('div');
+        struct.className = 'b-struct-stage';
+
+        // Full-screen web page add-on when not shown as QR
+        const embedUrlRaw = (embedEl && embedEl.embedUrl) ? String(embedEl.embedUrl).trim() : '';
+        const embedIsSafe = /^https?:\/\//i.test(embedUrlRaw);
+        if (addonKind === 'WEB_PAGE' && !c.embedAsQr) {
+          struct.classList.add('is-embed-full');
+          const card = document.createElement('div');
+          card.className = 'b-embed-card';
+          if (embedIsSafe) {
+            const wrap = document.createElement('div');
+            wrap.className = 'b-embed-frame-wrap';
+            const iframe = document.createElement('iframe');
+            iframe.className = 'b-embed-frame';
+            iframe.src = embedUrlRaw;
+            iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
+            iframe.setAttribute('allowfullscreen', 'true');
+            iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+            wrap.appendChild(iframe);
+            card.appendChild(wrap);
+          } else {
+            const empty = document.createElement('div');
+            empty.className = 'b-embed-empty';
+            const ttl = document.createElement('div');
+            ttl.className = 'b-struct-title b-fit';
+            ttl.dataset.fitMin = '40'; ttl.dataset.fitMax = '110'; ttl.dataset.fitHshare = '0.5';
+            ttl.textContent = titleText || 'Web Page';
+            empty.appendChild(ttl);
+            card.appendChild(empty);
           }
-        });
-        timerNodes.forEach((tn) => {
-          const el = tn.el;
-          el.classList.remove('b-warn', 'b-urgent');
-          el.style.color = tn.baseColor;
-          if (tm === 'CLOCK') {
-            el.textContent = dNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          } else if (isCountdown) {
-            let rem = c.timerRunning && c.timerEndEpochMs > 0
-              ? (c.timerEndEpochMs - now) / 1000
-              : Number(c.timerPausedRemainingSec || c.countdownDurationSec || 0);
-            if (rem <= 0) {
-              el.textContent = allowOt ? ('-' + fmtBoardClock(Math.floor(Math.abs(rem)))) : (finishedTxt || '00:00');
-              if (useWarn) el.classList.add('b-urgent');
-              if (showBar) { progressBarEl.style.width = '0%'; progressBarEl.style.backgroundColor = useWarn ? '#FF3B30' : accent; }
-            } else {
-              el.textContent = fmtBoardClock(Math.ceil(rem));
-              if (useWarn && rem <= 15) {
-                el.classList.add('b-urgent');
-                if (showBar) progressBarEl.style.backgroundColor = '#FF3B30';
-              } else if (useWarn && rem <= 60) {
-                el.classList.add('b-warn');
-                if (showBar) progressBarEl.style.backgroundColor = '#FACC15';
-              } else if (showBar) {
-                progressBarEl.style.backgroundColor = accent;
+          struct.appendChild(card);
+          layersWrap.appendChild(struct);
+        } else {
+          const main = document.createElement('div');
+          const isLeftLayout = layoutName === 'LEFT_ANNOUNCEMENT' || layoutName === 'WIFI_SPLIT' || layoutName === 'SCHEDULE_TWO_LEVEL';
+          main.className = 'b-struct-main ' + (isLeftLayout ? 'is-left' : 'is-centered');
+
+          const makeQrSide = (matrix, qSize, caption) => {
+            const side = document.createElement('div');
+            side.className = 'b-struct-side';
+            const card = document.createElement('div');
+            card.className = 'b-struct-qr-card';
+            const qc = document.createElement('canvas');
+            qc.dataset.structQr = '1';
+            qc.dataset.hasCap = caption ? '1' : '0';
+            drawQrCanvas(qc, matrix || '', Number(qSize || 0));
+            card.appendChild(qc);
+            if (caption) {
+              const cap = document.createElement('div');
+              cap.className = 'b-struct-qr-cap';
+              cap.textContent = caption;
+              card.appendChild(cap);
+            }
+            side.appendChild(card);
+            return side;
+          };
+
+          let builtSide = null;
+          const hasQrMatrix = !!(qrEl && Number(qrEl.qrSize || 0) > 0 && qrEl.qrMatrix);
+
+          if (layoutName === 'CENTERED_TIMER') {
+            const kicker = document.createElement('div');
+            kicker.className = 'b-struct-kicker b-fit';
+            kicker.dataset.fitMin = '32'; kicker.dataset.fitMax = '54'; kicker.dataset.fitHshare = '0.16';
+            kicker.textContent = titleText ? (titleText + ' starts in') : 'Starting in';
+            const tEl = document.createElement('div');
+            tEl.className = 'b-struct-timer b-fit';
+            tEl.dataset.fitMin = '110'; tEl.dataset.fitMax = '350'; tEl.dataset.fitHshare = bodyText ? '0.52' : '0.66';
+            tEl.style.textShadow = shadowCss;
+            const doneEl = document.createElement('div');
+            doneEl.className = 'b-struct-title b-fit';
+            doneEl.dataset.fitMin = '48'; doneEl.dataset.fitMax = '160'; doneEl.dataset.fitHshare = bodyText ? '0.56' : '0.78';
+            doneEl.style.fontFamily = titleFont;
+            doneEl.style.textShadow = shadowCss;
+            doneEl.textContent = finishedTxt || 'Starting now';
+            doneEl.style.display = 'none';
+            main.appendChild(kicker);
+            main.appendChild(tEl);
+            main.appendChild(doneEl);
+            if (bodyText) {
+              const det = document.createElement('div');
+              det.className = 'b-struct-detail b-fit';
+              det.dataset.fitMin = '32'; det.dataset.fitMax = '54'; det.dataset.fitHshare = '0.24';
+              det.style.fontFamily = bodyFont;
+              det.textContent = bodyText;
+              main.appendChild(det);
+            }
+            let lastDone = null;
+            structUpdater = (now) => {
+              const rem = computeBoardCountdownRem(c, now);
+              const isDone = rem <= 0 && !allowOt;
+              tEl.classList.remove('b-warn', 'b-urgent');
+              tEl.style.color = accent;
+              if (isDone) {
+                kicker.style.display = 'none';
+                tEl.style.display = 'none';
+                doneEl.style.display = 'block';
+              } else {
+                kicker.style.display = 'block';
+                tEl.style.display = 'block';
+                doneEl.style.display = 'none';
+                tEl.textContent = rem <= 0 ? ('-' + fmtBoardClock(Math.floor(Math.abs(rem)))) : fmtBoardClock(Math.ceil(rem));
+                if (useWarn && rem <= 15) tEl.classList.add('b-urgent');
+                else if (useWarn && rem <= 60) tEl.classList.add('b-warn');
               }
-              if (showBar) {
-                const pct = Math.max(0, Math.min(100, (rem / totalDurSec) * 100));
-                progressBarEl.style.width = pct.toFixed(2) + '%';
+              if (lastDone !== isDone) { lastDone = isDone; refitStructuredBoard(); }
+            };
+          } else if (layoutName === 'TIMER_QR') {
+            const kicker = document.createElement('div');
+            kicker.className = 'b-struct-kicker b-fit';
+            kicker.dataset.fitMin = '32'; kicker.dataset.fitMax = '54'; kicker.dataset.fitHshare = '0.16';
+            kicker.textContent = (titleText && titleText.toUpperCase() !== 'Q&A') ? (titleText + ' in') : 'Q&A in';
+            const tEl = document.createElement('div');
+            tEl.className = 'b-struct-timer b-fit';
+            tEl.dataset.fitMin = '110'; tEl.dataset.fitMax = '350'; tEl.dataset.fitHshare = bodyText ? '0.52' : '0.66';
+            tEl.style.textShadow = shadowCss;
+            const liveTitle = document.createElement('div');
+            liveTitle.className = 'b-struct-title b-fit';
+            liveTitle.dataset.fitMin = '48'; liveTitle.dataset.fitMax = '150'; liveTitle.dataset.fitHshare = bodyText ? '0.54' : '0.76';
+            liveTitle.style.fontFamily = titleFont;
+            liveTitle.style.textShadow = shadowCss;
+            liveTitle.textContent = finishedTxt || 'Ask your questions';
+            liveTitle.style.display = 'none';
+            main.appendChild(kicker);
+            main.appendChild(tEl);
+            main.appendChild(liveTitle);
+            if (bodyText) {
+              const det = document.createElement('div');
+              det.className = 'b-struct-detail b-fit';
+              det.dataset.fitMin = '32'; det.dataset.fitMax = '52'; det.dataset.fitHshare = '0.24';
+              det.style.fontFamily = bodyFont;
+              det.textContent = bodyText;
+              main.appendChild(det);
+            }
+            if (hasQrMatrix) {
+              builtSide = makeQrSide(qrEl.qrMatrix, qrEl.qrSize, (qrEl.text || '').trim());
+              builtSide.style.display = 'none';
+            }
+            let lastQaLive = null;
+            structUpdater = (now) => {
+              const rem = computeBoardCountdownRem(c, now);
+              const qaLive = rem <= 0;
+              tEl.classList.remove('b-warn', 'b-urgent');
+              tEl.style.color = accent;
+              if (qaLive) {
+                kicker.style.display = 'none';
+                tEl.style.display = 'none';
+                liveTitle.style.display = 'block';
+                if (builtSide) {
+                  builtSide.style.display = 'flex';
+                  struct.classList.add('has-split');
+                  main.classList.remove('is-centered');
+                  main.classList.add('is-left');
+                }
+              } else {
+                kicker.style.display = 'block';
+                tEl.style.display = 'block';
+                liveTitle.style.display = 'none';
+                if (builtSide) builtSide.style.display = 'none';
+                struct.classList.remove('has-split');
+                main.classList.add('is-centered');
+                main.classList.remove('is-left');
+                tEl.textContent = fmtBoardClock(Math.ceil(rem));
+                if (useWarn && rem <= 15) tEl.classList.add('b-urgent');
+                else if (useWarn && rem <= 60) tEl.classList.add('b-warn');
+              }
+              if (lastQaLive !== qaLive) { lastQaLive = qaLive; refitStructuredBoard(); }
+            };
+          } else if (layoutName === 'LARGE_TIME') {
+            const headEl = document.createElement('div');
+            headEl.className = 'b-struct-title b-fit';
+            headEl.dataset.fitMin = '48'; headEl.dataset.fitMax = '140'; headEl.dataset.fitHshare = '0.36';
+            headEl.style.fontFamily = titleFont;
+            headEl.style.textShadow = shadowCss;
+            const remEl = document.createElement('div');
+            remEl.className = 'b-struct-timer b-fit';
+            remEl.dataset.fitMin = '88'; remEl.dataset.fitMax = '240'; remEl.dataset.fitHshare = bodyText ? '0.38' : '0.48';
+            remEl.style.textShadow = shadowCss;
+            main.appendChild(headEl);
+            main.appendChild(remEl);
+            if (bodyText) {
+              const det = document.createElement('div');
+              det.className = 'b-struct-detail b-fit';
+              det.dataset.fitMin = '32'; det.dataset.fitMax = '52'; det.dataset.fitHshare = '0.22';
+              det.style.fontFamily = bodyFont;
+              det.textContent = bodyText;
+              main.appendChild(det);
+            }
+            let prevLen = -1;
+            structUpdater = (now) => {
+              const prefix = titleText || 'Back at';
+              const headStr = prefix + ' ' + formatBoardTargetTime(c, now);
+              if (headEl.textContent !== headStr) headEl.textContent = headStr;
+              const rem = computeBoardCountdownRem(c, now);
+              remEl.textContent = rem <= 0 ? (finishedTxt || 'Starting now') : fmtBoardClock(Math.ceil(rem));
+              if (prevLen !== headStr.length) { prevLen = headStr.length; refitStructuredBoard(); }
+            };
+          } else if (layoutName === 'WIFI_SPLIT') {
+            const parsed = qrEl ? parseWifiQrPayload(qrEl.qrPayload) : null;
+            const ssid = (parsed && parsed.ssid) ? parsed.ssid : (titleText || 'Guest Wi-Fi');
+            const pass = parsed ? (parsed.sec === 'OPEN' || parsed.sec === 'NOPASS' ? 'Open network' : (parsed.pass || '')) : (bodyText || '');
+            const netBlock = document.createElement('div');
+            netBlock.className = 'b-struct-wifi-block';
+            const netLbl = document.createElement('div');
+            netLbl.className = 'b-struct-wifi-label';
+            netLbl.textContent = 'NETWORK';
+            const netVal = document.createElement('div');
+            netVal.className = 'b-struct-title b-fit';
+            netVal.dataset.fitMin = '44'; netVal.dataset.fitMax = '128'; netVal.dataset.fitHshare = pass ? '0.46' : '0.70';
+            netVal.style.fontFamily = titleFont;
+            netVal.style.textShadow = shadowCss;
+            netVal.textContent = ssid;
+            netBlock.appendChild(netLbl);
+            netBlock.appendChild(netVal);
+            main.appendChild(netBlock);
+            if (pass) {
+              const pBlock = document.createElement('div');
+              pBlock.className = 'b-struct-wifi-block';
+              const pLbl = document.createElement('div');
+              pLbl.className = 'b-struct-wifi-label';
+              pLbl.textContent = 'PASSWORD';
+              const pVal = document.createElement('div');
+              pVal.className = 'b-struct-wifi-pass b-fit';
+              pVal.dataset.fitMin = '34'; pVal.dataset.fitMax = '64'; pVal.dataset.fitHshare = '0.26';
+              pVal.textContent = pass;
+              pBlock.appendChild(pLbl);
+              pBlock.appendChild(pVal);
+              main.appendChild(pBlock);
+            }
+            if (hasQrMatrix) {
+              builtSide = makeQrSide(qrEl.qrMatrix, qrEl.qrSize, (qrEl.text || '').trim());
+            }
+          } else if (layoutName === 'SCHEDULE_TWO_LEVEL') {
+            const rawAgenda = agendaEl ? (agendaEl.text || '') : '';
+            const kickerEl = document.createElement('div');
+            kickerEl.className = 'b-struct-kicker b-fit';
+            kickerEl.dataset.fitMin = '32'; kickerEl.dataset.fitMax = '46'; kickerEl.dataset.fitHshare = '0.14';
+            const curEl = document.createElement('div');
+            curEl.className = 'b-struct-title b-fit';
+            curEl.dataset.fitMin = '44'; curEl.dataset.fitMax = '136'; curEl.dataset.fitHshare = '0.50';
+            curEl.style.fontFamily = titleFont;
+            curEl.style.textShadow = shadowCss;
+            const nextCard = document.createElement('div');
+            nextCard.className = 'b-struct-next-card';
+            const nextK = document.createElement('span');
+            nextK.className = 'b-struct-kicker';
+            nextK.textContent = 'NEXT';
+            const nextT = document.createElement('span');
+            nextT.style.fontFamily = "'JetBrains Mono', ui-monospace, monospace";
+            nextT.style.fontWeight = '800';
+            nextT.style.fontSize = 'calc(38px * var(--b-scale))';
+            nextT.style.color = accent;
+            nextT.style.flexShrink = '0';
+            const nextV = document.createElement('span');
+            nextV.className = 'b-struct-detail b-fit';
+            nextV.dataset.fitMin = '32'; nextV.dataset.fitMax = '48'; nextV.dataset.fitHshare = '0.18';
+            nextV.style.fontFamily = bodyFont;
+            nextV.style.color = textCol;
+            nextCard.appendChild(nextK);
+            nextCard.appendChild(nextT);
+            nextCard.appendChild(nextV);
+            main.appendChild(kickerEl);
+            main.appendChild(curEl);
+            main.appendChild(nextCard);
+            let lastSchedKey = '';
+            structUpdater = (now) => {
+              const ev = evaluateBoardSchedule(rawAgenda, now);
+              const key = ev.state + '|' + (ev.current ? ev.current.timeText + ':' + ev.current.title : '') + '|' + (ev.next ? ev.next.timeText + ':' + ev.next.title : '');
+              if (key === lastSchedKey) return;
+              lastSchedKey = key;
+              if (ev.state === 'EMPTY') {
+                kickerEl.style.display = 'none';
+                curEl.textContent = titleText || 'No schedule items';
+                nextCard.style.display = 'none';
+              } else if (ev.state === 'BEFORE_FIRST') {
+                kickerEl.style.display = 'block';
+                kickerEl.textContent = 'NEXT' + (ev.next && ev.next.timeText ? (' · ' + ev.next.timeText) : '');
+                curEl.textContent = ev.next ? ev.next.title : '';
+                nextCard.style.display = 'none';
+              } else if (ev.state === 'FINISHED') {
+                kickerEl.style.display = 'none';
+                curEl.textContent = 'All done for today';
+                nextCard.style.display = 'none';
+              } else {
+                kickerEl.style.display = 'block';
+                kickerEl.textContent = 'NOW' + (ev.current && ev.current.timeText ? (' · ' + ev.current.timeText) : '');
+                curEl.textContent = ev.current ? ev.current.title : '';
+                if (ev.next) {
+                  nextCard.style.display = 'flex';
+                  nextT.textContent = ev.next.timeText || '';
+                  nextT.style.display = ev.next.timeText ? 'inline' : 'none';
+                  nextV.textContent = ev.next.title || '';
+                } else {
+                  nextCard.style.display = 'none';
+                }
+              }
+              refitStructuredBoard();
+            };
+          } else if (layoutName === 'DND_MESSAGE') {
+            const ttl = document.createElement('div');
+            ttl.className = 'b-struct-title b-fit';
+            ttl.dataset.fitMin = '48'; ttl.dataset.fitMax = '160'; ttl.dataset.fitHshare = (c.dndHasEndTime || bodyText) ? '0.56' : '0.80';
+            ttl.style.fontFamily = titleFont;
+            ttl.style.textShadow = shadowCss;
+            ttl.textContent = titleText || 'Do not disturb';
+            main.appendChild(ttl);
+            if (c.dndHasEndTime) {
+              const untilEl = document.createElement('div');
+              untilEl.className = 'b-struct-detail b-fit';
+              untilEl.dataset.fitMin = '34'; untilEl.dataset.fitMax = '64'; untilEl.dataset.fitHshare = '0.22';
+              untilEl.style.fontFamily = bodyFont;
+              untilEl.style.color = accent;
+              untilEl.textContent = 'Until ' + formatBoardTargetTime(c, Date.now());
+              main.appendChild(untilEl);
+              structUpdater = (now) => {
+                untilEl.textContent = 'Until ' + formatBoardTargetTime(c, now);
+              };
+            }
+            if (bodyText) {
+              const det = document.createElement('div');
+              det.className = 'b-struct-detail b-fit';
+              det.dataset.fitMin = '32'; det.dataset.fitMax = '52'; det.dataset.fitHshare = '0.22';
+              det.style.fontFamily = bodyFont;
+              det.textContent = bodyText;
+              main.appendChild(det);
+            }
+          } else if (layoutName === 'NOW_SERVING') {
+            const kEl = document.createElement('div');
+            kEl.className = 'b-struct-kicker b-fit';
+            kEl.dataset.fitMin = '32'; kEl.dataset.fitMax = '48'; kEl.dataset.fitHshare = '0.16';
+            kEl.textContent = (badgeEl && badgeEl.text && badgeEl.text.trim()) ? badgeEl.text.trim() : 'NOW SERVING';
+            const numEl = document.createElement('div');
+            numEl.className = 'b-struct-serving b-fit';
+            const isShort = (titleText || '42').length <= 6;
+            numEl.dataset.fitMin = '48';
+            numEl.dataset.fitMax = isShort ? '280' : '150';
+            numEl.dataset.fitHshare = bodyText ? '0.58' : '0.76';
+            numEl.style.fontFamily = titleFont;
+            numEl.style.textShadow = shadowCss;
+            numEl.textContent = titleText || '1';
+            main.appendChild(kEl);
+            main.appendChild(numEl);
+            if (bodyText) {
+              const det = document.createElement('div');
+              det.className = 'b-struct-detail b-fit';
+              det.dataset.fitMin = '32'; det.dataset.fitMax = '52'; det.dataset.fitHshare = '0.22';
+              det.style.fontFamily = bodyFont;
+              det.textContent = bodyText;
+              main.appendChild(det);
+            }
+          } else {
+            // LEFT_ANNOUNCEMENT or WELCOME_SPLIT
+            if (titleText) {
+              const ttl = document.createElement('div');
+              ttl.className = 'b-struct-title b-fit';
+              ttl.dataset.fitMin = '44'; ttl.dataset.fitMax = '160'; ttl.dataset.fitHshare = bodyText ? '0.58' : '0.84';
+              ttl.style.fontFamily = titleFont;
+              ttl.style.textShadow = shadowCss;
+              ttl.textContent = titleText;
+              main.appendChild(ttl);
+            }
+            if (bodyText) {
+              const det = document.createElement('div');
+              det.className = 'b-struct-detail b-fit';
+              det.dataset.fitMin = '32'; det.dataset.fitMax = '56'; det.dataset.fitHshare = titleText ? '0.32' : '0.80';
+              det.style.fontFamily = bodyFont;
+              det.textContent = bodyText;
+              main.appendChild(det);
+            }
+          }
+
+          // Optional right-hand add-on pane (max 1 add-on, skipped if layout already uses split side)
+          if (!builtSide) {
+            if (addonKind === 'PHOTO' || (layoutName === 'WELCOME_SPLIT' && photoUri)) {
+              if (photoUri) {
+                builtSide = document.createElement('div');
+                builtSide.className = 'b-struct-side';
+                const img = document.createElement('img');
+                img.className = 'b-struct-photo';
+                img.src = photoUri;
+                img.alt = '';
+                builtSide.appendChild(img);
+              }
+            } else if (addonKind === 'QR_CODE' && hasQrMatrix) {
+              builtSide = makeQrSide(qrEl.qrMatrix, qrEl.qrSize, (qrEl.text || '').trim());
+            } else if (addonKind === 'WEB_PAGE' && c.embedAsQr && hasQrMatrix) {
+              builtSide = makeQrSide(qrEl.qrMatrix, qrEl.qrSize, (qrEl.text || (embedEl && embedEl.embedLabel) || '').trim());
+            }
+          }
+
+          if (builtSide && builtSide.style.display !== 'none') {
+            struct.classList.add('has-split');
+            main.classList.remove('is-centered');
+            main.classList.add('is-left');
+          }
+          struct.appendChild(main);
+          if (builtSide) struct.appendChild(builtSide);
+
+          if (addonKind === 'CLOCK') {
+            structHasClock = true;
+            const cPill = document.createElement('div');
+            cPill.className = 'b-struct-clock-pill';
+            cPill.id = 'boardStructClock';
+            struct.appendChild(cPill);
+          }
+
+          layersWrap.appendChild(struct);
+          refitStructuredBoard();
+          if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(() => refitStructuredBoard());
+          }
+        }
+
+        const showBar = isCountdown && c.showProgressBar !== false;
+        cornerEl.style.display = 'none';
+        progressWrapEl.style.display = showBar ? 'block' : 'none';
+
+        const updateStructuredDynamic = () => {
+          const now = Date.now();
+          if (structUpdater) structUpdater(now);
+          if (structHasClock) {
+            const cPill = document.getElementById('boardStructClock');
+            if (cPill) {
+              const dNow = new Date(now);
+              cPill.textContent = formatBoardClockParts(dNow.getHours(), dNow.getMinutes(), !!c.use24Hour);
+            }
+          }
+          if (showBar) {
+            const rem = computeBoardCountdownRem(c, now);
+            if (rem <= 0) {
+              progressBarEl.style.width = '0%';
+              progressBarEl.style.backgroundColor = useWarn ? '#FF3B30' : accent;
+            } else {
+              if (useWarn && rem <= 15) progressBarEl.style.backgroundColor = '#FF3B30';
+              else if (useWarn && rem <= 60) progressBarEl.style.backgroundColor = '#FACC15';
+              else progressBarEl.style.backgroundColor = accent;
+              const pct = Math.max(0, Math.min(100, (rem / totalDurSec) * 100));
+              progressBarEl.style.width = pct.toFixed(2) + '%';
+            }
+          }
+        };
+
+        updateStructuredDynamic();
+        if (structUpdater || structHasClock || showBar) {
+          boardTickTimer = setInterval(updateStructuredDynamic, 450);
+        }
+      } else {
+        (c.elements || []).forEach((el, idx) => {
+          if (!el || el.visible === false) return;
+          const kind = (el.kind || 'TEXT').toUpperCase();
+          if (kind === 'WIDGET' && (el.widgetKind || '').toUpperCase() === 'TIMER' && tm === 'NONE') return;
+
+          const layer = document.createElement('div');
+          layer.className = 'b-layer';
+          layer.style.left = ((el.xPct || 0.5) * 100) + '%';
+          layer.style.top = ((el.yPct || 0.5) * 100) + '%';
+          layer.style.width = ((el.widthPct || 0.84) * 100) + '%';
+          layer.style.zIndex = String(10 + idx);
+          const sc = Number(el.scale || 1);
+          layer.style.setProperty('--el-sc', String(sc));
+          layer.style.transform = 'translate(-50%, -50%) scale(' + sc + ')';
+
+          const align = (el.alignment || 'CENTER').toLowerCase();
+          layer.style.textAlign = align === 'left' ? 'left' : align === 'right' ? 'right' : 'center';
+
+          const legacyAnim = (el.animation || 'NONE').toUpperCase();
+          const openAnim = el.openAnimation ? String(el.openAnimation).toUpperCase() : (
+            legacyAnim === 'FADE_IN' ? 'FADE_IN' :
+            legacyAnim === 'SLIDE_UP' ? 'SLIDE_UP' :
+            legacyAnim === 'ZOOM_IN' ? 'ZOOM_IN' :
+            legacyAnim === 'TYPEWRITER' ? 'TYPEWRITER' :
+            legacyAnim === 'MARQUEE' ? 'NONE' : 'FADE_IN'
+          );
+          const loopAnim = el.loopTextAnimation ? String(el.loopTextAnimation).toUpperCase() : (
+            legacyAnim === 'PULSE_GLOW' ? 'PULSE_GLOW' :
+            legacyAnim === 'MARQUEE' ? 'MARQUEE' : 'NONE'
+          );
+
+          const stagger = Math.min(0.32, idx * 0.06).toFixed(2) + 's';
+          if (openAnim === 'FADE_IN') layer.style.animation = 'bElFade 0.65s ease-out ' + stagger + ' both';
+          else if (openAnim === 'SLIDE_UP') layer.style.animation = 'bElSlide 0.65s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+          else if (openAnim === 'ZOOM_IN') layer.style.animation = 'bElZoom 0.58s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+          else if (openAnim === 'POP_BOUNCE') layer.style.animation = 'bElBounce 0.78s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+          else if (openAnim === 'WIPE_REVEAL') layer.style.animation = 'bElWipe 0.72s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+          else if (openAnim === 'FLIP_IN') layer.style.animation = 'bElFlip 0.72s cubic-bezier(0.22,1,0.36,1) ' + stagger + ' both';
+
+          const loopWrap = document.createElement('div');
+          loopWrap.className = 'b-loop-inner';
+          const lDur = (v) => (v / motionSpeed).toFixed(2) + 's';
+          if (loopAnim === 'FLOAT') loopWrap.style.animation = 'bLoopFloat ' + lDur(3.6) + ' ease-in-out infinite';
+          else if (loopAnim === 'PULSE_GLOW') loopWrap.style.animation = 'bPulseGlow ' + lDur(2.4) + ' ease-in-out infinite';
+          else if (loopAnim === 'SHIMMER') loopWrap.style.animation = 'bLoopShimmer ' + lDur(2.8) + ' ease-in-out infinite';
+          else if (loopAnim === 'JIGGLE') loopWrap.style.animation = 'bLoopJiggle ' + lDur(1.8) + ' ease-in-out infinite';
+          else if (loopAnim === 'RAINBOW') loopWrap.style.animation = 'bLoopRainbow ' + lDur(4.2) + ' linear infinite';
+
+          if (kind === 'SHAPE') {
+            layer.style.height = ((el.heightPct || 0.14) * 100) + '%';
+            const shape = document.createElement('div');
+            shape.className = 'b-shape' + (glassOn ? ' glass' : '');
+            const st = (el.shapeType || 'ROUNDED_RECT').toUpperCase();
+            shape.style.background = hexToRgba(el.fillColorHex || accent, el.fillOpacity != null ? el.fillOpacity : 0.18);
+            const bw = Number(el.borderWidthPx || 0);
+            if (bw > 0) shape.style.border = 'calc(' + bw + 'px * var(--b-scale)) solid ' + (el.borderColorHex || accent);
+            shape.style.borderRadius = st === 'PILL' ? '9999px' : st === 'CIRCLE' ? '50%' : st === 'DIVIDER' ? '9999px' : 'calc(24px * var(--b-scale))';
+            if (st === 'DIVIDER') layer.style.height = 'calc(8px * var(--b-scale))';
+            loopWrap.style.height = '100%';
+            loopWrap.appendChild(shape);
+            layer.appendChild(loopWrap);
+            layersWrap.appendChild(layer);
+          } else if (kind === 'WIDGET') {
+            const wk = (el.widgetKind || 'CLOCK').toUpperCase();
+            if (wk === 'QR_CODE') {
+              layer.style.width = 'auto';
+              const card = document.createElement('div');
+              card.className = 'b-qr-card';
+              const qCanvas = document.createElement('canvas');
+              const sidePx = Math.round(240 * Number(el.widthPct || 0.22) / 0.22);
+              qCanvas.style.width = 'calc(' + sidePx + 'px * var(--b-scale))';
+              qCanvas.style.height = 'calc(' + sidePx + 'px * var(--b-scale))';
+              drawQrCanvas(qCanvas, el.qrMatrix || '', Number(el.qrSize || 0));
+              card.appendChild(qCanvas);
+              if (el.text) {
+                const cap = document.createElement('div');
+                cap.className = 'b-qr-cap';
+                cap.textContent = el.text;
+                card.appendChild(cap);
+              }
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            } else if (wk === 'CLOCK') {
+              const cEl = document.createElement('div');
+              cEl.style.fontFamily = el.fontFamilyCss || "'JetBrains Mono', ui-monospace, monospace";
+              cEl.style.fontWeight = String(el.fontWeightCss || 900);
+              cEl.style.fontSize = 'calc(' + (el.fontSizeSp || 84) + 'px * var(--b-scale))';
+              cEl.style.color = el.textColorHex || textCol;
+              cEl.style.fontVariantNumeric = 'tabular-nums';
+              cEl.style.lineHeight = '1.05';
+              if (el.shadowEnabled !== false) cEl.style.textShadow = '0 10px 30px rgba(0,0,0,0.42)';
+              const dEl = document.createElement('div');
+              dEl.className = 'b-clock-date';
+              dEl.style.color = mutedCol;
+              dEl.style.display = el.showDate !== false ? 'block' : 'none';
+              loopWrap.appendChild(cEl);
+              loopWrap.appendChild(dEl);
+              layer.appendChild(loopWrap);
+              clockNodes.push({ timeEl: cEl, dateEl: dEl, use24: !!el.use24Hour, showSec: !!el.showSeconds, showDate: el.showDate !== false });
+            } else if (wk === 'TIMER') {
+              const tEl = document.createElement('div');
+              tEl.style.fontFamily = el.fontFamilyCss || "'JetBrains Mono', ui-monospace, monospace";
+              tEl.style.fontWeight = String(el.fontWeightCss || 900);
+              tEl.style.fontSize = 'calc(' + (el.fontSizeSp || 88) + 'px * var(--b-scale))';
+              tEl.style.color = el.textColorHex || accent;
+              tEl.style.fontVariantNumeric = 'tabular-nums';
+              tEl.style.lineHeight = '1.04';
+              tEl.style.transition = 'color 0.3s ease';
+              if (el.shadowEnabled !== false) tEl.style.textShadow = '0 10px 34px rgba(0,0,0,0.45)';
+              const sEl = document.createElement('div');
+              sEl.className = 'b-timer-sub';
+              sEl.style.color = mutedCol;
+              sEl.style.display = (tm === 'COUNTDOWN_TO_TIME') ? 'block' : 'none';
+              sEl.textContent = 'UNTIL ' + formatBoardTargetTime(c, Date.now());
+              loopWrap.appendChild(tEl);
+              loopWrap.appendChild(sEl);
+              layer.appendChild(loopWrap);
+              timerNodes.push({ el: tEl, baseColor: el.textColorHex || accent });
+            } else if (wk === 'EMBED_LINK') {
+              layer.style.height = ((el.heightPct || 0.68) * 100) + '%';
+              loopWrap.style.height = '100%';
+              const card = document.createElement('div');
+              card.className = 'b-embed-card';
+              const rawUrl = String(el.embedUrl || '').trim();
+              const isSafe = /^https?:\/\//i.test(rawUrl);
+              let domainTxt = '';
+              if (isSafe) {
+                try { domainTxt = new URL(rawUrl).hostname.replace(/^www\./i, ''); } catch (_) {}
+              }
+              if (el.showEmbedChrome !== false) {
+                const bar = document.createElement('div');
+                bar.className = 'b-embed-bar';
+                bar.style.color = el.textColorHex || textCol;
+                const dot = document.createElement('span');
+                dot.className = 'b-embed-dot';
+                const titleSpan = document.createElement('span');
+                titleSpan.className = 'b-embed-title';
+                titleSpan.textContent = el.embedLabel || domainTxt || 'Live Embed';
+                bar.appendChild(dot);
+                bar.appendChild(titleSpan);
+                if (domainTxt) {
+                  const domSpan = document.createElement('span');
+                  domSpan.className = 'b-embed-domain';
+                  domSpan.textContent = domainTxt;
+                  bar.appendChild(domSpan);
+                }
+                card.appendChild(bar);
+              }
+              const wrap = document.createElement('div');
+              wrap.className = 'b-embed-frame-wrap';
+              if (isSafe) {
+                const iframe = document.createElement('iframe');
+                iframe.className = 'b-embed-frame';
+                iframe.src = rawUrl;
+                iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
+                iframe.setAttribute('allowfullscreen', 'true');
+                iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+                iframe.setAttribute('loading', 'lazy');
+                wrap.appendChild(iframe);
+              } else {
+                const empty = document.createElement('div');
+                empty.className = 'b-embed-empty';
+                const badge = document.createElement('div');
+                badge.className = 'b-embed-badge';
+                badge.textContent = 'EMBED READY';
+                const msg = document.createElement('div');
+                msg.style.fontWeight = '700';
+                msg.style.fontSize = 'calc(22px * var(--b-scale))';
+                msg.style.color = el.textColorHex || textCol;
+                msg.textContent = 'Paste a web page or slides link';
+                empty.appendChild(badge);
+                empty.appendChild(msg);
+                wrap.appendChild(empty);
+              }
+              card.appendChild(wrap);
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            } else if (wk === 'INFO_CARD') {
+              const parts = String(el.text || 'LABEL\nKey Info\nShort supporting note')
+                .split(/\n|\|/).map((s) => s.trim()).filter(Boolean);
+              const card = document.createElement('div');
+              card.className = 'b-info-card';
+              card.style.color = el.textColorHex || textCol;
+              if (parts[0]) {
+                const k = document.createElement('div');
+                k.className = 'b-info-kicker';
+                k.textContent = parts[0];
+                card.appendChild(k);
+              }
+              if (parts[1]) {
+                const v = document.createElement('div');
+                v.className = 'b-info-value';
+                v.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
+                v.style.fontSize = 'calc(' + (el.fontSizeSp || 34) + 'px * var(--b-scale))';
+                v.textContent = parts[1];
+                card.appendChild(v);
+              }
+              if (parts[2]) {
+                const n = document.createElement('div');
+                n.className = 'b-info-note';
+                n.style.color = mutedCol;
+                n.textContent = parts[2];
+                card.appendChild(n);
+              }
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            } else if (wk === 'AGENDA') {
+              const rows = String(el.text || '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 6);
+              const card = document.createElement('div');
+              card.className = 'b-agenda-card';
+              card.style.color = el.textColorHex || textCol;
+              rows.forEach((line) => {
+                const idx = line.indexOf('|');
+                const tTxt = idx > 0 ? line.slice(0, idx).trim() : '•';
+                const lTxt = idx > 0 ? line.slice(idx + 1).trim() : line;
+                const row = document.createElement('div');
+                row.className = 'b-agenda-row';
+                const tEl = document.createElement('div');
+                tEl.className = 'b-agenda-time';
+                tEl.style.fontSize = 'calc(' + ((el.fontSizeSp || 24) * 0.85) + 'px * var(--b-scale))';
+                tEl.textContent = tTxt;
+                const lEl = document.createElement('div');
+                lEl.className = 'b-agenda-title';
+                lEl.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
+                lEl.style.fontSize = 'calc(' + (el.fontSizeSp || 24) + 'px * var(--b-scale))';
+                lEl.textContent = lTxt;
+                row.appendChild(tEl);
+                row.appendChild(lEl);
+                card.appendChild(row);
+              });
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            } else if (wk === 'PROGRESS') {
+              const pct = Math.max(0, Math.min(100, Number(el.progressPct != null ? el.progressPct : 65)));
+              const card = document.createElement('div');
+              card.className = 'b-progress-card';
+              card.style.color = el.textColorHex || textCol;
+              const head = document.createElement('div');
+              head.className = 'b-progress-head';
+              const lbl = document.createElement('div');
+              lbl.className = 'b-progress-label';
+              lbl.textContent = el.text || 'Progress';
+              const pctEl = document.createElement('div');
+              pctEl.className = 'b-progress-pct';
+              pctEl.textContent = Math.round(pct) + '%';
+              head.appendChild(lbl);
+              head.appendChild(pctEl);
+              const track = document.createElement('div');
+              track.className = 'b-progress-track';
+              const fill = document.createElement('div');
+              fill.className = 'b-progress-fill';
+              fill.style.width = pct + '%';
+              track.appendChild(fill);
+              card.appendChild(head);
+              card.appendChild(track);
+              loopWrap.appendChild(card);
+              layer.appendChild(loopWrap);
+            }
+            layersWrap.appendChild(layer);
+          } else {
+            const txt = el.text || '';
+            if (!txt) return;
+            const box = document.createElement('div');
+            box.className = 'b-text-box' + ((el.pillEnabled && glassOn) ? ' glass-pill' : '');
+            box.style.fontFamily = el.fontFamilyCss || "'Inter', sans-serif";
+            box.style.fontWeight = String(el.fontWeightCss || 700);
+            box.style.fontSize = 'calc(' + (el.fontSizeSp || 44) + 'px * var(--b-scale))';
+            box.style.letterSpacing = (el.letterSpacingEm || 0) + 'em';
+            box.style.lineHeight = String(el.lineHeightMult || 1.15);
+            box.style.color = el.textColorHex || textCol;
+            box.style.whiteSpace = loopAnim === 'MARQUEE' ? 'nowrap' : 'pre-wrap';
+
+            if (el.pillEnabled) {
+              box.style.display = 'inline-flex';
+              box.style.padding = 'calc(10px * var(--b-scale)) calc(24px * var(--b-scale))';
+              box.style.borderRadius = (el.pillRadiusDp >= 80 ? '9999px' : ('calc(' + (el.pillRadiusDp || 16) + 'px * var(--b-scale))'));
+              box.style.background = hexToRgba(el.pillColorHex || accent, el.pillOpacity != null ? el.pillOpacity : 0.2);
+            }
+            if (el.outlineEnabled) {
+              box.style.webkitTextStroke = 'calc(' + (el.outlineWidthPx || 2.5) + 'px * var(--b-scale)) ' + (el.outlineColorHex || '#02100D');
+              box.style.paintOrder = 'stroke fill';
+            }
+            if (el.shadowEnabled !== false) {
+              const blur = Number(el.shadowBlurPx != null ? el.shadowBlurPx : 18);
+              box.style.textShadow = '0 6px calc(' + blur + 'px * var(--b-scale)) ' + hexToRgba(el.shadowColorHex || '#000000', 0.65);
+            }
+
+            if (loopAnim === 'MARQUEE') {
+              const mWrap = document.createElement('div');
+              mWrap.className = 'b-marquee-wrap';
+              const mTrack = document.createElement('div');
+              mTrack.className = 'b-marquee-track';
+              const gapVw = Math.round((Number(el.marqueeGapPct || 0.25)) * 100);
+              const dur = Math.max(4, Number(el.marqueeSpeedSec || 14) / motionSpeed);
+              const dirName = (el.marqueeDirection || 'LEFT').toUpperCase() === 'RIGHT' ? 'bMarqueeRight' : 'bMarqueeLeft';
+              mTrack.style.animation = dirName + ' ' + dur.toFixed(1) + 's linear infinite';
+              const span1 = document.createElement('span');
+              span1.textContent = txt;
+              span1.style.paddingRight = gapVw + '%';
+              const span2 = document.createElement('span');
+              span2.textContent = txt;
+              span2.style.paddingRight = gapVw + '%';
+              mTrack.appendChild(span1);
+              mTrack.appendChild(span2);
+              mWrap.appendChild(mTrack);
+              box.appendChild(mWrap);
+            } else if (openAnim === 'TYPEWRITER') {
+              box.textContent = '';
+              let ti = 0;
+              const tt = setInterval(() => {
+                ti++;
+                box.textContent = txt.slice(0, ti);
+                if (ti >= txt.length) clearInterval(tt);
+              }, 28);
+              boardTypeTimers.push(tt);
+            } else {
+              box.textContent = txt;
+            }
+            loopWrap.appendChild(box);
+            layer.appendChild(loopWrap);
+            layersWrap.appendChild(layer);
+            if (el.autoFit && loopAnim !== 'MARQUEE' && openAnim !== 'TYPEWRITER') {
+              box.dataset.autofit = '1';
+              box.dataset.baseFont = String(el.fontSizeSp || 44);
+              const maxH = (stage.clientHeight || 720) * 0.44;
+              let mult = 1.0;
+              while (mult > 0.42 && (box.scrollWidth > layer.clientWidth + 2 || box.scrollHeight > maxH)) {
+                mult *= 0.88;
+                box.style.fontSize = 'calc(' + ((el.fontSizeSp || 44) * mult).toFixed(1) + 'px * var(--b-scale))';
               }
             }
-          } else if (tm === 'STOPWATCH') {
-            const elapsed = (c.timerRunning && c.timerStartEpochMs > 0)
-              ? (now - c.timerStartEpochMs) / 1000
-              : (c.timerPausedRemainingSec || 0);
-            el.textContent = fmtBoardClock(elapsed);
           }
         });
-      };
 
-      updateDynamicWidgets();
-      if (showCorner || timerNodes.length || clockNodes.length) {
-        boardTickTimer = setInterval(updateDynamicWidgets, 450);
+        const showCorner = !!c.showClockCorner && tm !== 'CLOCK';
+        const showBar = isCountdown && c.showProgressBar !== false;
+        cornerEl.style.display = showCorner ? 'block' : 'none';
+        progressWrapEl.style.display = showBar ? 'block' : 'none';
+
+        const updateDynamicWidgets = () => {
+          const now = Date.now();
+          const dNow = new Date(now);
+          if (showCorner) {
+            cornerEl.textContent = dNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: !c.use24Hour });
+          }
+          clockNodes.forEach((cn) => {
+            cn.timeEl.textContent = dNow.toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: cn.showSec ? '2-digit' : undefined,
+              hour12: !cn.use24,
+            });
+            if (cn.showDate) {
+              cn.dateEl.textContent = dNow.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+            }
+          });
+          timerNodes.forEach((tn) => {
+            const el = tn.el;
+            el.classList.remove('b-warn', 'b-urgent');
+            el.style.color = tn.baseColor;
+            if (tm === 'CLOCK') {
+              el.textContent = dNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: !c.use24Hour });
+            } else if (isCountdown) {
+              const rem = computeBoardCountdownRem(c, now);
+              if (rem <= 0) {
+                el.textContent = allowOt ? ('-' + fmtBoardClock(Math.floor(Math.abs(rem)))) : (finishedTxt || '00:00');
+                if (useWarn) el.classList.add('b-urgent');
+                if (showBar) { progressBarEl.style.width = '0%'; progressBarEl.style.backgroundColor = useWarn ? '#FF3B30' : accent; }
+              } else {
+                el.textContent = fmtBoardClock(Math.ceil(rem));
+                if (useWarn && rem <= 15) {
+                  el.classList.add('b-urgent');
+                  if (showBar) progressBarEl.style.backgroundColor = '#FF3B30';
+                } else if (useWarn && rem <= 60) {
+                  el.classList.add('b-warn');
+                  if (showBar) progressBarEl.style.backgroundColor = '#FACC15';
+                } else if (showBar) {
+                  progressBarEl.style.backgroundColor = accent;
+                }
+                if (showBar) {
+                  const pct = Math.max(0, Math.min(100, (rem / totalDurSec) * 100));
+                  progressBarEl.style.width = pct.toFixed(2) + '%';
+                }
+              }
+            } else if (tm === 'STOPWATCH') {
+              const elapsed = (c.timerRunning && c.timerStartEpochMs > 0)
+                ? (now - c.timerStartEpochMs) / 1000
+                : (c.timerPausedRemainingSec || 0);
+              el.textContent = fmtBoardClock(elapsed);
+            }
+          });
+        };
+
+        updateDynamicWidgets();
+        if (showCorner || timerNodes.length || clockNodes.length) {
+          boardTickTimer = setInterval(updateDynamicWidgets, 450);
+        }
       }
 
       const burnBtn = document.getElementById('burnInBtn');

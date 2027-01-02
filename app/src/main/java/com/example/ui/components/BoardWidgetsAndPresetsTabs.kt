@@ -176,19 +176,20 @@ fun BoardWidgetsTab(
 
             AnimatedVisibility(visible = config.timerMode == BoardTimerMode.COUNTDOWN_TO_TIME) {
                 Column(modifier = Modifier.padding(top = 8.dp)) {
+                    val is24h = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
                     OutlinedButton(
                         onClick = {
                             TimePickerDialog(
                                 context,
-                                { _, h, m -> onUpdateConfig(config.copy(targetTimeHour = h, targetTimeMinute = m)) },
+                                { _, h, m -> onUpdateConfig(config.copy(targetTimeHour = h, targetTimeMinute = m, use24Hour = is24h)) },
                                 config.targetTimeHour,
                                 config.targetTimeMinute,
-                                false,
+                                is24h,
                             ).show()
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("board_pick_target_time_button"),
                     ) {
-                        Text("Target: ${config.formattedTargetTime()} · Change", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Target: ${config.formattedTargetTime(use24Hour = is24h)} · Change", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(6.dp))
                     FlowRow(
@@ -814,11 +815,11 @@ fun BoardPresetsTab(
         when (selectedCategory) {
             PresetGalleryCategory.ALL -> builtInPresets
             PresetGalleryCategory.LOBBY_QR -> builtInPresets.filter {
-                it.id in setOf("builtin_welcome", "builtin_wifi") ||
+                it.id in setOf("builtin_welcome", "builtin_wifi", "builtin_now_serving") ||
                     it.config.elements.any { el -> el.widgetKind == BoardWidgetKind.QR_CODE }
             }
             PresetGalleryCategory.MEETINGS -> builtInPresets.filter {
-                it.id in setOf("builtin_agenda", "builtin_embed", "builtin_paper") ||
+                it.id in setOf("builtin_schedule", "builtin_qa", "builtin_dnd", "builtin_announcement") ||
                     it.config.elements.any { el ->
                         el.widgetKind == BoardWidgetKind.AGENDA || el.widgetKind == BoardWidgetKind.EMBED_LINK
                     }
