@@ -194,6 +194,9 @@ class LanStreamServer(
     private val _castEndedSignal = MutableStateFlow(0L)
     val castEndedSignal: StateFlow<Long> = _castEndedSignal.asStateFlow()
 
+    private val _youtubeErrorSignal = MutableStateFlow(0L to "")
+    val youtubeErrorSignal: StateFlow<Pair<Long, String>> = _youtubeErrorSignal.asStateFlow()
+
     @Volatile
     private var resilienceConfig: ResilienceConfig = ResilienceConfig()
 
@@ -268,6 +271,18 @@ class LanStreamServer(
 
     @Volatile
     private var castIsRelativeProxy: Boolean = false
+
+    @Volatile
+    private var castYoutubeVideoId: String = ""
+
+    @Volatile
+    private var castYoutubePlaylistId: String = ""
+
+    @Volatile
+    private var castYoutubeStartSec: Long = 0L
+
+    @Volatile
+    private var castWebReloadNonce: Long = 0L
 
     @Volatile
     private var internalLoopbackToken: String? = null
@@ -571,6 +586,10 @@ class LanStreamServer(
         speed: Float = this.castSpeed,
         audioUrl: String = "",
         directAudioUrl: String = "",
+        youtubeVideoId: String = "",
+        youtubePlaylistId: String = "",
+        youtubeStartSec: Long = 0L,
+        webReloadNonce: Long = 0L,
     ) {
         this.castActive = active
         this.castTitle = title
@@ -586,6 +605,10 @@ class LanStreamServer(
         this.castLoop = loop
         this.castSpeed = speed.coerceIn(0.5f, 2.5f)
         this.castIsRelativeProxy = streamUrl.contains("/api/proxy?") || streamUrl.contains("/api/local/") || streamUrl.contains("/api/slides/")
+        this.castYoutubeVideoId = youtubeVideoId
+        this.castYoutubePlaylistId = youtubePlaylistId
+        this.castYoutubeStartSec = youtubeStartSec.coerceAtLeast(0L)
+        this.castWebReloadNonce = webReloadNonce
         this.currentStatus = status
         broadcastState(force = true)
     }
@@ -598,6 +621,9 @@ class LanStreamServer(
         speed: Float? = null,
         loop: Boolean? = null,
     ) {
+        if (action == "reload") {
+            this.castWebReloadNonce = System.currentTimeMillis()
+        }
         val obj = JSONObject().apply {
             put("type", "command")
             put("action", action)
@@ -784,7 +810,7 @@ class LanStreamServer(
 
     private fun broadcastState(force: Boolean) {
         if (wsClients.isEmpty()) return
-        val sig = "$currentStatus|$isMirroring|$actualFps|$castActive|$castStreamUrl|$castAudioUrl|$castMediaKind|$castBoardTitle|$castBoardBody|$castBoardConfigJson|$castLoop|$castSpeed|$localIp|" +
+        val sig = "$currentStatus|$isMirroring|$actualFps|$castActive|$castStreamUrl|$castAudioUrl|$castMediaKind|$castYoutubeVideoId|$castYoutubePlaylistId|$castYoutubeStartSec|$castWebReloadNonce|$castBoardTitle|$castBoardBody|$castBoardConfigJson|$castLoop|$castSpeed|$localIp|" +
             "${resilienceConfig.graceWindow.seconds}|${resilienceConfig.transportMode.name}|" +
             "${resilienceConfig.stunFallbackEnabled}|$receiverOffloadEnabled|$diagnosticsEnabled|${audioQuality.name}|${securityConfig.isLockActive}"
         val now = System.currentTimeMillis()
@@ -894,6 +920,10 @@ class LanStreamServer(
         put("castDirectAudioUrl", castDirectAudioUrl)
         put("castIsHls", castIsHls)
         put("castMediaKind", castMediaKind)
+        put("youtubeVideoId", castYoutubeVideoId)
+        put("youtubePlaylistId", castYoutubePlaylistId)
+        put("youtubeStartSec", castYoutubeStartSec)
+        put("castWebReloadNonce", castWebReloadNonce)
         put("castBoardTitle", castBoardTitle)
         put("castBoardBody", castBoardBody)
         if (castBoardConfigJson.isNotBlank()) {
@@ -1769,6 +1799,20 @@ class LanStreamServer(
                     logEvent("WARN", "CAST", "Receiver playback error: $reason")
                     DiagnosticLogger.logReceiver(wsClient.clientId, "ERROR", "CAST", "$reason${if (errUrl.isNotBlank()) " url=$errUrl" else ""}")
                     _castErrorSignal.value = System.currentTimeMillis()
+                }
+                "yt_error" -> {
+                    val code = json.optInt("code", -1)
+                    val msg = json.optString("message").ifBlank {
+                        when (code) {
+                            101, 150 -> "This YouTube video cannot be embedded by its owner (Error $code). Use Screen Mirroring instead."
+                            153 -> "YouTube refused the embedded player (Error 153). Use Screen Mirroring instead."
+                            100 -> "This YouTube video is private or unavailable (Error 100)."
+                            else -> "YouTube could not play this video in the receiver (Error $code). Use Screen Mirroring instead."
+                        }
+                    }
+                    logEvent("WARN", "YOUTUBE", "Player error code=$code: $msg")
+                    DiagnosticLogger.logReceiver(wsClient.clientId, "ERROR", "YOUTUBE", msg)
+                    _youtubeErrorSignal.value = System.currentTimeMillis() to msg
                 }
                 "client_log" -> {
                     if (diagnosticsEnabled) {

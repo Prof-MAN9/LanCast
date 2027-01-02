@@ -206,7 +206,8 @@ class PeerJsTurnTest {
         // Verify Cloud P2P / PeerJS resilience & auto-recovery in netlify_receiver.html
         assertTrue(html.contains("scheduleCloudRedial"))
         assertTrue(html.contains("peer.on('disconnected'"))
-        assertTrue(html.contains("pc.restartIce"))
+        assertFalse(html.contains("pc.restartIce"))
+        assertTrue(html.contains("ICE_DISCONNECTED_REDIAL_MS"))
         assertTrue(html.contains("ICE_STALE_TTL_MS"))
     }
 

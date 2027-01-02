@@ -67,6 +67,11 @@ class LanCastPreferences(private val context: Context) {
         val YTDLP_AUTO_UPDATE = booleanPreferencesKey("ytdlp_auto_update")
         val YTDLP_LAST_UPDATE_MS = longPreferencesKey("ytdlp_last_update_ms")
         val YTDLP_VERSION = stringPreferencesKey("ytdlp_version")
+
+        // Cloud signaling persistence & device approval
+        val CLOUD_PAIRING_CODE = stringPreferencesKey("cloud_pairing_code")
+        val CLOUD_SIGNALING_TOKEN = stringPreferencesKey("cloud_signaling_token")
+        val ALLOWED_CLOUD_DEVICES = stringSetPreferencesKey("allowed_cloud_devices")
     }
 
     suspend fun runV7DefaultsMigrationIfNeeded() {
@@ -200,6 +205,18 @@ class LanCastPreferences(private val context: Context) {
         prefs[Keys.YTDLP_VERSION].orEmpty()
     }
 
+    val savedCloudPairingCode: Flow<String> = context.lanCastDataStore.data.map { prefs ->
+        prefs[Keys.CLOUD_PAIRING_CODE].orEmpty()
+    }
+
+    val savedCloudSignalingToken: Flow<String> = context.lanCastDataStore.data.map { prefs ->
+        prefs[Keys.CLOUD_SIGNALING_TOKEN].orEmpty()
+    }
+
+    val savedAllowedCloudDevices: Flow<Set<String>> = context.lanCastDataStore.data.map { prefs ->
+        prefs[Keys.ALLOWED_CLOUD_DEVICES].orEmpty()
+    }
+
     suspend fun saveResolution(preset: ResolutionPreset) {
         context.lanCastDataStore.edit { it[Keys.RESOLUTION] = preset.name }
     }
@@ -316,6 +333,19 @@ class LanCastPreferences(private val context: Context) {
         context.lanCastDataStore.edit { prefs ->
             if (timestampMs > 0L) prefs[Keys.YTDLP_LAST_UPDATE_MS] = timestampMs
             if (version.isNotBlank()) prefs[Keys.YTDLP_VERSION] = version
+        }
+    }
+
+    suspend fun saveCloudPairingIdentity(code: String, token: String) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.CLOUD_PAIRING_CODE] = code
+            prefs[Keys.CLOUD_SIGNALING_TOKEN] = token
+        }
+    }
+
+    suspend fun saveAllowedCloudDevices(deviceIds: Set<String>) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.ALLOWED_CLOUD_DEVICES] = deviceIds
         }
     }
 }

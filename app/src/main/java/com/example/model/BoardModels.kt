@@ -480,41 +480,16 @@ object BoardQrHelper {
 }
 
 object BoardEmbedHelper {
-    private val BARE_HOST_REGEX = Regex("^[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(/.*)?$")
     private val SLIDES_ID_REGEX = Regex("docs\\.google\\.com/presentation/d/([A-Za-z0-9_-]+)")
     private val DOCS_ID_REGEX = Regex("docs\\.google\\.com/document/d/([A-Za-z0-9_-]+)")
     private val SHEETS_ID_REGEX = Regex("docs\\.google\\.com/spreadsheets/d/([A-Za-z0-9_-]+)")
-    private val YT_WATCH_REGEX = Regex("(?:youtube\\.com/(?:watch\\?.*v=|shorts/|live/)|youtu\\.be/)([A-Za-z0-9_-]{6,})")
     private val VIMEO_REGEX = Regex("vimeo\\.com/(?:video/)?(\\d+)")
 
-    fun isSafeHttpUrl(url: String): Boolean {
-        val s = url.trim()
-        if (s.isEmpty() || s.any { it.isWhitespace() }) return false
-        val lower = s.lowercase(Locale.US)
-        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
-        return runCatching {
-            val u = java.net.URI(s)
-            val scheme = u.scheme?.lowercase(Locale.US)
-            (scheme == "https" || scheme == "http") && !u.host.isNullOrBlank()
-        }.getOrDefault(false)
-    }
+    fun isSafeHttpUrl(url: String): Boolean =
+        com.example.util.LinkCastHelper.isSafeHttpUrl(url)
 
     fun toEmbedUrl(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        val lower = trimmed.lowercase(Locale.US)
-        if (lower.startsWith("javascript:") || lower.startsWith("data:") ||
-            lower.startsWith("file:") || lower.startsWith("vbscript:") ||
-            lower.startsWith("blob:")
-        ) {
-            return ""
-        }
-        val candidate = if (!trimmed.contains("://") && BARE_HOST_REGEX.matches(trimmed)) {
-            "https://$trimmed"
-        } else {
-            trimmed
-        }
-        if (!isSafeHttpUrl(candidate)) return ""
+        val candidate = com.example.util.LinkCastHelper.normalizeHttpUrl(raw).getOrNull() ?: return ""
         val normLower = candidate.lowercase(Locale.US)
 
         if (normLower.contains("docs.google.com/presentation/d/") && !normLower.contains("/embed")) {
@@ -535,11 +510,9 @@ object BoardEmbedHelper {
                 return "https://docs.google.com/spreadsheets/d/$id/preview"
             }
         }
-        if ((normLower.contains("youtube.com/") || normLower.contains("youtu.be/")) && !normLower.contains("/embed/")) {
-            val id = YT_WATCH_REGEX.find(candidate)?.groupValues?.getOrNull(1)
-            if (!id.isNullOrBlank()) {
-                return "https://www.youtube.com/embed/$id?rel=0&modestbranding=1"
-            }
+        val ytInfo = com.example.util.LinkCastHelper.parseYouTubeLink(candidate)
+        if (ytInfo != null) {
+            return ytInfo.embedUrl
         }
         if (normLower.contains("vimeo.com/") && !normLower.contains("player.vimeo.com/")) {
             val id = VIMEO_REGEX.find(candidate)?.groupValues?.getOrNull(1)

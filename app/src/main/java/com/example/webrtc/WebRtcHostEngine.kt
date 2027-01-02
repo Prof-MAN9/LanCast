@@ -103,6 +103,12 @@ class WebRtcHostEngine(
     var onCloudIceCandidate: ((clientId: String, candidate: String, sdpMid: String, sdpMLineIndex: Int) -> Unit)? = null
 
     @Volatile
+    var onCloudIceCandidateObserved: ((side: String, candidate: String) -> Unit)? = null
+
+    @Volatile
+    var onCloudRelayStatus: ((hasTurnRelay: Boolean, fallbackReason: String?) -> Unit)? = null
+
+    @Volatile
     var onCloudPeerState: ((clientId: String, state: String, routeLabel: String) -> Unit)? = null
 
     @Volatile
@@ -151,6 +157,7 @@ class WebRtcHostEngine(
         val clientId: String,
         val pc: PeerConnection,
         val isCloud: Boolean = false,
+        val deviceId: String? = null,
         var videoSender: RtpSender? = null,
         var audioSender: RtpSender? = null,
         var remoteVideoTrack: VideoTrack? = null,
@@ -473,6 +480,7 @@ class WebRtcHostEngine(
         iceServers: List<PeerConnection.IceServer>,
         attachVideo: Boolean,
         attachAudio: Boolean,
+        deviceId: String? = null,
     ): PeerEntry? {
         if (released.get() || !ensureInitialized()) return null
         val pcf = factory ?: return null
@@ -482,6 +490,24 @@ class WebRtcHostEngine(
         // Tear down any prior peer entry with the same clientId cleanly before creating a replacement
         peers.remove(clientId)?.let { oldEntry ->
             teardownEntryOnExecutor(oldEntry)
+        }
+
+        // Remove any closed/stale cloud entries or older entries from the exact same deviceId
+        if (isCloud) {
+            val staleIds = peers.entries
+                .filter { (id, entry) ->
+                    entry.isCloud && (
+                        entry.closed.get() ||
+                            entry.disposed.get() ||
+                            (!deviceId.isNullOrBlank() && entry.deviceId == deviceId && id != clientId)
+                        )
+                }
+                .map { it.key }
+                .toList()
+            staleIds.forEach { staleId ->
+                earlyIceCandidates.remove(staleId)
+                peers.remove(staleId)?.let { teardownEntryOnExecutor(it) }
+            }
         }
 
         if (peers.size >= maxPeers) {
@@ -538,6 +564,7 @@ class WebRtcHostEngine(
                 val entry = entryRef.get() ?: return
                 if (entry.closed.get() || released.get()) return
                 if (isCloud) {
+                    onCloudIceCandidateObserved?.invoke("local", candidate.sdp)
                     onCloudIceCandidate?.invoke(
                         clientId,
                         candidate.sdp,
@@ -589,7 +616,7 @@ class WebRtcHostEngine(
         }
 
         val pc = pcf.createPeerConnection(rtcCfg, observer) ?: return null
-        val entry = PeerEntry(clientId = clientId, pc = pc, isCloud = isCloud)
+        val entry = PeerEntry(clientId = clientId, pc = pc, isCloud = isCloud, deviceId = deviceId)
         entryRef.set(entry)
         liveEntries.add(entry)
 
@@ -636,7 +663,7 @@ class WebRtcHostEngine(
                 val localType = localId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
                 val remoteType = remoteId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
 
-                val route = if (localType == "relay" || remoteType == "relay") "TURN Relay" else "P2P"
+                val route = if (localType == "relay" || remoteType == "relay") "Relayed" else "Direct"
                 entry.routeLabel = route
                 if (entry.isCloud && !entry.closed.get()) {
                     onCloudPeerState?.invoke(entry.clientId, "CONNECTED", route)
@@ -712,8 +739,11 @@ class WebRtcHostEngine(
         asyncExecutor.execute {
             try {
                 val iceResult = TurnCredentialProvider.fetchIceServersBlocking()
-                if (!iceResult.hasTurnRelay && iceResult.fallbackReason != null) {
-                    onLog("WARN", "TURN fetch fallback (${iceResult.fallbackReason}); using Google STUN")
+                onCloudRelayStatus?.invoke(iceResult.hasTurnRelay, iceResult.fallbackReason)
+                if (!iceResult.hasTurnRelay) {
+                    onLog("WARN", "Relay unavailable (${iceResult.fallbackReason ?: "STUN only"}); continuing with STUN")
+                } else if (iceResult.fallbackReason != null) {
+                    onLog("INFO", "TURN cache reused (${iceResult.fallbackReason})")
                 } else {
                     onLog("OK", "Metered TURN/STUN ICE ready (${iceResult.servers.size} servers)")
                 }
@@ -817,6 +847,7 @@ class WebRtcHostEngine(
         clientId: String,
         sdpOffer: String,
         isViewerDialIn: Boolean,
+        deviceId: String? = null,
         onAnswerCreated: (sdpAnswer: String, hasTurnRelay: Boolean) -> Unit,
         onFailure: (String) -> Unit,
     ) {
@@ -827,6 +858,10 @@ class WebRtcHostEngine(
         asyncExecutor.execute {
             try {
                 val iceResult = TurnCredentialProvider.fetchIceServersBlocking()
+                onCloudRelayStatus?.invoke(iceResult.hasTurnRelay, iceResult.fallbackReason)
+                if (!iceResult.hasTurnRelay) {
+                    onLog("WARN", "Relay unavailable (${iceResult.fallbackReason ?: "STUN only"}); continuing with STUN")
+                }
                 runOnPcExecutor {
                     if (released.get()) {
                         onFailure("WebRTC engine released")
@@ -838,6 +873,7 @@ class WebRtcHostEngine(
                         iceServers = iceResult.servers,
                         attachVideo = false,
                         attachAudio = false,
+                        deviceId = deviceId,
                     )
                     if (entry == null) {
                         onFailure("WebRTC engine failed to initialize")
@@ -1084,6 +1120,9 @@ class WebRtcHostEngine(
     }
 
     fun handleRemoteIce(clientId: String, candidateStr: String, sdpMid: String, sdpMLineIndex: Int) {
+        if (clientId.startsWith("cloud_")) {
+            onCloudIceCandidateObserved?.invoke("remote", candidateStr)
+        }
         val candidate = IceCandidate(sdpMid, sdpMLineIndex, candidateStr)
         runOnPcExecutor {
             val entry = peers[clientId]

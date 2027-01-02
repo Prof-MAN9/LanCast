@@ -80,6 +80,10 @@ fun ScreenStreamScreen(
     onToggleMicMute: () -> Unit,
     onDisconnectCloudCast: () -> Unit,
     onReconnectCloudHost: () -> Unit,
+    onAllowPendingDevice: (String) -> Unit = {},
+    onDenyPendingDevice: (String) -> Unit = {},
+    onForgetAllowedDevices: () -> Unit = {},
+    onCopyCloudDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -231,19 +235,23 @@ fun ScreenStreamScreen(
             val isCloudOffline = cloud.phase == CloudCastPhase.DISCONNECTED || cloud.phase == CloudCastPhase.ERROR
             val cloudStatusLabel = when (cloud.phase) {
                 CloudCastPhase.LIVE -> "Live · ${cloud.routeLabel}"
+                CloudCastPhase.WAITING_VIDEO -> "Connected · ${cloud.routeLabel}"
+                CloudCastPhase.AWAITING_APPROVAL -> "Allow this device?"
                 CloudCastPhase.WAITING -> "Wi-Fi + Cloud Ready"
-                CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN -> "Connecting..."
-                CloudCastPhase.REGISTERING -> "Syncing..."
-                CloudCastPhase.ERROR, CloudCastPhase.DISCONNECTED -> "Wi-Fi Ready · Cloud Retry"
+                CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN -> "Step ${cloud.step.number}/7"
+                CloudCastPhase.REGISTERING -> "Step 1/7 · Syncing"
+                CloudCastPhase.ERROR, CloudCastPhase.DISCONNECTED -> "Step ${cloud.step.number}/7 · Offline"
             }
             val badgeBg = when (cloud.phase) {
-                CloudCastPhase.LIVE -> cs.primaryContainer
+                CloudCastPhase.LIVE, CloudCastPhase.WAITING_VIDEO -> cs.primaryContainer
+                CloudCastPhase.AWAITING_APPROVAL -> cs.errorContainer
                 CloudCastPhase.WAITING -> cs.secondaryContainer
                 CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN, CloudCastPhase.REGISTERING -> cs.tertiaryContainer
                 CloudCastPhase.ERROR, CloudCastPhase.DISCONNECTED -> cs.surfaceContainerHighest
             }
             val badgeFg = when (cloud.phase) {
-                CloudCastPhase.LIVE -> cs.onPrimaryContainer
+                CloudCastPhase.LIVE, CloudCastPhase.WAITING_VIDEO -> cs.onPrimaryContainer
+                CloudCastPhase.AWAITING_APPROVAL -> cs.onErrorContainer
                 CloudCastPhase.WAITING -> cs.onSecondaryContainer
                 CloudCastPhase.CONNECTING, CloudCastPhase.FETCHING_TURN, CloudCastPhase.REGISTERING -> cs.onTertiaryContainer
                 CloudCastPhase.ERROR, CloudCastPhase.DISCONNECTED -> cs.onSurfaceVariant
@@ -382,7 +390,7 @@ fun ScreenStreamScreen(
                     }
                 }
 
-                if (isLive || cloud.activeRemotePeerId != null) {
+                if (isLive || cloud.phase == CloudCastPhase.WAITING_VIDEO || cloud.activeRemotePeerId != null) {
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -390,7 +398,11 @@ fun ScreenStreamScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = if (isLive) "Connected via ${cloud.routeLabel}" else cloud.statusText,
+                            text = when {
+                                isLive -> "Live · ${cloud.routeLabel}"
+                                cloud.phase == CloudCastPhase.WAITING_VIDEO -> "Connected. Start Mirroring on your phone."
+                                else -> "Step ${cloud.step.number}/7 · ${cloud.step.title}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -403,6 +415,124 @@ fun ScreenStreamScreen(
                         ) {
                             Text("Disconnect", maxLines = 1)
                         }
+                    }
+                }
+
+                // Inline 7-step failure / relay / ID-TAKEN / rotated notices
+                val noticeText = cloud.codeRotatedNotice
+                    ?: cloud.idTakenNotice
+                    ?: cloud.stepFailureMessage
+                    ?: cloud.relayWarning
+                if (!noticeText.isNullOrBlank()) {
+                    val isWarningOnly = cloud.codeRotatedNotice == null &&
+                        cloud.idTakenNotice == null &&
+                        cloud.stepFailureMessage == null &&
+                        cloud.relayWarning != null
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (isWarningOnly) cs.tertiaryContainer else cs.errorContainer.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cloud_step_notice"),
+                    ) {
+                        Text(
+                            text = "Step ${cloud.step.number}/7 · $noticeText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isWarningOnly) cs.onTertiaryContainer else cs.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
+                val pending = cloud.pendingApproval
+                if (pending != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = cs.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cloud_approval_card"),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Allow this device?",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onPrimaryContainer,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (pending.deviceId == null) {
+                                    "${pending.deviceLabel} wants to connect. No device ID was shared, so this device will ask every time."
+                                } else {
+                                    "${pending.deviceLabel} wants to connect to your stream."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onPrimaryContainer.copy(alpha = 0.9f),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onDenyPendingDevice(pending.requestId) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("cloud_deny_device_button"),
+                                ) {
+                                    Text("Deny", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { onAllowPendingDevice(pending.requestId) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("cloud_allow_device_button"),
+                                ) {
+                                    Text("Allow", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onCopyCloudDiagnostics,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("copy_cloud_diagnostics_button"),
+                    ) {
+                        Text("Copy diagnostics", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onForgetAllowedDevices,
+                        enabled = cloud.allowedDeviceCount > 0,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("forget_allowed_devices_button"),
+                    ) {
+                        Text(
+                            text = if (cloud.allowedDeviceCount > 0) {
+                                "Forget allowed (${cloud.allowedDeviceCount})"
+                            } else {
+                                "Forget allowed devices"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
 

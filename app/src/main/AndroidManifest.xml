@@ -52,6 +52,11 @@
             android:name=".service.ScreenCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Handles Allow / Deny action taps on incoming cloud connection notifications -->
+        <receiver
+            android:name=".webrtc.CloudApprovalReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

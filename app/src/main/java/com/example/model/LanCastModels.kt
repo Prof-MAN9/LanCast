@@ -77,6 +77,8 @@ enum class CastMediaKind(val label: String) {
     IMAGE("Photo"),
     PDF("File"),
     TEXT("Board"),
+    YOUTUBE("YouTube"),
+    WEBPAGE("Web Page"),
 }
 
 enum class CastSourceTab(val label: String) {
@@ -361,6 +363,9 @@ data class CastPlaybackState(
     val playbackSpeed: Float = 1.0f,
     val loopEnabled: Boolean = false,
     val activeFailoverIndex: Int = 0,
+    val youtubeVideoId: String = "",
+    val youtubePlaylistId: String = "",
+    val youtubeStartSeconds: Long = 0L,
 )
 
 data class LiveTelemetry(
@@ -396,8 +401,10 @@ enum class CloudCastPhase(val label: String) {
     DISCONNECTED("Offline"),
     REGISTERING("Registering"),
     WAITING("Waiting"),
+    AWAITING_APPROVAL("Approval"),
     FETCHING_TURN("Fetching ICE"),
     CONNECTING("Connecting"),
+    WAITING_VIDEO("Connected"),
     LIVE("Live"),
     ERROR("Error"),
 }
@@ -407,12 +414,20 @@ data class CloudCastUiState(
     val hostPeerId: String = "",
     val targetCodeInput: String = "",
     val phase: CloudCastPhase = CloudCastPhase.DISCONNECTED,
-    val statusText: String = "Connecting to PeerJS Cloud...",
+    val step: com.example.webrtc.CloudConnectionStep = com.example.webrtc.CloudConnectionStep.SIGNALING_SERVER,
+    val statusText: String = "Reaching the signaling server...",
+    val stepFailureMessage: String? = null,
+    val relayWarning: String? = null,
     val routeLabel: String = "Standby",
     val activeRemotePeerId: String? = null,
     val turnReady: Boolean = false,
     val incomingStreamActive: Boolean = false,
     val errorMessage: String? = null,
+    val errorCode: String? = null,
+    val pendingApproval: com.example.webrtc.PendingDeviceApprovalUi? = null,
+    val allowedDeviceCount: Int = 0,
+    val codeRotatedNotice: String? = null,
+    val idTakenNotice: String? = null,
 )
 
 data class BroadcastUiState(
@@ -474,4 +489,21 @@ data class BroadcastUiState(
     val extractionCookieCount: Int = 0,
     val extractionHitsCount: Int = 0,
     val cloudCast: CloudCastUiState = CloudCastUiState(),
+    val linkCast: LinkCastUiState = LinkCastUiState(),
+)
+
+enum class LinkCastPhase {
+    IDLE,
+    CHECKING,
+    FRAMING_BLOCKED,
+    CHECK_FAILED,
+    DLNA_UNSUPPORTED,
+}
+
+data class LinkCastUiState(
+    val phase: LinkCastPhase = LinkCastPhase.IDLE,
+    val targetUrl: String = "",
+    val message: String? = null,
+    val isHttpTarget: Boolean = false,
+    val youtubeErrorMessage: String? = null,
 )

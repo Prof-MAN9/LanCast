@@ -1055,6 +1055,60 @@
       font-size: 12.5px;
       font-weight: 700;
     }
+    #castYoutubeWrap {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      display: none;
+    }
+    #castYoutubeFrame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+      background: #000;
+    }
+    #castWebFrame {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #fff;
+      display: none;
+    }
+    #castLinkNotice {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 28;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      width: min(90vw, 480px);
+      padding: 20px 24px;
+      border-radius: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      text-align: center;
+      box-shadow: var(--shadow);
+    }
+    #castLinkNotice .notice-title {
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    #castLinkNotice .notice-body {
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
     #standby, #pairGate {
       position: relative;
       z-index: 15;
@@ -1654,6 +1708,14 @@
     </div>
     <iframe id="castPdfFrame" title="Cast document"></iframe>
     <a id="castPdfOpen" target="_blank" rel="noopener noreferrer">Open PDF in Tab</a>
+    <div id="castYoutubeWrap">
+      <iframe id="castYoutubeFrame" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="YouTube Player"></iframe>
+    </div>
+    <iframe id="castWebFrame" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin" title="Cast web page"></iframe>
+    <div id="castLinkNotice" role="status" aria-live="polite">
+      <div class="notice-title" id="castLinkNoticeTitle"></div>
+      <div class="notice-body" id="castLinkNoticeBody"></div>
+    </div>
 
     <div id="standby">
       <div class="mark">
@@ -1702,10 +1764,12 @@
         </div>
 
         <div id="connectMsg" class="msg" role="status" aria-live="polite"></div>
+        <div id="relayWarnMsg" class="msg" role="status" aria-live="polite" style="display:none;margin-top:6px;color:#f59e0b;"></div>
         <div id="recentsList" class="recents" aria-label="Recent pairing codes"></div>
       </div>
 
       <div id="pairActions" style="display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:8px;">
+        <button id="copyDiagBtn" class="mini-link" type="button" style="margin-top:0;">Copy diagnostics</button>
         <button id="closePairBtn" class="mini-link" type="button" style="display:none;margin-top:0;">Return to active stream</button>
         <button id="disconnectBtn" class="mini-link" type="button" style="display:none;margin-top:0;color:var(--err);">Disconnect</button>
       </div>
@@ -1745,6 +1809,10 @@
       <button class="hud-btn" id="theme" type="button" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle light / dark mode">
         <svg class="btn-ico" id="themeIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         <span class="btn-lbl" id="themeLabel">Dark</span>
+      </button>
+      <button class="hud-btn" id="copyDiagHudBtn" type="button" aria-label="Copy diagnostics" title="Copy diagnostics (secrets &amp; full IPs removed)">
+        <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span class="btn-lbl">Diagnostics</span>
       </button>
       <button class="hud-btn danger" id="disconnectHudBtn" type="button" style="display:none;" aria-label="Disconnect" title="Disconnect stream">
         <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
@@ -1817,6 +1885,12 @@
       const castTextBoard = $('castTextBoard');
       const castPdfFrame = $('castPdfFrame');
       const castPdfOpen = $('castPdfOpen');
+      const castYoutubeWrap = $('castYoutubeWrap');
+      const castWebFrame = $('castWebFrame');
+      const castLinkNotice = $('castLinkNotice');
+      const castLinkNoticeTitle = $('castLinkNoticeTitle');
+      const castLinkNoticeBody = $('castLinkNoticeBody');
+      const DEFAULT_UNMUTE_TEXT = 'Click to Unmute Audio';
       const statusBadge = $('statusBadge');
       const statusLabel = $('statusLabel');
       const metaText = $('metaText');
@@ -1842,6 +1916,14 @@
       let sessionMode = 'NONE'; // NONE | LAN | P2P
       let currentMode = 'IDLE'; // IDLE | LIVE | CASTING
       let currentCastKind = 'VIDEO';
+      let ytApiPromise = null;
+      let ytPlayer = null;
+      let ytPlayerReady = false;
+      let ytSessionNonce = 0;
+      let ytAutoplayTimer = null;
+      let ytDesiredVolume = 0.8;
+      let ytDesiredMuted = false;
+      let currentWebPageUrl = '';
       let castLoop = false;
       let castSpeed = 1.0;
       let activeTransport = 'IDLE'; // IDLE | MJPEG | WEBRTC
@@ -1942,9 +2024,54 @@
         currentCastAudioFallbackTried = false;
       }
 
+      function showLinkNotice(title, body) {
+        if (!castLinkNotice) return;
+        castLinkNoticeTitle.textContent = title || 'Playback Notice';
+        castLinkNoticeBody.textContent = body || '';
+        castLinkNotice.style.display = 'flex';
+      }
+
+      function hideLinkNotice() {
+        if (!castLinkNotice) return;
+        castLinkNotice.style.display = 'none';
+        castLinkNoticeTitle.textContent = '';
+        castLinkNoticeBody.textContent = '';
+      }
+
+      function ensureCleanYoutubeFrame() {
+        const prev = $('castYoutubeFrame');
+        if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+        const frame = document.createElement('iframe');
+        frame.id = 'castYoutubeFrame';
+        frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+        frame.setAttribute('allowfullscreen', '');
+        frame.title = 'YouTube Player';
+        castYoutubeWrap.appendChild(frame);
+        return frame;
+      }
+
+      function stopYoutubePlayer() {
+        ytSessionNonce++;
+        if (ytAutoplayTimer) { clearTimeout(ytAutoplayTimer); ytAutoplayTimer = null; }
+        ytPlayerReady = false;
+        if (ytPlayer) {
+          try { if (typeof ytPlayer.stopVideo === 'function') ytPlayer.stopVideo(); } catch (e) {}
+          try { if (typeof ytPlayer.destroy === 'function') ytPlayer.destroy(); } catch (e) {}
+          ytPlayer = null;
+        }
+        castYoutubeWrap.style.display = 'none';
+        const existing = $('castYoutubeFrame');
+        if (existing) {
+          try { existing.src = 'about:blank'; } catch (e) {}
+        }
+      }
+
       function hideAllCastMedia(keepImage) {
         destroyHls();
         stopCastVideoAudio();
+        stopYoutubePlayer();
+        hideLinkNotice();
         castHlsRes = '';
         castHlsBitrateKbps = 0;
         if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
@@ -1964,6 +2091,9 @@
         castPdfFrame.style.display = 'none';
         castPdfFrame.removeAttribute('src');
         castPdfOpen.style.display = 'none';
+        castWebFrame.style.display = 'none';
+        try { castWebFrame.src = 'about:blank'; } catch (e) { castWebFrame.removeAttribute('src'); }
+        currentWebPageUrl = '';
       }
 
       function showBanner(msg) {
@@ -2364,7 +2494,16 @@
           }
         }
         if (currentMode === 'CASTING' && currentCastKind === 'AUDIO' && castAudioPanel.style.display === 'flex') castAudio.play().catch(() => {});
+        if (currentMode === 'CASTING' && currentCastKind === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
+          ytDesiredMuted = false;
+          try {
+            ytPlayer.unMute();
+            ytPlayer.setVolume(Math.round(ytDesiredVolume * 100));
+            ytPlayer.playVideo();
+          } catch (e) {}
+        }
         syncAudioBtnUi();
+        unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
         unmuteOverlay.style.display = 'none';
         if (currentMode === 'LIVE' && sessionMode === 'LAN' && (!ws || ws.readyState !== WebSocket.OPEN)) {
           startAudioHttpFallback();
@@ -2383,12 +2522,16 @@
           stopAudioHttpFallback();
           if (sessionMode === 'P2P') {
             rtcVideo.muted = true;
-            unmuteOverlay.textContent = 'Click to Unmute Audio';
+            unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
             unmuteOverlay.style.display = 'block';
           }
           castVideo.muted = true;
           castVideoAudio.muted = true;
           castAudio.muted = true;
+          if (currentMode === 'CASTING' && currentCastKind === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
+            ytDesiredMuted = true;
+            try { ytPlayer.mute(); } catch (e) {}
+          }
           syncAudioBtnUi();
           if (currentMode === 'IDLE') {
             showBanner('Audio muted');
@@ -4532,7 +4675,175 @@
         applyBoardLayerTransform(false);
       }
 
-      function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl) {
+      function loadYoutubeApi() {
+        if (window.YT && typeof window.YT.Player === 'function') {
+          return Promise.resolve(window.YT);
+        }
+        if (ytApiPromise) return ytApiPromise;
+        ytApiPromise = new Promise((resolve, reject) => {
+          const prevReady = window.onYouTubeIframeAPIReady;
+          let done = false;
+          const finish = (err) => {
+            if (done) return;
+            done = true;
+            clearInterval(poll);
+            clearTimeout(timer);
+            if (window.YT && typeof window.YT.Player === 'function') resolve(window.YT);
+            else {
+              ytApiPromise = null;
+              reject(err || new Error('YouTube IFrame API unavailable'));
+            }
+          };
+          window.onYouTubeIframeAPIReady = function () {
+            if (typeof prevReady === 'function') { try { prevReady(); } catch (e) {} }
+            finish();
+          };
+          const poll = setInterval(() => {
+            if (window.YT && typeof window.YT.Player === 'function') finish();
+          }, 80);
+          const timer = setTimeout(() => finish(new Error('YouTube API timed out')), 10000);
+          const s = document.createElement('script');
+          s.src = 'https://www.youtube.com/iframe_api';
+          s.async = true;
+          s.onerror = () => finish(new Error('Failed to load YouTube IFrame API'));
+          document.head.appendChild(s);
+        });
+        return ytApiPromise;
+      }
+
+      function buildYoutubeEmbedSrc(videoId, playlistId, startSeconds) {
+        const params = ['enablejsapi=1', 'rel=0', 'playsinline=1', 'autoplay=1'];
+        if (playlistId) params.push('list=' + encodeURIComponent(playlistId));
+        if (startSeconds > 0) params.push('start=' + Math.floor(startSeconds));
+        if (location.origin && location.origin !== 'null' && /^https?:\/\//i.test(location.origin)) {
+          params.push('origin=' + encodeURIComponent(location.origin));
+        }
+        const pathId = videoId ? encodeURIComponent(videoId) : 'videoseries';
+        return 'https://www.youtube.com/embed/' + pathId + '?' + params.join('&');
+      }
+
+      function mapYoutubeError(code) {
+        if (code === 101 || code === 150) {
+          return 'This YouTube video cannot play inside an embedded player (restricted by the video owner).';
+        }
+        if (code === 153) {
+          return 'YouTube rejected embedded playback for this video (error 153).';
+        }
+        if (code === 100) {
+          return 'This YouTube video was removed or marked private.';
+        }
+        if (code === 2) {
+          return 'Invalid YouTube video or playlist link.';
+        }
+        return 'YouTube player reported an error (code ' + code + ').';
+      }
+
+      function startYoutubeCast(videoId, playlistId, startSeconds) {
+        hideAllCastMedia(false);
+        unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
+        unmuteOverlay.style.display = 'none';
+        if (!videoId && !playlistId) {
+          const msg = 'Could not read the YouTube video or playlist ID from that link.';
+          showLinkNotice('YouTube Playback Unavailable', msg + ' Use Screen Mirroring on your phone instead.');
+          sendWsJson({ type: 'yt_error', code: 2, message: msg });
+          return;
+        }
+        const nonce = ++ytSessionNonce;
+        const frame = ensureCleanYoutubeFrame();
+        frame.src = buildYoutubeEmbedSrc(videoId, playlistId, startSeconds);
+        castYoutubeWrap.style.display = 'block';
+
+        loadYoutubeApi().then((YT) => {
+          if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+          ytPlayerReady = false;
+          ytPlayer = new YT.Player('castYoutubeFrame', {
+            events: {
+              onReady: (ev) => {
+                if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+                ytPlayerReady = true;
+                try {
+                  ev.target.setVolume(Math.round(ytDesiredVolume * 100));
+                  if (ytDesiredMuted) ev.target.mute();
+                  else ev.target.unMute();
+                  ev.target.playVideo();
+                } catch (e) {}
+                ytAutoplayTimer = setTimeout(() => {
+                  if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+                  try {
+                    const st = ev.target.getPlayerState ? ev.target.getPlayerState() : -1;
+                    if (st === -1 || st === 2 || st === 5) {
+                      ev.target.mute();
+                      ytDesiredMuted = true;
+                      ev.target.playVideo();
+                      unmuteOverlay.textContent = 'Click to enable sound';
+                      unmuteOverlay.style.display = 'flex';
+                    } else if (ev.target.isMuted && ev.target.isMuted()) {
+                      unmuteOverlay.textContent = 'Click to enable sound';
+                      unmuteOverlay.style.display = 'flex';
+                    }
+                  } catch (e) {}
+                }, 850);
+              },
+              onStateChange: (ev) => {
+                if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+                try {
+                  const dur = Number(ev.target.getDuration ? ev.target.getDuration() : 0);
+                  const pos = Number(ev.target.getCurrentTime ? ev.target.getCurrentTime() : 0);
+                  if (ev.data === 1) {
+                    if (ev.target.isMuted && ev.target.isMuted()) {
+                      unmuteOverlay.textContent = 'Click to enable sound';
+                      unmuteOverlay.style.display = 'flex';
+                    } else {
+                      unmuteOverlay.style.display = 'none';
+                    }
+                  }
+                  if (dur > 0) {
+                    sendWsJson({
+                      type: 'progress',
+                      position: Math.floor(pos),
+                      duration: Math.floor(dur),
+                      paused: ev.data !== 1
+                    });
+                  }
+                } catch (e) {}
+              },
+              onError: (ev) => {
+                if (nonce !== ytSessionNonce) return;
+                const code = Number(ev && ev.data != null ? ev.data : 0);
+                const plain = mapYoutubeError(code);
+                showLinkNotice('YouTube Playback Unavailable', plain + ' Use Screen Mirroring on your phone instead.');
+                sendWsJson({ type: 'yt_error', code: code, message: plain });
+              }
+            }
+          });
+        }).catch(() => {
+          if (nonce !== ytSessionNonce) return;
+          const plain = 'Could not load YouTube Player API. Try Screen Mirroring on your phone instead.';
+          sendWsJson({ type: 'yt_error', code: 0, message: plain });
+        });
+      }
+
+      function startWebPageCast(url) {
+        hideAllCastMedia(false);
+        unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
+        unmuteOverlay.style.display = 'none';
+        if (!url || !/^https?:\/\//i.test(url)) {
+          showLinkNotice('Unsupported Link', 'Only http:// and https:// pages can be shown here.');
+          return;
+        }
+        currentWebPageUrl = url;
+        if (location.protocol === 'https:' && /^http:\/\//i.test(url)) {
+          showLinkNotice(
+            'HTTP Page Blocked on HTTPS Receiver',
+            'This page uses http:// and cannot load inside an https:// receiver. Open your phone\u2019s http://.../watch link on the TV or use Screen Mirroring instead.'
+          );
+          return;
+        }
+        castWebFrame.src = url;
+        castWebFrame.style.display = 'block';
+      }
+
+      function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl, ytVideoId, ytPlaylistId, ytStartSec) {
         const safeKind = (kind || 'VIDEO').toUpperCase();
         currentCastKind = safeKind;
         showBanner('');
@@ -4543,6 +4854,17 @@
           currentCastUrl = '';
           return;
         }
+        if (safeKind === 'YOUTUBE') {
+          currentCastUrl = url || '';
+          startYoutubeCast(ytVideoId || '', ytPlaylistId || '', Number(ytStartSec || 0));
+          return;
+        }
+        if (safeKind === 'WEBPAGE') {
+          currentCastUrl = url || '';
+          startWebPageCast(url || '');
+          return;
+        }
+        unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
         const resolved = resolveCastUrl(url || '');
         currentCastUrl = resolved;
         if (safeKind === 'IMAGE') {
@@ -4627,6 +4949,7 @@
             // Default to WebSocket + MJPEG on the Netlify receiver so networks that block P2P/WebRTC work immediately with zero stall.
             const wantMjpeg = transportPreference !== 'WEBRTC_ONLY' || !hasRtc;
             switchTransport(wantMjpeg ? 'MJPEG' : 'WEBRTC');
+            unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
             if (!audioEnabled) unmuteOverlay.style.display = 'block';
             showHudTemporarily();
           } else if (transportPreference !== 'WEBRTC_ONLY' && activeTransport !== 'MJPEG') {
@@ -4646,7 +4969,7 @@
           standby.style.display = 'none';
           $('stage').classList.add('has-media');
           const target = d.castStreamUrl || '';
-          const normalizedProxy = resolveCastUrl(target);
+          const normalizedProxy = (castKind === 'YOUTUBE' || castKind === 'WEBPAGE') ? target : resolveCastUrl(target);
           const directTarget = d.castDirectUrl || '';
           const audioTarget = d.castAudioUrl || '';
           const normalizedAudio = resolveCastUrl(audioTarget);
@@ -4654,10 +4977,28 @@
           const bCfg = d.castBoardConfig || null;
           const nextKey = castKind === 'TEXT'
             ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || '') + '|' + (bCfg ? JSON.stringify(bCfg) : ''))
+            : castKind === 'YOUTUBE'
+            ? ('YOUTUBE|' + (d.youtubeVideoId || '') + '|' + (d.youtubePlaylistId || '') + '|' + (d.youtubeStartSec || 0) + '|' + target)
+            : castKind === 'WEBPAGE'
+            ? ('WEBPAGE|' + target + '|' + (d.castWebReloadNonce || 0))
             : (castKind + '|' + normalizedProxy + '|' + directTarget + '|' + normalizedAudio + '|' + directAudioTarget);
           if (currentCastKey !== nextKey) {
             currentCastKey = nextKey;
-            startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg, audioTarget, directAudioTarget);
+            startCastMedia(
+              castKind,
+              target,
+              directTarget,
+              !!d.castIsHls,
+              d.castTitle || '',
+              d.castBoardTitle || '',
+              d.castBoardBody || '',
+              bCfg,
+              audioTarget,
+              directAudioTarget,
+              d.youtubeVideoId || '',
+              d.youtubePlaylistId || '',
+              d.youtubeStartSec || 0
+            );
           }
           if (d.castTitle && castKind !== 'TEXT') { titleToast.textContent = d.castTitle; titleToast.style.display = 'block'; }
           else { titleToast.style.display = 'none'; }
@@ -4671,6 +5012,7 @@
             stopWebRtc(); stopOffloadLoop(); stopAudioHttpFallback();
             screenFeed.style.display = 'none'; screenFeed.removeAttribute('src');
             hideAllCastMedia(false);
+            unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
             unmuteOverlay.style.display = 'none'; titleToast.style.display = 'none';
             if (isPairGateHidden()) standby.style.display = 'flex';
             showHudTemporarily();
@@ -4751,6 +5093,15 @@
                   if (!isNaN(el.duration) && el.duration > 0) {
                     sendWsJson({ type: 'progress', position: Math.floor(el.currentTime || 0), duration: Math.floor(el.duration || 0), paused: el.paused });
                   }
+                } else if (currentMode === 'CASTING' && currentCastKind === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
+                  try {
+                    const dur = Number(ytPlayer.getDuration ? ytPlayer.getDuration() : 0);
+                    const pos = Number(ytPlayer.getCurrentTime ? ytPlayer.getCurrentTime() : 0);
+                    const st = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
+                    if (dur > 0) {
+                      sendWsJson({ type: 'progress', position: Math.floor(pos), duration: Math.floor(dur), paused: st !== 1 });
+                    }
+                  } catch (e) {}
                 }
               }, 3000);
             }
@@ -4765,6 +5116,40 @@
             let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
             if (msg.sessionToken) sessionToken = msg.sessionToken;
             if (msg.type === 'command') {
+              if (currentCastKind === 'WEBPAGE') {
+                if (msg.action === 'reload' && currentWebPageUrl) {
+                  if (!(location.protocol === 'https:' && /^http:\/\//i.test(currentWebPageUrl))) {
+                    castWebFrame.src = currentWebPageUrl;
+                  }
+                }
+                return;
+              }
+              if (currentCastKind === 'YOUTUBE') {
+                if (msg.action === 'volume' && typeof msg.volume === 'number') {
+                  ytDesiredVolume = Math.max(0, Math.min(1, msg.volume));
+                } else if (msg.action === 'mute') {
+                  ytDesiredMuted = !!msg.muted;
+                }
+                if (ytPlayer && ytPlayerReady) {
+                  try {
+                    if (msg.action === 'play') ytPlayer.playVideo();
+                    else if (msg.action === 'pause') ytPlayer.pauseVideo();
+                    else if (msg.action === 'stop') ytPlayer.stopVideo();
+                    else if (msg.action === 'seek' && typeof msg.position === 'number') ytPlayer.seekTo(Math.max(0, msg.position), true);
+                    else if (msg.action === 'volume' && typeof msg.volume === 'number') {
+                      ytPlayer.setVolume(Math.round(ytDesiredVolume * 100));
+                      if (ytDesiredVolume > 0 && !ytDesiredMuted && ytPlayer.isMuted && ytPlayer.isMuted()) {
+                        ytPlayer.unMute();
+                        unmuteOverlay.style.display = 'none';
+                      }
+                    } else if (msg.action === 'mute') {
+                      if (ytDesiredMuted) ytPlayer.mute();
+                      else { ytPlayer.unMute(); unmuteOverlay.style.display = 'none'; }
+                    }
+                  } catch (e) {}
+                }
+                return;
+              }
               const el = getActiveMediaEl();
               if (msg.action === 'play') {
                 el.play().catch(() => {});
@@ -4839,9 +5224,30 @@
       });
 
       // --- Cross-Network PeerJS Cloud + Dynamic Metered TURN Signaling ---
-      const PEER_PREFIX = 'profman9cast-';
+      // Single PeerJS signaling server config for the website.
+      // Keep this in sync with PeerJsServerConfig in PeerJsSignalingClient.kt.
+      const PEERJS_CONFIG = {
+        host: '0.peerjs.com',
+        port: 443,
+        path: '/',
+        key: 'peerjs',
+        secure: true,
+        peerPrefix: 'profman9cast-',
+      };
+      const PEER_PREFIX = PEERJS_CONFIG.peerPrefix;
+      const DEVICE_ID_KEY = 'lc_nf_device_id';
+      const CLOUD_STEPS = {
+        1: { title: 'Reaching the signaling server', fail: "Can't reach the connection server. Check your internet." },
+        2: { title: 'Finding the other device', fail: 'No phone found with that code. Is LanCast open?' },
+        3: { title: 'Waiting for approval', fail: 'Not allowed on the phone.' },
+        4: { title: 'Getting relay details', fail: 'Relay unavailable. This may not work across different networks.' },
+        5: { title: 'Connecting', fail: "Couldn't connect. Try the same Wi-Fi or another network." },
+        6: { title: 'Waiting for video', fail: 'Connected. Start Mirroring on your phone.' },
+        7: { title: 'Live', fail: '' },
+      };
       const FALLBACK_STUN = { urls: 'stun:stun.l.google.com:19302' };
       const _xd = (m, arr) => arr.map((v, i) => String.fromCharCode((v ^ ((m + i * 17) & 0xff)) & 0xff)).join('');
+      // Single TURN credentials endpoint helper (keep credentials untouched; swap here later).
       function _buildIceEndpoint() {
         const ep = _xd(74, [34,47,24,13,253,165,159,238,162,145,155,99,123,70,86,112,116,6,25,249,251,221,165,181,204,159,109,99,67,24])
           + _xd(99, [2,4,236,185,209,137,230,174,158,142,99,49,76,50,52,6,22,234,225,207,214,164,170,213,154,124,116,101,90,41,92]);
@@ -4852,6 +5258,9 @@
 
       const ICE_CACHE_TTL_MS = 10 * 60 * 1000;
       const ICE_STALE_TTL_MS = 30 * 60 * 1000;
+      const CLOUD_MAX_BACKOFF_MS = 30000;
+      const ICE_DISCONNECTED_REDIAL_MS = 5000;
+      const CLOUD_DIAG_MAX = 80;
       let connectAttemptId = 0;
       let lanFallbackTimer = null;
       let cloudOpenWatchTimer = null;
@@ -4859,6 +5268,14 @@
       let cloudDisconnectGraceTimer = null;
       let cloudReconnectTimer = null;
       let cloudReconnectAttempts = 0;
+      let cloudRedialInFlight = false;
+      let cloudAwaitingApproval = false;
+      let cloudDenied = false;
+      let cloudReceivedStreamForCall = false;
+      let cloudCurrentStep = 1;
+      let cloudLastErrorCode = '';
+      let cloudRelayWarning = '';
+      const cloudDiagLog = [];
       let lastCloudDigits = '';
       let cloudStatsTimer = null;
       let cloudLastBytes = 0;
@@ -4871,10 +5288,101 @@
 
       let cloudPeer = null;
       let cloudActiveCall = null;
-      let cloudRouteLabel = 'P2P';
+      let cloudRouteLabel = 'Direct';
       let cloudPeerJsPromise = null;
       let viewerAudioCtx = null;
       let viewerMediaStream = null;
+      const relayWarnMsg = $('relayWarnMsg');
+      const copyDiagBtn = $('copyDiagBtn');
+      const copyDiagHudBtn = $('copyDiagHudBtn');
+
+      function getOrCreateDeviceId() {
+        try {
+          const existing = localStorage.getItem(DEVICE_ID_KEY);
+          if (existing && existing.length >= 16) return existing;
+        } catch (_) {}
+        let id = '';
+        try {
+          const bytes = new Uint8Array(18);
+          crypto.getRandomValues(bytes);
+          id = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+        } catch (_) {
+          id = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Date.now().toString(36);
+        }
+        try { localStorage.setItem(DEVICE_ID_KEY, id); } catch (_) {}
+        return id;
+      }
+
+      function getDeviceLabel() {
+        const ua = navigator.userAgent || '';
+        if (/Edg\//i.test(ua)) return 'Edge Browser';
+        if (/Chrome\//i.test(ua)) return 'Chrome Browser';
+        if (/Firefox\//i.test(ua)) return 'Firefox Browser';
+        if (/Safari\//i.test(ua)) return 'Safari Browser';
+        return 'Web Browser';
+      }
+
+      function sanitizeDiagText(raw) {
+        if (!raw) return '';
+        return String(raw)
+          .replace(/^[voscmta]=[^\r\n]*$/gim, '[sdp-redacted]')
+          .replace(/\b(turns?:[^\s"'<>]+)/gi, (_, m) => m.split(':')[0].toLowerCase() + ':[redacted]')
+          .replace(/\b(apikey|api_key|token|credential|password|username|secret|auth)\s*([=:])\s*([^\s&,;"'\}]+)/gi, '$1$2[redacted]')
+          .replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, '$1.$2.x.x')
+          .replace(/\b([0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}\b/g, '[ipv6-redacted]');
+      }
+
+      function recordCloudDiag(stepNum, category, detail) {
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+        const stepInfo = CLOUD_STEPS[stepNum] || { title: 'Info' };
+        const line = '[' + ts + '] [S' + stepNum + ':' + stepInfo.title + '] [' + category + '] ' + sanitizeDiagText(detail);
+        cloudDiagLog.push(line);
+        while (cloudDiagLog.length > CLOUD_DIAG_MAX) cloudDiagLog.shift();
+      }
+
+      function setCloudStep(stepNum, textOverride, kind) {
+        cloudCurrentStep = stepNum;
+        const info = CLOUD_STEPS[stepNum] || CLOUD_STEPS[1];
+        const msg = textOverride || info.title;
+        showMsg(connectMsg, 'Step ' + stepNum + '/7 · ' + msg, kind || 'info');
+      }
+
+      function setRelayWarning(msg) {
+        cloudRelayWarning = msg || '';
+        if (!relayWarnMsg) return;
+        if (cloudRelayWarning) {
+          relayWarnMsg.textContent = 'Step 4/7 · ' + cloudRelayWarning;
+          relayWarnMsg.style.display = 'block';
+        } else {
+          relayWarnMsg.textContent = '';
+          relayWarnMsg.style.display = 'none';
+        }
+      }
+
+      async function copyCloudDiagnostics() {
+        const stepInfo = CLOUD_STEPS[cloudCurrentStep] || CLOUD_STEPS[1];
+        const lines = [
+          'LanCast Web Receiver Diagnostics',
+          'Generated: ' + new Date().toISOString(),
+          'Step: ' + cloudCurrentStep + '/7 - ' + stepInfo.title,
+          'Route: ' + cloudRouteLabel,
+        ];
+        if (cloudRelayWarning) lines.push('Relay: ' + sanitizeDiagText(cloudRelayWarning));
+        if (cloudLastErrorCode) lines.push('Error: ' + sanitizeDiagText(cloudLastErrorCode));
+        lines.push('---');
+        cloudDiagLog.forEach((l) => lines.push(l));
+        const report = sanitizeDiagText(lines.join('\n'));
+        try {
+          await navigator.clipboard.writeText(report);
+          showBanner('Diagnostics copied (secrets & full IPs removed)');
+          setTimeout(() => showBanner(''), 2400);
+        } catch (_) {
+          window.prompt('Copy diagnostics:', report);
+        }
+      }
+      if (copyDiagBtn) copyDiagBtn.addEventListener('click', copyCloudDiagnostics);
+      if (copyDiagHudBtn) copyDiagHudBtn.addEventListener('click', copyCloudDiagnostics);
 
       function clearConnectWatchdogs() {
         if (lanFallbackTimer) { clearTimeout(lanFallbackTimer); lanFallbackTimer = null; }
@@ -4887,6 +5395,12 @@
       function bumpConnectAttempt() {
         connectAttemptId += 1;
         cloudReconnectAttempts = 0;
+        cloudRedialInFlight = false;
+        cloudAwaitingApproval = false;
+        cloudDenied = false;
+        cloudReceivedStreamForCall = false;
+        cloudLastErrorCode = '';
+        setRelayWarning('');
         clearConnectWatchdogs();
         return connectAttemptId;
       }
@@ -4948,15 +5462,28 @@
         return false;
       }
 
+      function hasTurnRelayServer(servers) {
+        return Array.isArray(servers) && servers.some((s) => {
+          const u = Array.isArray(s.urls) ? s.urls.join(',') : String(s.urls || '');
+          return /\bturns?:/i.test(u);
+        });
+      }
+
       async function fetchDynamicIceServers() {
         const now = Date.now();
         if (iceCache && (now - iceCacheAt) < ICE_CACHE_TTL_MS) {
+          if (!hasTurnRelayServer(iceCache)) {
+            setRelayWarning(CLOUD_STEPS[4].fail);
+          } else {
+            setRelayWarning('');
+          }
           return iceCache;
         }
         if (iceInFlightPromise) {
           return iceInFlightPromise;
         }
         iceInFlightPromise = (async () => {
+          let lastErr = 'Unavailable';
           for (let attempt = 0; attempt < 2; attempt++) {
             const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
             const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 4500) : null;
@@ -4979,8 +5506,16 @@
               iceCacheAt = Date.now();
               if (timer) clearTimeout(timer);
               iceInFlightPromise = null;
+              if (hasTurnRelayServer(finalServers)) {
+                recordCloudDiag(4, 'RELAY_OK', 'TURN relay details ready');
+                setRelayWarning('');
+              } else {
+                recordCloudDiag(4, 'RELAY_STUN_ONLY', 'Response had no TURN relay; continuing with STUN');
+                setRelayWarning(CLOUD_STEPS[4].fail);
+              }
               return finalServers;
             } catch (e) {
+              lastErr = (e && e.message) ? e.message : String(e);
               if (timer) clearTimeout(timer);
               if (attempt === 0) {
                 await new Promise((r) => setTimeout(r, 250));
@@ -4988,9 +5523,13 @@
             }
           }
           iceInFlightPromise = null;
-          if (iceCache && (Date.now() - iceCacheAt) < ICE_STALE_TTL_MS) {
+          if (iceCache && (Date.now() - iceCacheAt) < ICE_STALE_TTL_MS && hasTurnRelayServer(iceCache)) {
+            recordCloudDiag(4, 'RELAY_CACHE', 'Reused cached TURN details after ' + lastErr);
+            setRelayWarning('');
             return iceCache;
           }
+          recordCloudDiag(4, 'RELAY_STUN_ONLY', 'Relay unavailable (' + lastErr + '); continuing with STUN');
+          setRelayWarning(CLOUD_STEPS[4].fail);
           return [FALLBACK_STUN, { urls: 'stun:stun1.l.google.com:19302' }];
         })();
         return iceInFlightPromise;
@@ -5047,14 +5586,31 @@
         }
       }
 
-      function scheduleCloudRedial(reasonMsg) {
-        if (intentionalDisconnect || !lastCloudDigits || cloudReconnectTimer) return false;
-        if (cloudReconnectAttempts >= 4) return false;
+      function handleCloudDenied(reason) {
+        if (cloudDenied) return;
+        cloudDenied = true;
+        cloudAwaitingApproval = false;
+        cloudLastErrorCode = reason === 'timeout' ? 'APPROVAL_TIMEOUT' : 'DENIED';
+        recordCloudDiag(3, cloudLastErrorCode, 'Phone did not allow this device');
+        clearConnectWatchdogs();
+        closeCloudCall();
+        destroyCloudPeer();
+        setConnectBtnState(false);
+        showBanner('');
+        setCloudStep(3, 'Not allowed. Tap Connect to try again.', 'err');
+      }
+
+      function scheduleCloudRedial(reasonMsg, immediate) {
+        if (intentionalDisconnect || cloudDenied || !lastCloudDigits) return false;
+        if (cloudReconnectTimer || cloudRedialInFlight) return true;
         cloudReconnectAttempts += 1;
-        const delayMs = Math.min(8000, 1500 * Math.pow(2, cloudReconnectAttempts - 1));
-        const bannerText = reasonMsg || ('Reconnecting P2P (#' + cloudReconnectAttempts + ')…');
+        const delayMs = immediate
+          ? 0
+          : Math.min(CLOUD_MAX_BACKOFF_MS, 1500 * Math.pow(2, Math.min(cloudReconnectAttempts - 1, 5)));
+        const bannerText = reasonMsg || ('Reconnecting (#' + cloudReconnectAttempts + ')…');
+        recordCloudDiag(cloudCurrentStep, 'REDIAL', 'attempt=' + cloudReconnectAttempts + ' delayMs=' + delayMs + ' reason=' + bannerText);
         showBanner(bannerText);
-        showMsg(connectMsg, bannerText, 'info');
+        showMsg(connectMsg, 'Step ' + cloudCurrentStep + '/7 · ' + bannerText, 'info');
         if (sessionMode === 'P2P') {
           statusLabel.textContent = 'RECONNECTING';
           statusBadge.className = 'hud-pill reconnecting';
@@ -5063,16 +5619,57 @@
         const digits = lastCloudDigits;
         cloudReconnectTimer = setTimeout(() => {
           cloudReconnectTimer = null;
-          if (intentionalDisconnect || savedAttempt !== connectAttemptId) return;
+          if (intentionalDisconnect || cloudDenied || savedAttempt !== connectAttemptId || cloudRedialInFlight) return;
           connectViaCloudPeer(digits, savedAttempt);
         }, delayMs);
         return true;
+      }
+
+      function triggerImmediateCloudRetry(triggerName) {
+        if (intentionalDisconnect || cloudDenied || !lastCloudDigits) return;
+        if (sessionMode === 'LAN' || currentMode === 'LIVE') return;
+        if (cloudRedialInFlight) return;
+        if (cloudReconnectTimer) {
+          clearTimeout(cloudReconnectTimer);
+          cloudReconnectTimer = null;
+        }
+        recordCloudDiag(cloudCurrentStep, 'RETRY_EVENT', 'Browser event: ' + triggerName);
+        scheduleCloudRedial('Connection changed — retrying…', true);
+      }
+      window.addEventListener('online', () => triggerImmediateCloudRetry('online'));
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') triggerImmediateCloudRetry('visibilitychange');
+      });
+
+      function startCloudStreamWatchdog(call, attemptId, formattedCode) {
+        if (cloudStreamWatchTimer) { clearTimeout(cloudStreamWatchTimer); cloudStreamWatchTimer = null; }
+        if (cloudAwaitingApproval || cloudDenied) return;
+        cloudStreamWatchTimer = setTimeout(() => {
+          if (attemptId !== connectAttemptId || cloudActiveCall !== call || currentMode === 'LIVE' || cloudAwaitingApproval || cloudDenied) return;
+          const iceSt = call.peerConnection ? call.peerConnection.iceConnectionState : '';
+          if (iceSt === 'connected' || iceSt === 'completed') {
+            setConnectBtnState(false);
+            showBanner('Connected · Start Mirroring on your phone.');
+            setCloudStep(6, CLOUD_STEPS[6].fail, 'info');
+            return;
+          }
+          recordCloudDiag(5, 'NO_STREAM_TIMEOUT', 'No stream received within 18s (ice=' + iceSt + ')');
+          closeCloudCall();
+          destroyCloudPeer();
+          if (!scheduleCloudRedial(CLOUD_STEPS[5].fail)) {
+            setConnectBtnState(false);
+            setCloudStep(5, CLOUD_STEPS[5].fail, 'err');
+          }
+        }, 18000);
       }
 
       async function attachCloudMediaStream(stream) {
         currentMode = 'LIVE';
         sessionMode = 'P2P';
         activeTransport = 'WEBRTC';
+        cloudAwaitingApproval = false;
+        cloudReceivedStreamForCall = true;
+        cloudCurrentStep = 7;
         stopOffloadLoop();
         hideAllCastMedia(false);
         screenFeed.style.display = 'none';
@@ -5105,7 +5702,7 @@
         }
       }
 
-      function monitorCloudPeerConnection(call) {
+      function monitorCloudPeerConnection(call, attemptId, formattedCode) {
         const pc = call && call.peerConnection;
         if (!pc) return;
         const pollStats = async () => {
@@ -5133,7 +5730,7 @@
               const lc = stats.get(pair.localCandidateId);
               const rc = stats.get(pair.remoteCandidateId);
               const isRelay = (lc && lc.candidateType === 'relay') || (rc && rc.candidateType === 'relay');
-              cloudRouteLabel = isRelay ? 'TURN Relay' : 'P2P';
+              cloudRouteLabel = isRelay ? 'Relayed' : 'Direct';
               if (typeof pair.currentRoundTripTime === 'number') {
                 currentRtt = Math.max(1, Math.round(pair.currentRoundTripTime * 1000));
               }
@@ -5156,53 +5753,60 @@
 
         resetCloudTelemetry();
         cloudStatsTimer = setInterval(pollStats, 3000);
-        let iceRestartTimer = null;
-        let iceRestartTried = false;
+
+        pc.addEventListener('icecandidate', (ev) => {
+          if (ev && ev.candidate && ev.candidate.candidate) {
+            const m = /\btyp\s+([a-zA-Z0-9_-]+)/i.exec(ev.candidate.candidate);
+            recordCloudDiag(5, 'ICE_CAND', 'local type=' + (m ? m[1].toLowerCase() : 'unknown'));
+          }
+        });
 
         pc.addEventListener('iceconnectionstatechange', () => {
           if (cloudActiveCall !== call) return;
           const st = pc.iceConnectionState;
+          recordCloudDiag(st === 'connected' || st === 'completed' ? 7 : 5, 'ICE_STATE', 'state=' + st);
           if (st === 'connected' || st === 'completed') {
             cloudReconnectAttempts = 0;
-            iceRestartTried = false;
-            if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
+            cloudAwaitingApproval = false;
             if (cloudDisconnectGraceTimer) { clearTimeout(cloudDisconnectGraceTimer); cloudDisconnectGraceTimer = null; }
             showBanner('');
             pollStats();
+            if (currentMode !== 'LIVE') {
+              setCloudStep(6, CLOUD_STEPS[6].fail, 'info');
+            }
           } else if (st === 'checking') {
-            showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
+            cloudAwaitingApproval = false;
+            setCloudStep(5, 'Connecting via P2P/Relay...', 'info');
+            if (typeof attemptId === 'number' && !cloudStreamWatchTimer) {
+              startCloudStreamWatchdog(call, attemptId, formattedCode || '');
+            }
           } else if (st === 'disconnected') {
             if (currentMode === 'LIVE') showBanner('Signal interrupted — restoring connection…');
-            if (!iceRestartTimer && !iceRestartTried && typeof pc.restartIce === 'function') {
-              iceRestartTimer = setTimeout(() => {
-                iceRestartTimer = null;
-                if (cloudActiveCall === call && pc.iceConnectionState === 'disconnected' && !iceRestartTried) {
-                  iceRestartTried = true;
-                  try { pc.restartIce(); } catch (_) {}
-                }
-              }, 2500);
-            }
+            // PeerJS 1.5.4 does not send a new offer on restartIce(); close and redial after ~5s.
             if (!cloudDisconnectGraceTimer) {
               cloudDisconnectGraceTimer = setTimeout(() => {
                 cloudDisconnectGraceTimer = null;
-                if (cloudActiveCall === call && pc.iceConnectionState === 'disconnected') {
-                  if (!scheduleCloudRedial('Restoring P2P connection…')) {
-                    showBanner('PeerJS connection ended');
-                    setTimeout(() => showBanner(''), 2200);
-                    disconnectSession();
-                  }
+                if (cloudActiveCall === call && pc.iceConnectionState === 'disconnected' && !intentionalDisconnect && !cloudDenied) {
+                  recordCloudDiag(5, 'ICE_STALL', 'ICE disconnected for 5s; closing call and redialing');
+                  closeCloudCall();
+                  destroyCloudPeer();
+                  scheduleCloudRedial('Restoring connection…', true);
                 }
-              }, 12000);
+              }, ICE_DISCONNECTED_REDIAL_MS);
             }
-          } else if (st === 'failed' || st === 'closed') {
-            if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
+          } else if (st === 'failed') {
             if (cloudDisconnectGraceTimer) { clearTimeout(cloudDisconnectGraceTimer); cloudDisconnectGraceTimer = null; }
-            if (sessionMode === 'P2P' && !intentionalDisconnect && scheduleCloudRedial('Signal lost — reconnecting P2P…')) {
-              return;
+            recordCloudDiag(5, 'ICE_FAILED', CLOUD_STEPS[5].fail);
+            closeCloudCall();
+            destroyCloudPeer();
+            if (!intentionalDisconnect && !cloudDenied) {
+              scheduleCloudRedial(CLOUD_STEPS[5].fail, true);
             }
-            showBanner('PeerJS connection ended');
-            setTimeout(() => showBanner(''), 2200);
-            disconnectSession();
+          } else if (st === 'closed') {
+            if (cloudDisconnectGraceTimer) { clearTimeout(cloudDisconnectGraceTimer); cloudDisconnectGraceTimer = null; }
+            if (sessionMode === 'P2P' && !intentionalDisconnect && !cloudDenied) {
+              scheduleCloudRedial('Connection closed — reconnecting…');
+            }
           }
         });
       }
@@ -5210,9 +5814,10 @@
       function wireIncomingCloudCall(call) {
         closeCloudCall();
         cloudActiveCall = call;
-        cloudRouteLabel = 'P2P';
-        showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
-        monitorCloudPeerConnection(call);
+        cloudRouteLabel = 'Direct';
+        cloudAwaitingApproval = false;
+        setCloudStep(5, 'Connecting via P2P/Relay...', 'info');
+        monitorCloudPeerConnection(call, connectAttemptId, formatSixDigits(lastCloudDigits));
 
         call.on('stream', (remoteStream) => {
           if (cloudActiveCall !== call) return;
@@ -5224,7 +5829,7 @@
         call.on('close', () => {
           if (cloudActiveCall === call) {
             closeCloudCall();
-            if (sessionMode === 'P2P' && !intentionalDisconnect && scheduleCloudRedial('Stream interrupted — reconnecting…')) {
+            if (sessionMode === 'P2P' && !intentionalDisconnect && !cloudDenied && scheduleCloudRedial('Stream interrupted — reconnecting…')) {
               return;
             }
             if (sessionMode === 'P2P') disconnectSession();
@@ -5238,25 +5843,37 @@
 
       async function connectViaCloudPeer(rawDigits, attemptId) {
         if (typeof attemptId !== 'number') attemptId = bumpConnectAttempt();
+        if (cloudRedialInFlight) return;
+        cloudRedialInFlight = true;
         intentionalDisconnect = false;
+        cloudDenied = false;
+        cloudAwaitingApproval = false;
+        cloudReceivedStreamForCall = false;
         lastCloudDigits = rawDigits;
         setConnectBtnState(true);
         const formattedCode = formatSixDigits(rawDigits);
-        const targetId = PEER_PREFIX + rawDigits;
+        const targetId = PEERJS_CONFIG.peerPrefix + rawDigits;
+        const deviceId = getOrCreateDeviceId();
+        const deviceLabel = getDeviceLabel();
         if (cloudReconnectAttempts === 0) showBanner('');
-        showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
+        setCloudStep(1, CLOUD_STEPS[1].title, 'info');
+        recordCloudDiag(1, 'CONNECT', 'Dialing code ' + formattedCode);
 
         try {
           const [PeerCtor, iceServers] = await Promise.all([ensurePeerJsLoaded(), fetchDynamicIceServers()]);
-          if (attemptId !== connectAttemptId) return;
+          if (attemptId !== connectAttemptId || intentionalDisconnect || cloudDenied) {
+            cloudRedialInFlight = false;
+            return;
+          }
           destroyCloudPeer();
 
-          const myEphemeralId = PEER_PREFIX + 'rx_' + Math.random().toString(36).slice(2, 9);
+          const myEphemeralId = PEERJS_CONFIG.peerPrefix + 'rx_' + Math.random().toString(36).slice(2, 9);
           const peer = new PeerCtor(myEphemeralId, {
-            host: '0.peerjs.com',
-            port: 443,
-            path: '/',
-            secure: true,
+            host: PEERJS_CONFIG.host,
+            port: PEERJS_CONFIG.port,
+            path: PEERJS_CONFIG.path,
+            key: PEERJS_CONFIG.key,
+            secure: PEERJS_CONFIG.secure,
             config: {
               iceServers,
               iceTransportPolicy: 'all',
@@ -5266,63 +5883,84 @@
 
           cloudOpenWatchTimer = setTimeout(() => {
             if (attemptId !== connectAttemptId || cloudPeer !== peer) return;
+            cloudRedialInFlight = false;
+            cloudLastErrorCode = 'SIGNALING_TIMEOUT';
+            recordCloudDiag(1, 'TIMEOUT', CLOUD_STEPS[1].fail);
             destroyCloudPeer();
-            if (!scheduleCloudRedial('Signaling slow — retrying…')) {
-              setConnectBtnState(false);
-              showMsg(connectMsg, 'Signaling server timed out. Check your connection and try again.', 'err');
-            }
+            scheduleCloudRedial(CLOUD_STEPS[1].fail);
           }, 12000);
+
+          // Listen for explicit Deny/timeout LEAVE payload from phone before MediaConnection tears down.
+          if (peer.socket && typeof peer.socket.on === 'function') {
+            peer.socket.on('message', (msg) => {
+              if (attemptId !== connectAttemptId || cloudPeer !== peer) return;
+              if (!msg || !msg.payload) return;
+              if ((msg.type === 'LEAVE' || msg.type === 'CANDIDATE') &&
+                  (msg.payload.denied === true || msg.payload.reason === 'denied' || msg.payload.reason === 'timeout')) {
+                cloudRedialInFlight = false;
+                handleCloudDenied(msg.payload.reason || 'denied');
+              }
+            });
+          }
 
           peer.on('open', () => {
             if (attemptId !== connectAttemptId || cloudPeer !== peer) return;
+            cloudRedialInFlight = false;
             if (cloudOpenWatchTimer) { clearTimeout(cloudOpenWatchTimer); cloudOpenWatchTimer = null; }
-            showMsg(connectMsg, 'Waiting for device...', 'info');
+            setCloudStep(2, 'Waiting for device...', 'info');
             closeCloudCall();
             const viewerStream = createSilentViewerMediaStream();
 
             const call = peer.call(targetId, viewerStream, {
-              metadata: { role: 'viewer' },
+              metadata: { role: 'viewer', deviceId, deviceLabel },
             });
             if (!call) {
-              showMsg(connectMsg, 'Could not connect to ' + formattedCode + '.', 'err');
+              cloudLastErrorCode = 'CALL_NULL';
+              setCloudStep(2, CLOUD_STEPS[2].fail, 'err');
               setConnectBtnState(false);
               closeCloudCall();
               return;
             }
             cloudActiveCall = call;
-            cloudRouteLabel = 'P2P';
-            monitorCloudPeerConnection(call);
+            cloudRouteLabel = 'Direct';
+            cloudAwaitingApproval = true;
+            setCloudStep(3, 'Check your phone and tap Allow', 'info');
+            recordCloudDiag(3, 'AWAIT_ALLOW', 'Waiting for phone approval (no-stream timeout paused)');
+            monitorCloudPeerConnection(call, attemptId, formattedCode);
 
-            cloudStreamWatchTimer = setTimeout(() => {
-              if (attemptId !== connectAttemptId || cloudActiveCall !== call || currentMode === 'LIVE') return;
-              const iceSt = call.peerConnection ? call.peerConnection.iceConnectionState : '';
-              if (iceSt === 'connected' || iceSt === 'completed') {
-                setConnectBtnState(false);
-                showBanner('Connected · Start Mirroring on LanCast to view stream');
-                showMsg(connectMsg, 'Connected! Start Mirroring on your phone to begin.', 'info');
-                return;
-              }
-              closeCloudCall();
-              destroyCloudPeer();
-              if (!scheduleCloudRedial('No stream yet — retrying ' + formattedCode + '…')) {
-                setConnectBtnState(false);
-                showMsg(connectMsg, 'No stream received from ' + formattedCode + '. Make sure LanCast is actively sharing.', 'err');
-              }
-            }, 18000);
+            // Phone can also deliver the answer quickly if already remembered; listen for signaling answer.
+            if (call.peerConnection) {
+              call.peerConnection.addEventListener('signalingstatechange', () => {
+                if (cloudActiveCall !== call) return;
+                if (call.peerConnection.remoteDescription && cloudAwaitingApproval) {
+                  cloudAwaitingApproval = false;
+                  setCloudStep(5, 'Connecting via P2P/Relay...', 'info');
+                  startCloudStreamWatchdog(call, attemptId, formattedCode);
+                }
+              });
+            }
 
             call.on('stream', (remoteStream) => {
               if (attemptId !== connectAttemptId || cloudActiveCall !== call) return;
               cloudReconnectAttempts = 0;
+              cloudAwaitingApproval = false;
+              cloudReceivedStreamForCall = true;
               if (cloudStreamWatchTimer) { clearTimeout(cloudStreamWatchTimer); cloudStreamWatchTimer = null; }
               saveRecent(formattedCode);
-              showMsg(connectMsg, 'Connected!', 'info');
+              recordCloudDiag(7, 'LIVE', 'Stream live (' + cloudRouteLabel + ')');
+              showMsg(connectMsg, 'Step 7/7 · Live · ' + cloudRouteLabel, 'info');
               setConnectBtnState(false);
               attachCloudMediaStream(remoteStream);
             });
             call.on('close', () => {
               if (cloudActiveCall === call) {
+                const wasAwaiting = cloudAwaitingApproval && !cloudReceivedStreamForCall;
                 closeCloudCall();
-                if (sessionMode === 'P2P' && !intentionalDisconnect && scheduleCloudRedial('Stream interrupted — reconnecting…')) {
+                if (cloudDenied || wasAwaiting) {
+                  handleCloudDenied('denied');
+                  return;
+                }
+                if (!intentionalDisconnect && scheduleCloudRedial('Stream interrupted — reconnecting…')) {
                   return;
                 }
                 if (sessionMode === 'P2P') disconnectSession();
@@ -5330,26 +5968,29 @@
             });
             call.on('error', (err) => {
               if (attemptId !== connectAttemptId || cloudActiveCall !== call) return;
+              cloudLastErrorCode = (err && err.type) || 'CALL_ERROR';
+              recordCloudDiag(5, 'CALL_ERR', (err && err.message) ? err.message : String(err));
               clearConnectWatchdogs();
-              if (!scheduleCloudRedial('Call error — reconnecting…')) {
-                showMsg(connectMsg, 'PeerJS call error: ' + (err && err.message ? err.message : err), 'err');
-                setConnectBtnState(false);
+              if (!cloudDenied && !intentionalDisconnect) {
+                scheduleCloudRedial(CLOUD_STEPS[5].fail);
               }
             });
           });
 
           peer.on('call', (call) => {
             if (attemptId !== connectAttemptId || cloudPeer !== peer) return;
+            cloudRedialInFlight = false;
             wireIncomingCloudCall(call);
             try { call.answer(); } catch (e) {}
           });
 
           peer.on('disconnected', () => {
-            if (attemptId !== connectAttemptId || cloudPeer !== peer || intentionalDisconnect || peer.destroyed) return;
+            if (attemptId !== connectAttemptId || cloudPeer !== peer || intentionalDisconnect || cloudDenied || peer.destroyed) return;
+            recordCloudDiag(1, 'PEER_DISCONNECTED', 'Signaling socket disconnected');
             if (currentMode === 'LIVE') showBanner('Signaling interrupted — reconnecting…');
             setTimeout(() => {
               try {
-                if (cloudPeer === peer && !peer.destroyed && !peer.open && !intentionalDisconnect) {
+                if (cloudPeer === peer && !peer.destroyed && !peer.open && !intentionalDisconnect && !cloudDenied) {
                   peer.reconnect();
                 }
               } catch (_) {}
@@ -5358,29 +5999,36 @@
 
           peer.on('error', (err) => {
             if (attemptId !== connectAttemptId || cloudPeer !== peer) return;
+            cloudRedialInFlight = false;
             clearConnectWatchdogs();
-            const kind = (err && err.type) || '';
-            if ((kind === 'peer-unavailable' || kind === 'network' || kind === 'socket-error' || kind === 'server-error') && !intentionalDisconnect) {
-              const reason = kind === 'peer-unavailable'
-                ? ('Device ' + formattedCode + ' busy/offline — retrying…')
-                : 'Signaling interrupted — retrying…';
-              if (scheduleCloudRedial(reason)) return;
+            const kind = (err && err.type) || 'ERROR';
+            cloudLastErrorCode = kind;
+            recordCloudDiag(kind === 'peer-unavailable' ? 2 : 1, 'PEER_ERR', kind + ': ' + ((err && err.message) || ''));
+            if (cloudDenied || intentionalDisconnect) {
+              setConnectBtnState(false);
+              return;
             }
             if (kind === 'peer-unavailable') {
-              showMsg(connectMsg, 'Device ' + formattedCode + ' not found. Check that LanCast is open.', 'err');
-            } else if (kind === 'network' || kind === 'socket-error') {
-              showMsg(connectMsg, 'Network error reaching signaling server. Please retry.', 'err');
-            } else {
-              showMsg(connectMsg, (err && err.message) ? err.message : 'Signaling error', 'err');
+              setCloudStep(2, CLOUD_STEPS[2].fail, 'err');
+              scheduleCloudRedial(CLOUD_STEPS[2].fail);
+              return;
             }
-            setConnectBtnState(false);
+            if (kind === 'network' || kind === 'socket-error' || kind === 'server-error' || kind === 'disconnected') {
+              setCloudStep(1, CLOUD_STEPS[1].fail, 'err');
+              scheduleCloudRedial(CLOUD_STEPS[1].fail);
+              return;
+            }
+            setCloudStep(1, (err && err.message) ? err.message : CLOUD_STEPS[1].fail, 'err');
+            scheduleCloudRedial(CLOUD_STEPS[1].fail);
           });
         } catch (e) {
           if (attemptId !== connectAttemptId) return;
+          cloudRedialInFlight = false;
+          cloudLastErrorCode = 'CONNECT_THROW';
+          recordCloudDiag(1, 'THROW', (e && e.message) ? e.message : String(e));
           clearConnectWatchdogs();
-          if (!scheduleCloudRedial('Connection error — retrying…')) {
-            showMsg(connectMsg, 'Connection failed: ' + (e && e.message ? e.message : e), 'err');
-            setConnectBtnState(false);
+          if (!cloudDenied && !intentionalDisconnect) {
+            scheduleCloudRedial(CLOUD_STEPS[1].fail);
           }
         }
       }

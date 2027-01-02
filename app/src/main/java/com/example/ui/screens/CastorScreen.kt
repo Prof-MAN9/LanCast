@@ -85,6 +85,7 @@ import com.example.model.BroadcastUiState
 import com.example.model.CastMediaKind
 import com.example.model.CastSourceTab
 import com.example.model.CastStreamMode
+import com.example.model.LinkCastPhase
 import com.example.model.ReceiverDevice
 import com.example.model.ReceiverType
 import com.example.model.SlideshowIntervalPreset
@@ -103,6 +104,8 @@ import com.example.slides.PresentationControlMode
 import com.example.ui.components.CloudSlidesProvidersCard
 import com.example.ui.components.PresenterRemoteCard
 import com.example.ui.components.StudioCard
+import com.example.ui.components.WebPageCastRemoteCard
+import com.example.ui.components.YouTubeCastRemoteCard
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.NetworkUtils
@@ -181,6 +184,11 @@ fun CastorScreen(
     onPresenterCycleAutoSec: () -> Unit = {},
     onPresenterSelectMode: (PresentationControlMode) -> Unit = {},
     onPresenterEndShow: () -> Unit = {},
+    onCastLink: (String?) -> Unit = {},
+    onTryPageAnyway: () -> Unit = {},
+    onReloadWebPage: () -> Unit = {},
+    onSwitchToWatchForLink: () -> Unit = {},
+    onScreenMirrorLink: (String?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -388,28 +396,29 @@ fun CastorScreen(
                 )
             }
         } else {
-        // 1. Clean Tonal URL Extractor Card (powered by embedded yt-dlp + OkHttp fallback)
+        // 1. Unified "Paste a link" Card + explicit "Find video on this page" extraction
         item {
+            val isCheckingLink = state.linkCast.phase == LinkCastPhase.CHECKING
             StudioCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_language),
+                        painter = painterResource(R.drawable.ic_link),
                         contentDescription = null,
                         tint = cs.primary,
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = "Web Video & TV Cast",
+                        text = "Paste a link",
                         style = MaterialTheme.typography.titleLarge,
                         color = cs.onSurface,
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Paste any video link from YouTube, Vimeo, TikTok, Reddit, or a direct video URL to play it on your TV or browser.",
+                    text = "YouTube uses the official player, direct video/audio/image links play natively, and web pages open right on your TV.",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -418,7 +427,7 @@ fun CastorScreen(
                 OutlinedTextField(
                     value = state.urlInput,
                     onValueChange = onUrlChange,
-                    placeholder = { Text("https://youtu.be/... or video link") },
+                    placeholder = { Text("https://youtu.be/..., .mp4, or any website") },
                     singleLine = true,
                     shape = MaterialTheme.shapes.medium,
                     leadingIcon = {
@@ -496,11 +505,186 @@ fun CastorScreen(
                     }
                 }
 
+                when (state.linkCast.phase) {
+                    LinkCastPhase.CHECKING -> {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = cs.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_checking_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = state.linkCast.message ?: "Checking link…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurface,
+                                )
+                            }
+                        }
+                    }
+                    LinkCastPhase.DLNA_UNSUPPORTED -> {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = cs.tertiaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_dlna_banner"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = state.linkCast.message ?: "YouTube and web pages need the browser receiver (/watch).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onTertiaryContainer,
+                                )
+                                Button(
+                                    onClick = onSwitchToWatchForLink,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("link_switch_watch_button"),
+                                ) {
+                                    Text("Switch to /watch", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    LinkCastPhase.FRAMING_BLOCKED -> {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = cs.errorContainer.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_framing_blocked_banner"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = state.linkCast.message ?: "This site can't be shown inside LanCast. Use Screen Mirroring instead.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onErrorContainer,
+                                )
+                                Button(
+                                    onClick = { onScreenMirrorLink(state.linkCast.targetUrl.ifBlank { state.urlInput }) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("link_start_mirroring_button"),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_screen_share),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Start mirroring", maxLines = 1)
+                                }
+                                Text(
+                                    text = "Protected video (like Netflix) may appear black when mirrored.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onErrorContainer.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                    LinkCastPhase.CHECK_FAILED -> {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = cs.secondaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("link_check_failed_banner"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = state.linkCast.message ?: "Could not check whether this page allows embedding.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSecondaryContainer,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onTryPageAnyway,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("link_try_anyway_button"),
+                                    ) {
+                                        Text("Try anyway", maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = { onScreenMirrorLink(state.linkCast.targetUrl.ifBlank { state.urlInput }) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("link_check_failed_mirror_button"),
+                                    ) {
+                                        Text("Screen mirror", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    LinkCastPhase.IDLE -> Unit
+                }
+
                 Spacer(Modifier.height(12.dp))
 
                 Button(
+                    onClick = { onCastLink(state.urlInput) },
+                    enabled = !isCheckingLink && !state.isExtracting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("link_cast_button"),
+                ) {
+                    if (isCheckingLink) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = cs.onPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Checking link…")
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_cast),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Cast Link")
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedButton(
                     onClick = { onExtract(null) },
-                    enabled = !state.isExtracting,
+                    enabled = !state.isExtracting && !isCheckingLink,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -509,11 +693,10 @@ fun CastorScreen(
                     if (state.isExtracting) {
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
-                            color = cs.onPrimary,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text("Extracting…")
+                        Text("Finding video…")
                     } else {
                         Icon(
                             painter = painterResource(R.drawable.ic_language),
@@ -521,7 +704,7 @@ fun CastorScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Extract Stream")
+                        Text("Find video on this page")
                     }
                 }
 
@@ -537,7 +720,7 @@ fun CastorScreen(
                             val short = recent.removePrefix("https://").removePrefix("http://").take(26)
                             FilterChip(
                                 selected = state.urlInput == recent,
-                                onClick = { onExtract(recent) },
+                                onClick = { onCastLink(recent) },
                                 label = { Text(short, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             )
@@ -879,63 +1062,101 @@ fun CastorScreen(
         }
         } // end URL tab block
 
-        // 3. Active Playback (Tailored controls for Video, Audio, Photos, PDF, or TV Board)
+        // 3. Active Playback (Tailored controls for Video, YouTube, Web Page, Audio, Photos, PDF, or TV Board)
         if (state.castPlayback.isActive) {
-            if (state.castPlayback.activeMediaKind == CastMediaKind.VIDEO) {
-                item {
-                    CastStreamModeSelector(
-                        selectedMode = state.castStreamMode,
-                        onSelectMode = onSelectCastStreamMode,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
-                }
-                item {
-                    if (state.castStreamMode == CastStreamMode.PHONE_AND_CAST) {
-                        EmbeddedCastPlayerCard(
+            when (state.castPlayback.activeMediaKind) {
+                CastMediaKind.YOUTUBE -> {
+                    item {
+                        YouTubeCastRemoteCard(
                             playback = state.castPlayback,
-                            onTogglePlayPause = onTogglePlayPause,
-                            onSeek = onSeek,
-                            onVolumeChange = onVolumeChange,
-                            onToggleMute = onToggleMute,
-                            onStopCast = onStopCast,
-                            onLocalPlayerLog = onLocalPlayerLog,
-                        )
-                    } else {
-                        CastRemoteControlCard(
-                            playback = state.castPlayback,
+                            youtubeErrorMessage = state.linkCast.youtubeErrorMessage,
                             onTogglePlayPause = onTogglePlayPause,
                             onSeek = onSeek,
                             onSkipBy = onSkipBy,
                             onVolumeChange = onVolumeChange,
                             onToggleMute = onToggleMute,
                             onStopCast = onStopCast,
+                            onScreenMirrorInstead = {
+                                onScreenMirrorLink(
+                                    state.castPlayback.activeStreamUrl.ifBlank { state.urlInput },
+                                )
+                            },
                         )
                     }
                 }
-                item {
-                    PlaybackExtrasStrip(
-                        speed = state.castPlayback.playbackSpeed,
-                        loopEnabled = state.castPlayback.loopEnabled,
-                        hasQueue = state.castQueue.size > 1,
-                        onSelectSpeed = onSelectPlaybackSpeed,
-                        onToggleLoop = onToggleLoop,
-                        onPrev = { onSkipQueueBy(-1) },
-                        onNext = { onSkipQueueBy(1) },
-                    )
+                CastMediaKind.WEBPAGE -> {
+                    item {
+                        WebPageCastRemoteCard(
+                            playback = state.castPlayback,
+                            isHttpTarget = state.linkCast.isHttpTarget ||
+                                state.castPlayback.activeStreamUrl.startsWith("http://", ignoreCase = true),
+                            onReload = onReloadWebPage,
+                            onStopCast = onStopCast,
+                            onScreenMirrorInstead = {
+                                onScreenMirrorLink(
+                                    state.castPlayback.activeStreamUrl.ifBlank { state.urlInput },
+                                )
+                            },
+                        )
+                    }
                 }
-            } else {
-                item {
-                    ActiveNonVideoCastCard(
-                        playback = state.castPlayback,
-                        hasQueue = state.castQueue.size > 1,
-                        slideshowLabel = state.slideshowInterval.label,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onPrev = { onSkipQueueBy(-1) },
-                        onNext = { onSkipQueueBy(1) },
-                        onToggleLoop = onToggleLoop,
-                        onStopCast = onStopCast,
-                        onAdjustBoardTimer = onAdjustBoardTimer,
-                    )
+                CastMediaKind.VIDEO -> {
+                    item {
+                        CastStreamModeSelector(
+                            selectedMode = state.castStreamMode,
+                            onSelectMode = onSelectCastStreamMode,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                    item {
+                        if (state.castStreamMode == CastStreamMode.PHONE_AND_CAST) {
+                            EmbeddedCastPlayerCard(
+                                playback = state.castPlayback,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSeek = onSeek,
+                                onVolumeChange = onVolumeChange,
+                                onToggleMute = onToggleMute,
+                                onStopCast = onStopCast,
+                                onLocalPlayerLog = onLocalPlayerLog,
+                            )
+                        } else {
+                            CastRemoteControlCard(
+                                playback = state.castPlayback,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSeek = onSeek,
+                                onSkipBy = onSkipBy,
+                                onVolumeChange = onVolumeChange,
+                                onToggleMute = onToggleMute,
+                                onStopCast = onStopCast,
+                            )
+                        }
+                    }
+                    item {
+                        PlaybackExtrasStrip(
+                            speed = state.castPlayback.playbackSpeed,
+                            loopEnabled = state.castPlayback.loopEnabled,
+                            hasQueue = state.castQueue.size > 1,
+                            onSelectSpeed = onSelectPlaybackSpeed,
+                            onToggleLoop = onToggleLoop,
+                            onPrev = { onSkipQueueBy(-1) },
+                            onNext = { onSkipQueueBy(1) },
+                        )
+                    }
+                }
+                else -> {
+                    item {
+                        ActiveNonVideoCastCard(
+                            playback = state.castPlayback,
+                            hasQueue = state.castQueue.size > 1,
+                            slideshowLabel = state.slideshowInterval.label,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onPrev = { onSkipQueueBy(-1) },
+                            onNext = { onSkipQueueBy(1) },
+                            onToggleLoop = onToggleLoop,
+                            onStopCast = onStopCast,
+                            onAdjustBoardTimer = onAdjustBoardTimer,
+                        )
+                    }
                 }
             }
         }

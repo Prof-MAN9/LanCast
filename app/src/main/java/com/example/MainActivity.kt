@@ -172,11 +172,24 @@ private fun LanCastApp(
         viewModel.setMode(AppMode.SCREENSTREAM)
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.openExternalUrlEvents.collect { url ->
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        }
+    }
+
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             viewModel.startMirrorService(result.resultCode, result.data!!)
+        } else {
+            viewModel.cancelPendingMirrorLaunch()
         }
     }
 
@@ -423,6 +436,48 @@ private fun LanCastApp(
             onDisconnect = { viewModel.disconnectCloudCast() },
         )
     }
+
+    val pendingApproval = state.cloudCast.pendingApproval
+    if (pendingApproval != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { viewModel.denyPendingDevice(pendingApproval.requestId) },
+            title = {
+                Text(
+                    text = "Allow this device?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                val detail = if (pendingApproval.deviceId == null) {
+                    "${pendingApproval.deviceLabel} wants to connect using your pairing code. It didn't share a device ID, so you'll be asked every time."
+                } else {
+                    "${pendingApproval.deviceLabel} wants to connect using your pairing code. Allowed devices won't be asked again when reconnecting."
+                }
+                Text(text = detail)
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = { viewModel.allowPendingDevice(pendingApproval.requestId) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dialog_allow_device_button"),
+                ) {
+                    Text("Allow")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { viewModel.denyPendingDevice(pendingApproval.requestId) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dialog_deny_device_button"),
+                ) {
+                    Text("Deny")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -499,25 +554,45 @@ private fun ActiveModeContent(
         label = "modeCrossfade",
     ) { mode ->
         when (mode) {
-            AppMode.SCREENSTREAM -> ScreenStreamScreen(
-                state = state,
-                onStartMirrorClick = onStartMirror,
-                onStopMirrorClick = { viewModel.stopMirrorService() },
-                onCopyUrl = { viewModel.showMessage(it) },
-                onOpenQr = { viewModel.setShowQrModal(true) },
-                onOpenSettings = { viewModel.setMode(AppMode.SETTINGS) },
-                onToggleSystemAudio = { viewModel.toggleSystemAudio() },
-                onToggleMicAudio = onToggleMic,
-                onSystemGainChange = { viewModel.setSystemGain(it) },
-                onMicGainChange = { viewModel.setMicGain(it) },
-                onToggleSystemMute = { viewModel.toggleSystemMute() },
-                onToggleMicMute = { viewModel.toggleMicMute() },
-                onDisconnectCloudCast = { viewModel.disconnectCloudCast() },
-                onReconnectCloudHost = { viewModel.reconnectCloudHost() },
-            )
+            AppMode.SCREENSTREAM -> {
+                val ctx = LocalContext.current
+                ScreenStreamScreen(
+                    state = state,
+                    onStartMirrorClick = onStartMirror,
+                    onStopMirrorClick = { viewModel.stopMirrorService() },
+                    onCopyUrl = { viewModel.showMessage(it) },
+                    onOpenQr = { viewModel.setShowQrModal(true) },
+                    onOpenSettings = { viewModel.setMode(AppMode.SETTINGS) },
+                    onToggleSystemAudio = { viewModel.toggleSystemAudio() },
+                    onToggleMicAudio = onToggleMic,
+                    onSystemGainChange = { viewModel.setSystemGain(it) },
+                    onMicGainChange = { viewModel.setMicGain(it) },
+                    onToggleSystemMute = { viewModel.toggleSystemMute() },
+                    onToggleMicMute = { viewModel.toggleMicMute() },
+                    onDisconnectCloudCast = { viewModel.disconnectCloudCast() },
+                    onReconnectCloudHost = { viewModel.reconnectCloudHost() },
+                    onAllowPendingDevice = { viewModel.allowPendingDevice(it) },
+                    onDenyPendingDevice = { viewModel.denyPendingDevice(it) },
+                    onForgetAllowedDevices = { viewModel.forgetAllowedDevices() },
+                    onCopyCloudDiagnostics = {
+                        val report = viewModel.buildCloudDiagnosticsReport()
+                        com.example.ui.components.copyToClipboard(ctx, report)
+                        viewModel.showMessage("Copied diagnostics (secrets & full IPs removed).")
+                    },
+                )
+            }
             AppMode.CASTOR -> CastorScreen(
                 state = state,
                 onUrlChange = { viewModel.updateUrlInput(it) },
+                onCastLink = { viewModel.castPastedLink(it) },
+                onTryPageAnyway = { viewModel.tryCastWebPageAnyway() },
+                onReloadWebPage = { viewModel.reloadWebPage() },
+                onSwitchToWatchForLink = { viewModel.switchToWatchAndCastLink() },
+                onScreenMirrorLink = { url ->
+                    if (!viewModel.prepareMirrorWithLink(url)) {
+                        onStartMirror()
+                    }
+                },
                 onExtract = { viewModel.extractStream(it) },
                 onRetryCookieless = { viewModel.extractStream(overrideUrl = it, skipBrowserCookies = true) },
                 onSelectCandidate = { viewModel.selectCandidate(it) },

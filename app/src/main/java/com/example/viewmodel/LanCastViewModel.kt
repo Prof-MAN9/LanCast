@@ -62,8 +62,21 @@ import com.example.server.LanStreamServer
 import com.example.service.ScreenCaptureService
 import com.example.ui.components.WebViewHarvestPayload
 import com.example.util.DiagnosticLogger
+import com.example.util.FrameCheckHelper
+import com.example.util.FramingVerdict
+import com.example.util.LinkCastHelper
+import com.example.util.LinkRouteKind
 import com.example.util.NetworkUtils
+import com.example.util.YouTubeLinkInfo
+import com.example.model.LinkCastPhase
+import com.example.model.LinkCastUiState
+import com.example.webrtc.CloudApprovalNotifications
+import com.example.webrtc.CloudConnectionStep
+import com.example.webrtc.CloudDiagnosticsLog
+import com.example.webrtc.CloudReconnectPolicy
+import com.example.webrtc.DeviceApprovalManager
 import com.example.webrtc.PeerJsSignalingClient
+import com.example.webrtc.PendingDeviceApprovalUi
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.util.UUID
@@ -72,8 +85,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -108,22 +124,43 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     private var slideshowJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var boardSyncJob: Job? = null
+    private var linkCastJob: Job? = null
     private var failoversCount = 0
     private var lastHandledCastErrorTs = 0L
     private var lastHandledCastEndedTs = 0L
+    private var lastHandledYoutubeErrorTs = 0L
 
     private data class CloudPeerSession(
         val clientId: String,
         val remotePeerId: String,
         val connectionId: String,
         val viaCaller: Boolean,
+        val deviceId: String? = null,
     )
 
     private var cloudHostClient: PeerJsSignalingClient? = null
     private var cloudCallerClient: PeerJsSignalingClient? = null
     private var cloudHostReconnectJob: Job? = null
+    private var cloudApprovalExpiryJob: Job? = null
     private var cloudHostRetryAttempt: Int = 0
     private val cloudSessions = ConcurrentHashMap<String, CloudPeerSession>()
+    private val cloudApprovalManager = DeviceApprovalManager()
+    private val cloudDiagnostics = CloudDiagnosticsLog()
+
+    @Volatile
+    private var persistedCloudCode: String = ""
+
+    @Volatile
+    private var persistedCloudToken: String = ""
+
+    @Volatile
+    private var idTakenFirstSeenMs: Long = 0L
+
+    @Volatile
+    private var idTakenAttempt: Int = 0
+
+    @Volatile
+    private var lastActiveNetworkHandle: Long = -1L
 
     @Volatile
     private var unifiedFallbackDigits: String? = null
@@ -134,6 +171,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     @Volatile
     private var pendingCloudTargetPeerId: String? = null
 
+    @Volatile
+    private var pendingMirrorLaunchUrl: String? = null
+
+    private val _openExternalUrlEvents = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val openExternalUrlEvents: SharedFlow<String> = _openExternalUrlEvents.asSharedFlow()
+
     private val _incomingRemoteVideoTrack = MutableStateFlow<VideoTrack?>(null)
     val incomingRemoteVideoTrack: StateFlow<VideoTrack?> = _incomingRemoteVideoTrack.asStateFlow()
 
@@ -142,15 +185,22 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            handleNetworkChanged(isAvailable = true)
+            handleNetworkChanged(isAvailable = true, networkHandle = network.networkHandle)
         }
 
         override fun onLost(network: Network) {
-            handleNetworkChanged(isAvailable = false)
+            handleNetworkChanged(isAvailable = false, networkHandle = network.networkHandle)
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
-            handleNetworkChanged(isAvailable = true)
+            handleNetworkChanged(isAvailable = true, networkHandle = network.networkHandle)
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            if (hasInternet) {
+                handleNetworkChanged(isAvailable = true, networkHandle = network.networkHandle)
+            }
         }
     }
 
@@ -224,38 +274,55 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     private fun registerNetworkWatchdog() {
         try {
-            val req = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-                .build()
-            connectivityManager?.registerNetworkCallback(req, networkCallback)
+            // Default network callback tracks the active connection across Wi-Fi, Ethernet, AND mobile data.
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
         } catch (_: Exception) {
         }
     }
 
-    private fun handleNetworkChanged(isAvailable: Boolean) {
+    private fun handleNetworkChanged(isAvailable: Boolean, networkHandle: Long = -1L) {
         viewModelScope.launch {
+            val activeNetworkChanged = networkHandle != -1L &&
+                lastActiveNetworkHandle != -1L &&
+                networkHandle != lastActiveNetworkHandle
             if (!isAvailable) {
-                server.setHealthState(ServerHealthState.NO_WIFI)
+                cloudDiagnostics.record(
+                    step = CloudConnectionStep.SIGNALING_SERVER,
+                    category = "NET",
+                    detail = "Active network lost",
+                )
+                if (networkHandle != -1L && networkHandle == lastActiveNetworkHandle) {
+                    lastActiveNetworkHandle = -1L
+                }
+                val hasWifi = NetworkUtils.isWifiConnected(appContext)
+                if (!hasWifi) {
+                    server.setHealthState(ServerHealthState.NO_WIFI)
+                }
                 _uiState.update { s ->
                     s.copy(
-                        resilienceTelemetry = s.resilienceTelemetry.copy(healthState = ServerHealthState.NO_WIFI),
+                        resilienceTelemetry = s.resilienceTelemetry.copy(
+                            healthState = if (!hasWifi) ServerHealthState.NO_WIFI else s.resilienceTelemetry.healthState,
+                        ),
                         status = if (s.isMirroring || s.castPlayback.isActive) StreamStatus.RECONNECTING else s.status,
                     )
                 }
                 return@launch
+            }
+
+            if (networkHandle != -1L) {
+                lastActiveNetworkHandle = networkHandle
             }
             delay(800L)
             val newIp = NetworkUtils.getLocalIpv4Address(appContext)
             val oldIp = _uiState.value.telemetry.localIp
             val autoReconnect = _uiState.value.resilienceConfig.autoReconnectEnabled
 
+            // Only restart the local HTTP server when its IP actually changed (or stopped running).
             if (newIp != oldIp || !server.isRunning.value) {
                 if (autoReconnect) {
                     val res = server.restart(newIp)
                     server.incrementReconnectEvent()
                     val port = res.getOrDefault(_uiState.value.telemetry.serverPort)
-                    peerIdTakenCode = null
                     _uiState.update { s ->
                         s.copy(
                             telemetry = s.telemetry.copy(
@@ -263,30 +330,30 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                                 serverPort = port,
                                 serverRunning = res.isSuccess,
                             ),
-                            statusMessage = if (newIp != oldIp) "Wi-Fi changed to $newIp — server reconnected." else "Server recovered on $newIp.",
+                            statusMessage = if (newIp != oldIp) "Network changed ($newIp) — local server updated." else "Server recovered on $newIp.",
                         )
-                    }
-                    val unified = computeUnifiedPairingCode()
-                    _uiState.update { s -> s.copy(telemetry = s.telemetry.copy(syncCode = unified)) }
-                    val unifiedDigits = unified.filter { it.isDigit() }
-                    val hostOffline = cloudHostClient?.isOpen != true &&
-                        _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
-                        cloudHostReconnectJob?.isActive != true
-                    if (unifiedDigits.length == 6 && ((unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) || hostOffline)) {
-                        connectCloudHost(unifiedDigits)
                     }
                     rebuildProxyUrlIfNeeded()
                     refreshDevicesList()
                 }
             } else {
                 server.setHealthState(ServerHealthState.HEALTHY)
-                if (isAvailable &&
-                    cloudHostClient?.isOpen != true &&
-                    _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
-                    cloudHostReconnectJob?.isActive != true
-                ) {
-                    val unifiedDigits = computeUnifiedPairingCode().filter { it.isDigit() }
-                    if (unifiedDigits.length == 6) connectCloudHost(unifiedDigits)
+            }
+
+            // Reconnect cloud signaling on active network switch (e.g. Wi-Fi <-> mobile data) using the SAME code + token.
+            val hostOffline = cloudHostClient?.isOpen != true &&
+                _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
+                cloudHostReconnectJob?.isActive != true
+            if (activeNetworkChanged || hostOffline) {
+                cloudDiagnostics.record(
+                    step = CloudConnectionStep.SIGNALING_SERVER,
+                    category = "NET",
+                    detail = if (activeNetworkChanged) "Active network switched; reconnecting signaling" else "Network available; reconnecting signaling",
+                )
+                val stableDigits = resolveStableCloudDigits()
+                if (stableDigits.length == 6) {
+                    cloudHostRetryAttempt = 0
+                    connectCloudHost(stableDigits)
                 }
             }
         }
@@ -309,7 +376,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
                     cloudHostReconnectJob?.isActive != true
                 ) {
-                    scheduleCloudHostReconnect()
+                    scheduleCloudHostReconnect(resolveStableCloudDigits())
                 }
             }
         }
@@ -438,7 +505,6 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     fun refreshNetworkIp() {
         val ip = NetworkUtils.getLocalIpv4Address(appContext)
         server.updateNetworkInfo(ip)
-        peerIdTakenCode = null
         _uiState.update {
             it.copy(
                 telemetry = it.telemetry.copy(
@@ -446,16 +512,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 ),
             )
         }
-        val unified = computeUnifiedPairingCode()
-        _uiState.update {
-            it.copy(telemetry = it.telemetry.copy(syncCode = unified))
-        }
-        val unifiedDigits = unified.filter { it.isDigit() }
+        val stableDigits = resolveStableCloudDigits()
         val hostOffline = cloudHostClient?.isOpen != true &&
             _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
             cloudHostReconnectJob?.isActive != true
-        if (unifiedDigits.length == 6 && ((unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) || hostOffline)) {
-            connectCloudHost(unifiedDigits)
+        if (stableDigits.length == 6 && hostOffline) {
+            connectCloudHost(stableDigits)
         }
         rebuildProxyUrlIfNeeded()
         refreshDevicesList()
@@ -665,6 +727,19 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     lastHandledCastErrorTs = ts
                     DiagnosticLogger.logApp("WARN", "FAILOVER", "Receiver signaled cast playback error (ts=$ts)")
                     attemptBackupStreamFailover(reason = "No playable frames on receiver")
+                }
+            }
+        }
+        viewModelScope.launch {
+            server.youtubeErrorSignal.collect { (ts, msg) ->
+                if (ts > lastHandledYoutubeErrorTs && msg.isNotBlank()) {
+                    lastHandledYoutubeErrorTs = ts
+                    _uiState.update { s ->
+                        s.copy(
+                            linkCast = s.linkCast.copy(youtubeErrorMessage = msg),
+                            statusMessage = msg,
+                        )
+                    }
                 }
             }
         }
@@ -1019,8 +1094,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
         val queuedCloudTarget = pendingCloudTargetPeerId
         pendingCloudTargetPeerId = null
+        val queuedMirrorUrl = pendingMirrorLaunchUrl
+        pendingMirrorLaunchUrl = null
         _uiState.update {
             it.copy(
+                linkCast = LinkCastUiState(),
                 statusMessage = if (queuedCloudTarget != null) {
                     "Connecting to Cloud Receiver $queuedCloudTarget..."
                 } else {
@@ -1028,6 +1106,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 },
                 castPlayback = CastPlaybackState(),
             )
+        }
+        if (!queuedMirrorUrl.isNullOrBlank()) {
+            _openExternalUrlEvents.tryEmit(queuedMirrorUrl)
         }
         if (!queuedCloudTarget.isNullOrBlank()) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -1049,6 +1130,17 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     // --- Cross-Network PeerJS + Metered TURN Casting ---
 
     private fun initCloudPeerJs() {
+        CloudApprovalNotifications.ensureChannel(appContext)
+        CloudApprovalNotifications.actionHandler = { requestId, allow ->
+            viewModelScope.launch(Dispatchers.Main) {
+                if (allow) {
+                    allowPendingDevice(requestId)
+                } else {
+                    denyPendingDevice(requestId)
+                }
+            }
+        }
+
         server.webRtcEngine.onCloudIceCandidate = { clientId, cand, mid, idx ->
             val session = cloudSessions[clientId]
             if (session != null) {
@@ -1056,35 +1148,115 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 client?.sendCandidate(session.remotePeerId, session.connectionId, cand, mid, idx)
             }
         }
+        server.webRtcEngine.onCloudIceCandidateObserved = { side, cand ->
+            cloudDiagnostics.recordIceCandidateType(side, cand)
+        }
+        server.webRtcEngine.onCloudRelayStatus = { hasTurnRelay, fallbackReason ->
+            val warning = if (!hasTurnRelay) {
+                CloudConnectionStep.RELAY_DETAILS.failureMessage
+            } else {
+                null
+            }
+            cloudDiagnostics.record(
+                step = CloudConnectionStep.RELAY_DETAILS,
+                category = if (hasTurnRelay) "RELAY_OK" else "RELAY_STUN_ONLY",
+                detail = if (hasTurnRelay) {
+                    fallbackReason ?: "TURN relay available"
+                } else {
+                    "STUN only (${fallbackReason ?: "relay unavailable"})"
+                },
+            )
+            _uiState.update { s ->
+                s.copy(
+                    cloudCast = s.cloudCast.copy(
+                        turnReady = hasTurnRelay,
+                        relayWarning = warning,
+                    ),
+                )
+            }
+        }
         server.webRtcEngine.onCloudPeerState = { clientId, iceState, routeLabel ->
             val session = cloudSessions[clientId]
             if (session != null) {
+                cloudDiagnostics.record(
+                    step = when (iceState) {
+                        "CONNECTED", "COMPLETED" -> CloudConnectionStep.LIVE
+                        "FAILED", "CLOSED", "DISCONNECTED" -> CloudConnectionStep.CONNECTING
+                        else -> CloudConnectionStep.CONNECTING
+                    },
+                    category = "ICE_STATE",
+                    detail = "state=$iceState route=$routeLabel",
+                )
                 when (iceState) {
-                    "CONNECTED", "COMPLETED" -> {
-                        val route = if (routeLabel == "Connecting") "P2P" else routeLabel
+                    "CHECKING" -> {
                         _uiState.update { s ->
                             s.copy(
                                 cloudCast = s.cloudCast.copy(
-                                    phase = CloudCastPhase.LIVE,
-                                    statusText = "Live · $route",
+                                    phase = CloudCastPhase.CONNECTING,
+                                    step = CloudConnectionStep.CONNECTING,
+                                    statusText = CloudConnectionStep.CONNECTING.title,
+                                    stepFailureMessage = null,
+                                ),
+                            )
+                        }
+                    }
+                    "CONNECTED", "COMPLETED" -> {
+                        val route = when {
+                            routeLabel.equals("Relayed", ignoreCase = true) ||
+                                routeLabel.equals("TURN Relay", ignoreCase = true) -> "Relayed"
+                            else -> "Direct"
+                        }
+                        val hasMedia = _uiState.value.isMirroring ||
+                            _incomingRemoteVideoTrack.value != null ||
+                            session.viaCaller
+                        val step = if (hasMedia) CloudConnectionStep.LIVE else CloudConnectionStep.WAITING_VIDEO
+                        val statusText = if (hasMedia) {
+                            "Live · $route"
+                        } else {
+                            CloudConnectionStep.WAITING_VIDEO.failureMessage
+                        }
+                        _uiState.update { s ->
+                            s.copy(
+                                cloudCast = s.cloudCast.copy(
+                                    phase = if (hasMedia) CloudCastPhase.LIVE else CloudCastPhase.WAITING_VIDEO,
+                                    step = step,
+                                    statusText = statusText,
+                                    stepFailureMessage = null,
                                     routeLabel = route,
                                     activeRemotePeerId = session.remotePeerId,
                                     errorMessage = null,
+                                    errorCode = null,
+                                ),
+                            )
+                        }
+                    }
+                    "DISCONNECTED" -> {
+                        _uiState.update { s ->
+                            s.copy(
+                                cloudCast = s.cloudCast.copy(
+                                    phase = CloudCastPhase.CONNECTING,
+                                    step = CloudConnectionStep.CONNECTING,
+                                    statusText = "Signal interrupted — reconnecting...",
                                 ),
                             )
                         }
                     }
                     "FAILED", "CLOSED" -> {
                         cloudSessions.remove(clientId)
+                        server.webRtcEngine.closePeer(clientId)
                         val hostReady = cloudHostClient?.isOpen == true
+                        val failMsg = if (iceState == "FAILED") CloudConnectionStep.CONNECTING.failureMessage else null
                         _uiState.update { s ->
                             s.copy(
                                 cloudCast = s.cloudCast.copy(
                                     phase = if (hostReady) CloudCastPhase.WAITING else CloudCastPhase.DISCONNECTED,
-                                    statusText = if (hostReady) "Waiting for device..." else "PeerJS Offline",
+                                    step = if (iceState == "FAILED") CloudConnectionStep.CONNECTING else CloudConnectionStep.FINDING_DEVICE,
+                                    statusText = if (hostReady) "Waiting for device..." else CloudConnectionStep.SIGNALING_SERVER.title,
+                                    stepFailureMessage = failMsg,
                                     routeLabel = "Standby",
                                     activeRemotePeerId = null,
                                     incomingStreamActive = false,
+                                    errorCode = if (iceState == "FAILED") "ICE_FAILED" else null,
                                 ),
                             )
                         }
@@ -1095,19 +1267,58 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         server.webRtcEngine.onRemoteVideoTrack = { _, track ->
             _incomingRemoteVideoTrack.value = track
             _uiState.update { s ->
+                val nowLive = track != null
                 s.copy(
                     cloudCast = s.cloudCast.copy(
-                        incomingStreamActive = track != null,
+                        incomingStreamActive = nowLive,
+                        phase = if (nowLive) CloudCastPhase.LIVE else s.cloudCast.phase,
+                        step = if (nowLive) CloudConnectionStep.LIVE else s.cloudCast.step,
                     ),
                 )
             }
         }
 
-        val initialCode = computeUnifiedPairingCode().filter { it.isDigit() }
-        connectCloudHost(initialCode)
+        // Load persisted pairing code, signaling token, and allowed devices BEFORE opening signaling.
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedCode = prefs.savedCloudPairingCode.first().filter { it.isDigit() }.take(6)
+            val savedToken = prefs.savedCloudSignalingToken.first().trim()
+            val savedAllowed = prefs.savedAllowedCloudDevices.first()
+            cloudApprovalManager.seedAllowedDevices(savedAllowed)
+            persistedCloudCode = savedCode
+            persistedCloudToken = savedToken
+            _uiState.update { s ->
+                s.copy(
+                    cloudCast = s.cloudCast.copy(
+                        allowedDeviceCount = cloudApprovalManager.getAllowedDeviceIds().size,
+                    ),
+                )
+            }
+            val initialCode = if (savedCode.length == 6) {
+                savedCode
+            } else {
+                computeUnifiedPairingCode().filter { it.isDigit() }.take(6)
+            }
+            val tokenToUse = savedToken.ifEmpty { PeerJsSignalingClient.generateToken() }
+            persistedCloudCode = initialCode
+            persistedCloudToken = tokenToUse
+            prefs.saveCloudPairingIdentity(initialCode, tokenToUse)
+            connectCloudHost(initialCode, reuseToken = tokenToUse)
+        }
+    }
+
+    private fun resolveStableCloudDigits(): String {
+        val persisted = persistedCloudCode.filter { it.isDigit() }.take(6)
+        if (persisted.length == 6) return persisted
+        val current = _uiState.value.cloudCast.pairingCode.filter { it.isDigit() }.take(6)
+        if (current.length == 6) return current
+        return computeUnifiedPairingCode().filter { it.isDigit() }.take(6)
     }
 
     private fun computeUnifiedPairingCode(): String {
+        val persisted = persistedCloudCode.filter { it.isDigit() }.take(6)
+        if (persisted.length == 6 && persisted != peerIdTakenCode) {
+            return PeerJsSignalingClient.formatDisplayCode(persisted)
+        }
         val localIp = _uiState.value.telemetry.localIp.ifBlank { "0.0.0.0" }
         val serverCode = server.getCurrentSyncCode()
         val serverDigits = serverCode.filter { it.isDigit() }
@@ -1121,11 +1332,27 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         return PeerJsSignalingClient.formatDisplayCode(fallback)
     }
 
-    private fun connectCloudHost(code: String) {
+    private fun connectCloudHost(code: String, reuseToken: String? = null) {
         cloudHostReconnectJob?.cancel()
-        val digits = code.filter { it.isDigit() }.take(6).ifBlank { PeerJsSignalingClient.generateSixDigitCode() }
+        val digits = code.filter { it.isDigit() }.take(6).ifBlank {
+            resolveStableCloudDigits().ifBlank { PeerJsSignalingClient.generateSixDigitCode() }
+        }
+        val token = reuseToken?.trim()?.takeIf { it.isNotEmpty() }
+            ?: persistedCloudToken.takeIf { it.isNotEmpty() && persistedCloudCode == digits }
+            ?: PeerJsSignalingClient.generateToken()
+        persistedCloudCode = digits
+        persistedCloudToken = token
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveCloudPairingIdentity(digits, token)
+        }
+
         val formatted = PeerJsSignalingClient.formatDisplayCode(digits)
         val peerId = "${PeerJsSignalingClient.PEER_PREFIX}$digits"
+        cloudDiagnostics.record(
+            step = CloudConnectionStep.SIGNALING_SERVER,
+            category = "REGISTER",
+            detail = "Connecting peerId=$peerId reusingToken=${reuseToken != null || token.isNotEmpty()}",
+        )
         _uiState.update { s ->
             s.copy(
                 telemetry = s.telemetry.copy(syncCode = formatted),
@@ -1133,8 +1360,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     pairingCode = digits,
                     hostPeerId = peerId,
                     phase = CloudCastPhase.REGISTERING,
-                    statusText = "Registering $formatted...",
+                    step = CloudConnectionStep.SIGNALING_SERVER,
+                    statusText = CloudConnectionStep.SIGNALING_SERVER.title,
+                    stepFailureMessage = null,
                     errorMessage = null,
+                    errorCode = null,
                 ),
             )
         }
@@ -1145,13 +1375,25 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             override fun onOpen(peerId: String) {
                 if (cloudHostClient !== hostClient) return
                 cloudHostRetryAttempt = 0
+                idTakenFirstSeenMs = 0L
+                idTakenAttempt = 0
+                peerIdTakenCode = null
                 cloudHostReconnectJob?.cancel()
+                cloudDiagnostics.record(
+                    step = CloudConnectionStep.FINDING_DEVICE,
+                    category = "OPEN",
+                    detail = "Signaling open for $peerId",
+                )
                 _uiState.update { s ->
                     s.copy(
                         cloudCast = s.cloudCast.copy(
                             phase = CloudCastPhase.WAITING,
+                            step = CloudConnectionStep.FINDING_DEVICE,
                             statusText = "Waiting for device...",
+                            stepFailureMessage = null,
                             errorMessage = null,
+                            errorCode = null,
+                            idTakenNotice = null,
                         ),
                     )
                 }
@@ -1166,56 +1408,81 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 metadata: JSONObject?,
             ) {
                 if (cloudHostClient !== hostClient) return
-                val clientId = "cloud_rx_$connectionId"
                 val role = metadata?.optString("role", "")?.lowercase().orEmpty()
                 val isViewerDialIn = role == "viewer"
-                cloudSessions[clientId] = CloudPeerSession(
-                    clientId = clientId,
-                    remotePeerId = srcPeerId,
-                    connectionId = connectionId,
-                    viaCaller = false,
+                val deviceId = metadata?.optString("deviceId", "")?.trim()?.takeIf { it.isNotEmpty() }
+                val deviceLabel = metadata?.optString("deviceLabel", "")?.trim()?.takeIf { it.isNotEmpty() }
+                val requestId = "req_${connectionId}_${System.currentTimeMillis()}"
+
+                cloudDiagnostics.record(
+                    step = CloudConnectionStep.WAITING_APPROVAL,
+                    category = "OFFER",
+                    detail = "Incoming offer role=${role.ifEmpty { "unknown" }} hasDeviceId=${deviceId != null}",
                 )
-                _uiState.update { s ->
-                    s.copy(
-                        cloudCast = s.cloudCast.copy(
-                            phase = CloudCastPhase.FETCHING_TURN,
-                            statusText = "Connecting via P2P/Relay...",
-                            activeRemotePeerId = srcPeerId,
-                            errorMessage = null,
-                        ),
+
+                when (
+                    val decision = cloudApprovalManager.handleIncomingOffer(
+                        requestId = requestId,
+                        srcPeerId = srcPeerId,
+                        connectionId = connectionId,
+                        mediaType = mediaType,
+                        sdpOffer = sdp,
+                        isViewerDialIn = isViewerDialIn,
+                        rawDeviceId = deviceId,
+                        rawDeviceLabel = deviceLabel,
                     )
+                ) {
+                    is DeviceApprovalManager.IncomingDecision.AutoAllowed -> {
+                        cloudDiagnostics.record(
+                            step = CloudConnectionStep.RELAY_DETAILS,
+                            category = "ALLOW_AUTO",
+                            detail = "Remembered device allowed automatically",
+                        )
+                        val approved = cloudApprovalManager.approve(requestId)
+                        if (approved != null) {
+                            proceedWithApprovedCloudOffer(hostClient, approved)
+                        }
+                    }
+                    is DeviceApprovalManager.IncomingDecision.DeniedCooldown -> {
+                        cloudDiagnostics.record(
+                            step = CloudConnectionStep.WAITING_APPROVAL,
+                            category = "DENY_COOLDOWN",
+                            detail = "Ignored repeat offer during cooldown (${decision.remainingMs / 1000}s left)",
+                        )
+                        hostClient.sendDeny(srcPeerId, connectionId, reason = "denied")
+                    }
+                    is DeviceApprovalManager.IncomingDecision.PromptRequired -> {
+                        val req = decision.request
+                        val uiReq = PendingDeviceApprovalUi(
+                            requestId = req.requestId,
+                            remotePeerId = req.srcPeerId,
+                            deviceId = req.deviceId,
+                            deviceLabel = req.deviceLabel,
+                            requestedAtMs = req.requestedAtMs,
+                            expiresAtMs = req.expiresAtMs,
+                        )
+                        cloudDiagnostics.record(
+                            step = CloudConnectionStep.WAITING_APPROVAL,
+                            category = "PROMPT",
+                            detail = "Waiting for user Allow/Deny (60s timeout, hasDeviceId=${req.deviceId != null})",
+                        )
+                        _uiState.update { s ->
+                            s.copy(
+                                cloudCast = s.cloudCast.copy(
+                                    phase = CloudCastPhase.AWAITING_APPROVAL,
+                                    step = CloudConnectionStep.WAITING_APPROVAL,
+                                    statusText = "Allow this device?",
+                                    stepFailureMessage = null,
+                                    pendingApproval = uiReq,
+                                    activeRemotePeerId = srcPeerId,
+                                    errorMessage = null,
+                                ),
+                            )
+                        }
+                        CloudApprovalNotifications.show(appContext, uiReq)
+                        startApprovalExpiryWatcher()
+                    }
                 }
-                server.webRtcEngine.handleCloudOffer(
-                    clientId = clientId,
-                    sdpOffer = sdp,
-                    isViewerDialIn = isViewerDialIn,
-                    onAnswerCreated = { answerSdp, hasTurn ->
-                        _uiState.update { s ->
-                            s.copy(
-                                cloudCast = s.cloudCast.copy(
-                                    phase = CloudCastPhase.CONNECTING,
-                                    turnReady = hasTurn,
-                                    statusText = "Connecting via P2P/Relay...",
-                                ),
-                            )
-                        }
-                        if (cloudHostClient === hostClient) {
-                            hostClient.sendAnswer(srcPeerId, connectionId, answerSdp)
-                        }
-                    },
-                    onFailure = { err ->
-                        cloudSessions.remove(clientId)
-                        _uiState.update { s ->
-                            s.copy(
-                                cloudCast = s.cloudCast.copy(
-                                    phase = CloudCastPhase.ERROR,
-                                    statusText = "Connection failed",
-                                    errorMessage = err,
-                                ),
-                            )
-                        }
-                    },
-                )
             }
 
             override fun onAnswer(srcPeerId: String, connectionId: String, sdp: String) {
@@ -1232,6 +1499,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 sdpMLineIndex: Int,
             ) {
                 if (cloudHostClient !== hostClient) return
+                // Hold ICE candidates while waiting for approval; flush after Allow or drop on Deny/timeout.
+                if (cloudApprovalManager.bufferIceCandidateIfPending(connectionId, candidate, sdpMid, sdpMLineIndex)) {
+                    cloudDiagnostics.recordIceCandidateType("remote-held", candidate)
+                    return
+                }
                 val clientId = cloudSessions.values.firstOrNull { it.connectionId == connectionId }?.clientId
                     ?: "cloud_rx_$connectionId"
                 server.webRtcEngine.handleRemoteIce(clientId, candidate, sdpMid, sdpMLineIndex)
@@ -1239,29 +1511,93 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
             override fun onPeerGone(srcPeerId: String, reason: String) {
                 if (cloudHostClient !== hostClient) return
+                val removedPending = cloudApprovalManager.removeByPeerId(srcPeerId)
+                removedPending.forEach { CloudApprovalNotifications.cancel(appContext, it.requestId) }
+                if (removedPending.isNotEmpty()) {
+                    syncPendingApprovalUi()
+                }
                 val matching = cloudSessions.values.filter { it.remotePeerId == srcPeerId }
                 matching.forEach {
                     cloudSessions.remove(it.clientId)
                     server.webRtcEngine.closePeer(it.clientId)
                 }
+                if (matching.isNotEmpty()) {
+                    cloudDiagnostics.record(
+                        step = CloudConnectionStep.FINDING_DEVICE,
+                        category = "PEER_GONE",
+                        detail = "Remote peer gone ($reason)",
+                    )
+                }
             }
 
             override fun onError(errorType: String, message: String) {
                 if (cloudHostClient !== hostClient) return
+                cloudDiagnostics.record(
+                    step = CloudConnectionStep.SIGNALING_SERVER,
+                    category = "SIGNAL_ERR",
+                    detail = "type=$errorType msg=$message",
+                )
                 if (errorType == "ID-TAKEN") {
+                    val now = System.currentTimeMillis()
+                    if (idTakenFirstSeenMs == 0L) idTakenFirstSeenMs = now
+                    if (CloudReconnectPolicy.shouldRetrySameCodeOnIdTaken(idTakenFirstSeenMs, now)) {
+                        val backoff = CloudReconnectPolicy.nextIdTakenBackoffMs(idTakenAttempt)
+                        idTakenAttempt = (idTakenAttempt + 1).coerceAtMost(8)
+                        _uiState.update { s ->
+                            s.copy(
+                                cloudCast = s.cloudCast.copy(
+                                    phase = CloudCastPhase.REGISTERING,
+                                    step = CloudConnectionStep.SIGNALING_SERVER,
+                                    statusText = "Reclaiming $formatted...",
+                                    idTakenNotice = "Code is still releasing on the server. Retrying the same code...",
+                                    errorCode = "ID-TAKEN",
+                                ),
+                            )
+                        }
+                        scheduleCloudHostReconnect(digits, explicitDelayMs = backoff)
+                        return
+                    }
+                    // Exceeded 2-minute window; only NOW rotate to a new code and tell the user clearly.
                     peerIdTakenCode = digits
+                    idTakenFirstSeenMs = 0L
+                    idTakenAttempt = 0
                     val fresh = PeerJsSignalingClient.generateSixDigitCode()
+                    val freshToken = PeerJsSignalingClient.generateToken()
+                    val freshFormatted = PeerJsSignalingClient.formatDisplayCode(fresh)
                     unifiedFallbackDigits = fresh
+                    persistedCloudCode = fresh
+                    persistedCloudToken = freshToken
                     cloudHostRetryAttempt = 0
-                    viewModelScope.launch(Dispatchers.IO) { connectCloudHost(fresh) }
+                    val notice = "Your previous code stayed busy for over 2 minutes, so it changed to $freshFormatted."
+                    cloudDiagnostics.record(
+                        step = CloudConnectionStep.SIGNALING_SERVER,
+                        category = "CODE_ROTATED",
+                        detail = "Rotated code after 2 min ID-TAKEN window",
+                    )
+                    _uiState.update { s ->
+                        s.copy(
+                            statusMessage = notice,
+                            cloudCast = s.cloudCast.copy(
+                                codeRotatedNotice = notice,
+                                idTakenNotice = null,
+                            ),
+                        )
+                    }
+                    viewModelScope.launch(Dispatchers.IO) {
+                        prefs.saveCloudPairingIdentity(fresh, freshToken)
+                        connectCloudHost(fresh, reuseToken = freshToken)
+                    }
                     return
                 }
                 _uiState.update { s ->
                     s.copy(
                         cloudCast = s.cloudCast.copy(
                             phase = CloudCastPhase.ERROR,
-                            statusText = "Cloud signaling offline",
+                            step = CloudConnectionStep.SIGNALING_SERVER,
+                            statusText = CloudConnectionStep.SIGNALING_SERVER.title,
+                            stepFailureMessage = CloudConnectionStep.SIGNALING_SERVER.failureMessage,
                             errorMessage = message,
+                            errorCode = errorType,
                         ),
                     )
                 }
@@ -1272,11 +1608,18 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
             override fun onDisconnected(code: Int, reason: String) {
                 if (cloudHostClient !== hostClient) return
+                cloudDiagnostics.record(
+                    step = CloudConnectionStep.SIGNALING_SERVER,
+                    category = "WS_CLOSED",
+                    detail = "code=$code reason=$reason",
+                )
                 _uiState.update { s ->
                     s.copy(
                         cloudCast = s.cloudCast.copy(
                             phase = CloudCastPhase.DISCONNECTED,
-                            statusText = "PeerJS reconnecting...",
+                            step = CloudConnectionStep.SIGNALING_SERVER,
+                            statusText = "Reconnecting to signaling server...",
+                            stepFailureMessage = CloudConnectionStep.SIGNALING_SERVER.failureMessage,
                         ),
                     )
                 }
@@ -1285,23 +1628,248 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         })
         cloudHostClient = hostClient
         viewModelScope.launch(Dispatchers.IO) {
-            hostClient.connect(peerId)
+            hostClient.connect(peerId, reusableToken = token)
         }
     }
 
-    private fun scheduleCloudHostReconnect(preferredDigits: String? = null) {
+    private fun proceedWithApprovedCloudOffer(
+        hostClient: PeerJsSignalingClient,
+        approved: DeviceApprovalManager.ApprovedPayload,
+    ) {
+        val req = approved.request
+        val clientId = "cloud_rx_${req.connectionId}"
+        // Remove any older session from the exact same deviceId so redials replace cleanly.
+        if (!req.deviceId.isNullOrBlank()) {
+            val staleSessions = cloudSessions.values.filter { it.deviceId == req.deviceId && it.clientId != clientId }
+            staleSessions.forEach {
+                cloudSessions.remove(it.clientId)
+                server.webRtcEngine.closePeer(it.clientId)
+            }
+        }
+        cloudSessions[clientId] = CloudPeerSession(
+            clientId = clientId,
+            remotePeerId = req.srcPeerId,
+            connectionId = req.connectionId,
+            viaCaller = false,
+            deviceId = req.deviceId,
+        )
+        _uiState.update { s ->
+            s.copy(
+                cloudCast = s.cloudCast.copy(
+                    phase = CloudCastPhase.FETCHING_TURN,
+                    step = CloudConnectionStep.RELAY_DETAILS,
+                    statusText = CloudConnectionStep.RELAY_DETAILS.title,
+                    stepFailureMessage = null,
+                    activeRemotePeerId = req.srcPeerId,
+                    errorMessage = null,
+                    errorCode = null,
+                ),
+            )
+        }
+        // Flush held ICE candidates now that user has allowed the device.
+        approved.bufferedIce.forEach { cand ->
+            server.webRtcEngine.handleRemoteIce(clientId, cand.candidate, cand.sdpMid, cand.sdpMLineIndex)
+        }
+        server.webRtcEngine.handleCloudOffer(
+            clientId = clientId,
+            sdpOffer = req.sdpOffer,
+            isViewerDialIn = req.isViewerDialIn,
+            deviceId = req.deviceId,
+            onAnswerCreated = { answerSdp, hasTurn ->
+                _uiState.update { s ->
+                    s.copy(
+                        cloudCast = s.cloudCast.copy(
+                            phase = CloudCastPhase.CONNECTING,
+                            step = CloudConnectionStep.CONNECTING,
+                            turnReady = hasTurn,
+                            statusText = CloudConnectionStep.CONNECTING.title,
+                            relayWarning = if (hasTurn) null else CloudConnectionStep.RELAY_DETAILS.failureMessage,
+                        ),
+                    )
+                }
+                if (cloudHostClient === hostClient) {
+                    hostClient.sendAnswer(req.srcPeerId, req.connectionId, answerSdp)
+                }
+            },
+            onFailure = { err ->
+                cloudSessions.remove(clientId)
+                cloudDiagnostics.record(
+                    step = CloudConnectionStep.CONNECTING,
+                    category = "OFFER_FAIL",
+                    detail = err,
+                )
+                _uiState.update { s ->
+                    s.copy(
+                        cloudCast = s.cloudCast.copy(
+                            phase = CloudCastPhase.ERROR,
+                            step = CloudConnectionStep.CONNECTING,
+                            statusText = CloudConnectionStep.CONNECTING.title,
+                            stepFailureMessage = CloudConnectionStep.CONNECTING.failureMessage,
+                            errorMessage = err,
+                            errorCode = "OFFER_FAILED",
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    private fun startApprovalExpiryWatcher() {
+        cloudApprovalExpiryJob?.cancel()
+        cloudApprovalExpiryJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive && cloudApprovalManager.getFirstPending() != null) {
+                delay(1_000L)
+                val expired = cloudApprovalManager.expireTimedOut()
+                if (expired.isNotEmpty()) {
+                    expired.forEach { req ->
+                        CloudApprovalNotifications.cancel(appContext, req.requestId)
+                        cloudHostClient?.sendDeny(req.srcPeerId, req.connectionId, reason = "timeout")
+                        cloudDiagnostics.record(
+                            step = CloudConnectionStep.WAITING_APPROVAL,
+                            category = "ALLOW_TIMEOUT",
+                            detail = "Approval timed out after 60s; treated as Deny",
+                        )
+                    }
+                    syncPendingApprovalUi()
+                }
+            }
+        }
+    }
+
+    private fun syncPendingApprovalUi() {
+        val next = cloudApprovalManager.getFirstPending()
+        val uiReq = next?.let {
+            PendingDeviceApprovalUi(
+                requestId = it.requestId,
+                remotePeerId = it.srcPeerId,
+                deviceId = it.deviceId,
+                deviceLabel = it.deviceLabel,
+                requestedAtMs = it.requestedAtMs,
+                expiresAtMs = it.expiresAtMs,
+            )
+        }
+        val hostReady = cloudHostClient?.isOpen == true
+        _uiState.update { s ->
+            val keepCurrent = uiReq == null && s.cloudCast.phase != CloudCastPhase.AWAITING_APPROVAL
+            s.copy(
+                cloudCast = s.cloudCast.copy(
+                    pendingApproval = uiReq,
+                    phase = when {
+                        uiReq != null -> CloudCastPhase.AWAITING_APPROVAL
+                        keepCurrent -> s.cloudCast.phase
+                        hostReady -> CloudCastPhase.WAITING
+                        else -> CloudCastPhase.DISCONNECTED
+                    },
+                    step = when {
+                        uiReq != null -> CloudConnectionStep.WAITING_APPROVAL
+                        keepCurrent -> s.cloudCast.step
+                        hostReady -> CloudConnectionStep.FINDING_DEVICE
+                        else -> CloudConnectionStep.SIGNALING_SERVER
+                    },
+                    statusText = when {
+                        uiReq != null -> "Allow this device?"
+                        keepCurrent -> s.cloudCast.statusText
+                        hostReady -> "Waiting for device..."
+                        else -> CloudConnectionStep.SIGNALING_SERVER.title
+                    },
+                ),
+            )
+        }
+    }
+
+    fun allowPendingDevice(requestId: String) {
+        CloudApprovalNotifications.cancel(appContext, requestId)
+        val approved = cloudApprovalManager.approve(requestId) ?: return
+        cloudDiagnostics.record(
+            step = CloudConnectionStep.WAITING_APPROVAL,
+            category = "ALLOW_USER",
+            detail = "User allowed device (remembered=${approved.request.deviceId != null})",
+        )
+        val allowedSet = cloudApprovalManager.getAllowedDeviceIds()
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveAllowedCloudDevices(allowedSet)
+        }
+        _uiState.update { s ->
+            s.copy(
+                cloudCast = s.cloudCast.copy(
+                    allowedDeviceCount = allowedSet.size,
+                ),
+            )
+        }
+        syncPendingApprovalUi()
+        val hostClient = cloudHostClient
+        if (hostClient != null) {
+            proceedWithApprovedCloudOffer(hostClient, approved)
+        }
+    }
+
+    fun denyPendingDevice(requestId: String) {
+        CloudApprovalNotifications.cancel(appContext, requestId)
+        val denied = cloudApprovalManager.deny(requestId, applyCooldown = true) ?: return
+        cloudDiagnostics.record(
+            step = CloudConnectionStep.WAITING_APPROVAL,
+            category = "DENY_USER",
+            detail = "User denied device (cooldown=${denied.deviceId != null})",
+        )
+        cloudHostClient?.sendDeny(denied.srcPeerId, denied.connectionId, reason = "denied")
+        syncPendingApprovalUi()
+        _uiState.update { s ->
+            s.copy(
+                cloudCast = s.cloudCast.copy(
+                    step = CloudConnectionStep.WAITING_APPROVAL,
+                    stepFailureMessage = CloudConnectionStep.WAITING_APPROVAL.failureMessage,
+                    activeRemotePeerId = null,
+                ),
+            )
+        }
+    }
+
+    fun forgetAllowedDevices() {
+        val count = cloudApprovalManager.forgetAllAllowedDevices()
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveAllowedCloudDevices(emptySet())
+        }
+        cloudDiagnostics.record(
+            step = CloudConnectionStep.WAITING_APPROVAL,
+            category = "FORGET_ALL",
+            detail = "Forgot $count allowed device(s)",
+        )
+        _uiState.update { s ->
+            s.copy(
+                statusMessage = if (count > 0) "Forgot $count allowed device(s)." else "No remembered devices to forget.",
+                cloudCast = s.cloudCast.copy(allowedDeviceCount = 0),
+            )
+        }
+    }
+
+    fun buildCloudDiagnosticsReport(): String {
+        val cc = _uiState.value.cloudCast
+        return cloudDiagnostics.formatReport(
+            currentStep = cc.step,
+            routeLabel = cc.routeLabel,
+            relayWarning = cc.relayWarning,
+            errorCode = cc.errorCode,
+        )
+    }
+
+    private fun scheduleCloudHostReconnect(
+        preferredDigits: String? = null,
+        explicitDelayMs: Long? = null,
+    ) {
         if (cloudHostReconnectJob?.isActive == true) return
-        val attempt = cloudHostRetryAttempt
-        cloudHostRetryAttempt = (attempt + 1).coerceAtMost(6)
-        val backoffMs = (1_500L shl attempt.coerceAtMost(4)).coerceAtMost(30_000L)
+        val delayMs = explicitDelayMs ?: run {
+            val attempt = cloudHostRetryAttempt
+            cloudHostRetryAttempt = (attempt + 1).coerceAtMost(8)
+            CloudReconnectPolicy.nextBackoffMs(attempt)
+        }
         cloudHostReconnectJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(backoffMs)
+            delay(delayMs)
             if (!isActive || cloudHostClient?.isOpen == true) return@launch
-            val nextDigits = (preferredDigits ?: computeUnifiedPairingCode())
+            val nextDigits = (preferredDigits ?: resolveStableCloudDigits())
                 .filter { it.isDigit() }
                 .take(6)
             if (nextDigits.length == 6) {
-                connectCloudHost(nextDigits)
+                connectCloudHost(nextDigits, reuseToken = persistedCloudToken.takeIf { it.isNotEmpty() })
             }
         }
     }
@@ -1309,18 +1877,31 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     fun regenerateCloudCode() {
         cloudHostReconnectJob?.cancel()
         cloudHostRetryAttempt = 0
+        idTakenFirstSeenMs = 0L
+        idTakenAttempt = 0
         disconnectCloudCast()
         val next = PeerJsSignalingClient.generateSixDigitCode()
+        val nextToken = PeerJsSignalingClient.generateToken()
         unifiedFallbackDigits = next
-        connectCloudHost(next)
-        _uiState.update { it.copy(statusMessage = "New Pairing Code: ${PeerJsSignalingClient.formatDisplayCode(next)}") }
+        persistedCloudCode = next
+        persistedCloudToken = nextToken
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveCloudPairingIdentity(next, nextToken)
+        }
+        connectCloudHost(next, reuseToken = nextToken)
+        _uiState.update {
+            it.copy(
+                statusMessage = "New Pairing Code: ${PeerJsSignalingClient.formatDisplayCode(next)}",
+                cloudCast = it.cloudCast.copy(codeRotatedNotice = null, idTakenNotice = null),
+            )
+        }
     }
 
     fun reconnectCloudHost() {
         cloudHostReconnectJob?.cancel()
         cloudHostRetryAttempt = 0
-        val digits = computeUnifiedPairingCode().filter { it.isDigit() }
-        connectCloudHost(digits)
+        val digits = resolveStableCloudDigits()
+        connectCloudHost(digits, reuseToken = persistedCloudToken.takeIf { it.isNotEmpty() })
     }
 
     fun updateCloudTargetCode(input: String) {
@@ -1337,8 +1918,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * Initiates a PeerJS Cloud screen + internal audio call to a remote 6-digit code.
-     * Returns true if dial started immediately; false if caller should request MediaProjection first
-     * (with target queued so startMirrorService dials automatically once granted).
+     * Outbound calls started by the phone never require an approval prompt.
      */
     fun castToCloudCode(rawCode: String? = null): Boolean {
         val code = (rawCode ?: _uiState.value.cloudCast.targetCodeInput).trim()
@@ -1359,6 +1939,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 s.copy(
                     cloudCast = s.cloudCast.copy(
                         phase = CloudCastPhase.CONNECTING,
+                        step = CloudConnectionStep.CONNECTING,
                         statusText = "Waiting for screen capture permission...",
                         errorMessage = null,
                     ),
@@ -1373,6 +1954,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun dialCloudReceiver(targetPeerId: String) {
+        // Outbound calls never require user approval.
+        check(!cloudApprovalManager.requiresApprovalForOutbound())
         cloudCallerClient?.release()
         val senderPeerId = PeerJsSignalingClient.generateRandomClientPeerId("s")
         val connId = PeerJsSignalingClient.generateConnectionId()
@@ -1388,9 +1971,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             s.copy(
                 cloudCast = s.cloudCast.copy(
                     phase = CloudCastPhase.FETCHING_TURN,
-                    statusText = "Connecting via P2P/Relay...",
+                    step = CloudConnectionStep.RELAY_DETAILS,
+                    statusText = CloudConnectionStep.RELAY_DETAILS.title,
                     activeRemotePeerId = targetPeerId,
                     errorMessage = null,
+                    errorCode = null,
                 ),
             )
         }
@@ -1404,8 +1989,10 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                             s.copy(
                                 cloudCast = s.cloudCast.copy(
                                     phase = CloudCastPhase.CONNECTING,
+                                    step = CloudConnectionStep.CONNECTING,
                                     turnReady = hasTurn,
-                                    statusText = "Connecting via P2P/Relay...",
+                                    relayWarning = if (hasTurn) null else CloudConnectionStep.RELAY_DETAILS.failureMessage,
+                                    statusText = CloudConnectionStep.CONNECTING.title,
                                 ),
                             )
                         }
@@ -1418,8 +2005,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                             s.copy(
                                 cloudCast = s.cloudCast.copy(
                                     phase = CloudCastPhase.ERROR,
-                                    statusText = "Cast failed",
+                                    step = CloudConnectionStep.CONNECTING,
+                                    statusText = CloudConnectionStep.CONNECTING.title,
+                                    stepFailureMessage = CloudConnectionStep.CONNECTING.failureMessage,
                                     errorMessage = err,
+                                    errorCode = "CALL_FAILED",
                                 ),
                             )
                         }
@@ -1461,6 +2051,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     s.copy(
                         cloudCast = s.cloudCast.copy(
                             phase = if (hostReady) CloudCastPhase.WAITING else CloudCastPhase.DISCONNECTED,
+                            step = if (hostReady) CloudConnectionStep.FINDING_DEVICE else CloudConnectionStep.SIGNALING_SERVER,
                             statusText = if (hostReady) "Receiver disconnected" else "Offline",
                             activeRemotePeerId = null,
                         ),
@@ -1471,12 +2062,20 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             override fun onError(errorType: String, message: String) {
                 cloudSessions.remove(clientId)
                 server.webRtcEngine.closePeer(clientId)
+                val step = if (errorType == "PEER-UNAVAILABLE") {
+                    CloudConnectionStep.FINDING_DEVICE
+                } else {
+                    CloudConnectionStep.SIGNALING_SERVER
+                }
                 _uiState.update { s ->
                     s.copy(
                         cloudCast = s.cloudCast.copy(
                             phase = CloudCastPhase.ERROR,
-                            statusText = if (errorType == "PEER-UNAVAILABLE") "Code not found online" else "PeerJS error",
+                            step = step,
+                            statusText = step.title,
+                            stepFailureMessage = step.failureMessage,
                             errorMessage = message,
+                            errorCode = errorType,
                             activeRemotePeerId = null,
                         ),
                     )
@@ -1492,6 +2091,10 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnectCloudCast() {
+        cloudApprovalManager.getPendingRequests().forEach { req ->
+            CloudApprovalNotifications.cancel(appContext, req.requestId)
+        }
+        cloudApprovalManager.clearPending()
         val snapshot = cloudSessions.values.toList()
         cloudSessions.clear()
         snapshot.forEach { s ->
@@ -1508,30 +2111,470 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             s.copy(
                 cloudCast = s.cloudCast.copy(
                     phase = if (hostReady) CloudCastPhase.WAITING else CloudCastPhase.DISCONNECTED,
-                    statusText = if (hostReady) "Waiting for device..." else "PeerJS Offline",
+                    step = if (hostReady) CloudConnectionStep.FINDING_DEVICE else CloudConnectionStep.SIGNALING_SERVER,
+                    statusText = if (hostReady) "Waiting for device..." else CloudConnectionStep.SIGNALING_SERVER.title,
+                    stepFailureMessage = null,
                     routeLabel = "Standby",
                     activeRemotePeerId = null,
                     incomingStreamActive = false,
+                    pendingApproval = null,
                     errorMessage = null,
+                    errorCode = null,
                 ),
             )
         }
     }
 
-    // --- Castor Extractor Controls ---
+    // --- Castor Extractor & Smart Link Cast Controls ---
 
     fun updateUrlInput(value: String) {
-        _uiState.update { it.copy(urlInput = value, extractionError = null) }
+        linkCastJob?.cancel()
+        _uiState.update {
+            it.copy(
+                urlInput = value,
+                extractionError = null,
+                linkCast = LinkCastUiState(),
+            )
+        }
     }
 
     fun handleSharedText(rawText: String?) {
         val url = com.example.util.SharedUrlParser.extractFirstHttpUrl(rawText) ?: return
         setMode(AppMode.CASTOR)
         setCastSourceTab(CastSourceTab.URL)
-        extractStream(overrideUrl = url, skipBrowserCookies = false)
+        castPastedLink(url)
+    }
+
+    /**
+     * Smart "Paste a link" router:
+     * - YouTube links -> official embedded player (no yt-dlp)
+     * - Direct video/audio/image -> existing playback path unchanged
+     * - Other web pages -> pre-flight framing check, iframe on TV or Screen Mirroring offer
+     */
+    fun castPastedLink(overrideUrl: String? = null) {
+        val raw = (overrideUrl ?: _uiState.value.urlInput).trim()
+        linkCastJob?.cancel()
+        extractJob?.cancel()
+        activeHarvestDeferred?.complete(null)
+        activeHarvestDeferred = null
+
+        val tel = _uiState.value.telemetry
+        val classified = LinkCastHelper.classifyLink(
+            rawInput = raw,
+            localIp = tel.localIp,
+            serverPort = tel.serverPort,
+        )
+        if (classified.kind == LinkRouteKind.INVALID) {
+            _uiState.update {
+                it.copy(
+                    urlInput = raw,
+                    extractionError = classified.errorReason ?: "Enter a valid http or https link.",
+                    linkCast = LinkCastUiState(),
+                )
+            }
+            return
+        }
+
+        val normalized = classified.normalizedUrl
+        _uiState.update {
+            it.copy(
+                urlInput = normalized,
+                extractionError = null,
+                linkCast = LinkCastUiState(targetUrl = normalized),
+            )
+        }
+
+        val selected = _uiState.value.devices.firstOrNull { it.id == _uiState.value.selectedDeviceId }
+        val isBrowserWatch = selected == null || selected.type == ReceiverType.BROWSER_WATCH
+
+        when (classified.kind) {
+            LinkRouteKind.YOUTUBE -> {
+                if (!isBrowserWatch) {
+                    _uiState.update {
+                        it.copy(
+                            linkCast = LinkCastUiState(
+                                phase = LinkCastPhase.DLNA_UNSUPPORTED,
+                                targetUrl = normalized,
+                                message = "YouTube player embeds need the browser receiver (/watch). Switch receiver to /watch to cast.",
+                            ),
+                        )
+                    }
+                    return
+                }
+                val yt = classified.youtube ?: return
+                startYouTubeCast(normalized, classified.displayTitle, yt)
+            }
+
+            LinkRouteKind.DIRECT_VIDEO -> {
+                castDirectVideoLink(normalized)
+            }
+
+            LinkRouteKind.DIRECT_AUDIO -> {
+                castDirectAudioOrImageLink(
+                    url = normalized,
+                    title = classified.displayTitle,
+                    kind = CastMediaKind.AUDIO,
+                    mimeType = LinkCastHelper.guessMimeTypeForDirectUrl(normalized, LinkRouteKind.DIRECT_AUDIO),
+                )
+            }
+
+            LinkRouteKind.DIRECT_IMAGE -> {
+                castDirectAudioOrImageLink(
+                    url = normalized,
+                    title = classified.displayTitle,
+                    kind = CastMediaKind.IMAGE,
+                    mimeType = LinkCastHelper.guessMimeTypeForDirectUrl(normalized, LinkRouteKind.DIRECT_IMAGE),
+                )
+            }
+
+            LinkRouteKind.WEB_PAGE -> {
+                if (!isBrowserWatch) {
+                    _uiState.update {
+                        it.copy(
+                            linkCast = LinkCastUiState(
+                                phase = LinkCastPhase.DLNA_UNSUPPORTED,
+                                targetUrl = normalized,
+                                message = "Web pages need the browser receiver (/watch). Switch receiver to /watch to cast.",
+                            ),
+                        )
+                    }
+                    return
+                }
+                linkCastJob = viewModelScope.launch {
+                    refreshNetworkIp()
+                    val t = _uiState.value.telemetry
+                    _uiState.update {
+                        it.copy(
+                            linkCast = LinkCastUiState(
+                                phase = LinkCastPhase.CHECKING,
+                                targetUrl = normalized,
+                                message = "Checking if this site can be shown inside LanCast…",
+                                isHttpTarget = normalized.startsWith("http://", ignoreCase = true),
+                            ),
+                        )
+                    }
+                    val check = FrameCheckHelper.checkPageFraming(
+                        targetUrl = normalized,
+                        receiverOrigin = t.baseUrl,
+                        localIp = t.localIp,
+                        serverPort = t.serverPort,
+                    )
+                    when (check.verdict) {
+                        FramingVerdict.ALLOWED -> {
+                            startWebPageCast(
+                                url = check.finalUrl,
+                                title = classified.displayTitle,
+                                isHttpTarget = check.isHttpTarget,
+                            )
+                        }
+                        FramingVerdict.BLOCKED -> {
+                            _uiState.update {
+                                it.copy(
+                                    linkCast = LinkCastUiState(
+                                        phase = LinkCastPhase.FRAMING_BLOCKED,
+                                        targetUrl = check.finalUrl,
+                                        message = "This site can't be shown inside LanCast. Use Screen Mirroring instead.",
+                                        isHttpTarget = check.isHttpTarget,
+                                    ),
+                                )
+                            }
+                        }
+                        FramingVerdict.CHECK_FAILED -> {
+                            _uiState.update {
+                                it.copy(
+                                    linkCast = LinkCastUiState(
+                                        phase = LinkCastPhase.CHECK_FAILED,
+                                        targetUrl = check.finalUrl,
+                                        message = check.reason ?: "Could not check whether this page allows embedding.",
+                                        isHttpTarget = check.isHttpTarget,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            LinkRouteKind.INVALID -> Unit
+        }
+    }
+
+    fun switchToWatchAndCastLink() {
+        selectDevice("browser_watch")
+        val target = _uiState.value.linkCast.targetUrl.ifBlank { _uiState.value.urlInput }
+        if (target.isNotBlank()) {
+            castPastedLink(target)
+        }
+    }
+
+    fun tryCastWebPageAnyway() {
+        val raw = _uiState.value.linkCast.targetUrl.ifBlank { _uiState.value.urlInput }.trim()
+        val tel = _uiState.value.telemetry
+        val classified = LinkCastHelper.classifyLink(raw, tel.localIp, tel.serverPort)
+        if (classified.kind == LinkRouteKind.INVALID) {
+            _uiState.update { it.copy(extractionError = classified.errorReason ?: "Enter a valid http or https link.") }
+            return
+        }
+        if (classified.kind == LinkRouteKind.YOUTUBE && classified.youtube != null) {
+            startYouTubeCast(classified.normalizedUrl, classified.displayTitle, classified.youtube)
+        } else {
+            startWebPageCast(
+                url = classified.normalizedUrl,
+                title = classified.displayTitle,
+                isHttpTarget = classified.normalizedUrl.startsWith("http://", ignoreCase = true),
+            )
+        }
+    }
+
+    fun reloadWebPage() {
+        val pb = _uiState.value.castPlayback
+        if (!pb.isActive || pb.activeMediaKind != CastMediaKind.WEBPAGE) return
+        server.sendWatchCommand("reload")
+        _uiState.update { it.copy(statusMessage = "Reloaded page on TV.") }
+    }
+
+    /**
+     * Queues [rawUrl] to open in the phone's browser once MediaProjection starts (or opens it
+     * immediately if already mirroring). Returns true if already mirroring, false if caller
+     * must request MediaProjection permission first.
+     */
+    fun prepareMirrorWithLink(rawUrl: String? = null): Boolean {
+        val raw = (rawUrl ?: _uiState.value.linkCast.targetUrl.ifBlank { _uiState.value.urlInput }).trim()
+        val normalized = LinkCastHelper.normalizeHttpUrl(raw).getOrNull()
+        pendingMirrorLaunchUrl = normalized
+        if (_uiState.value.isMirroring) {
+            val ready = pendingMirrorLaunchUrl
+            pendingMirrorLaunchUrl = null
+            if (!ready.isNullOrBlank()) {
+                _openExternalUrlEvents.tryEmit(ready)
+            }
+            return true
+        }
+        return false
+    }
+
+    fun cancelPendingMirrorLaunch() {
+        pendingMirrorLaunchUrl = null
+    }
+
+    private fun startYouTubeCast(url: String, title: String, yt: YouTubeLinkInfo) {
+        refreshNetworkIp()
+        if (_uiState.value.isMirroring) stopMirrorService(disconnectCloud = false)
+        dlnaCastJob?.cancel()
+        dlnaPollJob?.cancel()
+        slideshowJob?.cancel()
+        viewModelScope.launch { prefs.pushRecentUrl(url) }
+        val vid = yt.videoId.orEmpty()
+        val pid = yt.playlistId.orEmpty()
+        server.updateCastState(
+            active = true,
+            title = title,
+            streamUrl = yt.canonicalUrl,
+            status = StreamStatus.CASTING,
+            directUrl = yt.canonicalUrl,
+            mediaKind = CastMediaKind.YOUTUBE.name,
+            youtubeVideoId = vid,
+            youtubePlaylistId = pid,
+            youtubeStartSec = yt.startSeconds,
+        )
+        _uiState.update { s ->
+            s.copy(
+                extractedMedia = null,
+                status = StreamStatus.CASTING,
+                linkCast = LinkCastUiState(targetUrl = url),
+                castPlayback = CastPlaybackState(
+                    targetDeviceId = "browser_watch",
+                    targetDeviceName = "Smart TV Browser (/watch)",
+                    isActive = true,
+                    isPlaying = true,
+                    volume = s.castPlayback.volume,
+                    isMuted = s.castPlayback.isMuted,
+                    activeTitle = title,
+                    activeStreamUrl = yt.canonicalUrl,
+                    directStreamUrl = yt.canonicalUrl,
+                    activeMediaKind = CastMediaKind.YOUTUBE,
+                    youtubeVideoId = vid,
+                    youtubePlaylistId = pid,
+                    youtubeStartSeconds = yt.startSeconds,
+                ),
+                statusMessage = "Sent YouTube link to /watch (${s.telemetry.watchUrl})",
+            )
+        }
+    }
+
+    private fun startWebPageCast(url: String, title: String, isHttpTarget: Boolean) {
+        refreshNetworkIp()
+        if (_uiState.value.isMirroring) stopMirrorService(disconnectCloud = false)
+        dlnaCastJob?.cancel()
+        dlnaPollJob?.cancel()
+        slideshowJob?.cancel()
+        viewModelScope.launch { prefs.pushRecentUrl(url) }
+        val nonce = System.currentTimeMillis()
+        server.updateCastState(
+            active = true,
+            title = title,
+            streamUrl = url,
+            status = StreamStatus.CASTING,
+            directUrl = url,
+            mediaKind = CastMediaKind.WEBPAGE.name,
+            webReloadNonce = nonce,
+        )
+        _uiState.update { s ->
+            s.copy(
+                extractedMedia = null,
+                status = StreamStatus.CASTING,
+                linkCast = LinkCastUiState(
+                    phase = LinkCastPhase.IDLE,
+                    targetUrl = url,
+                    isHttpTarget = isHttpTarget,
+                ),
+                castPlayback = CastPlaybackState(
+                    targetDeviceId = "browser_watch",
+                    targetDeviceName = "Smart TV Browser (/watch)",
+                    isActive = true,
+                    isPlaying = true,
+                    volume = s.castPlayback.volume,
+                    isMuted = s.castPlayback.isMuted,
+                    activeTitle = title,
+                    activeStreamUrl = url,
+                    directStreamUrl = url,
+                    activeMediaKind = CastMediaKind.WEBPAGE,
+                ),
+                statusMessage = "Showing webpage on /watch (${s.telemetry.watchUrl})",
+            )
+        }
+    }
+
+    private fun castDirectVideoLink(url: String) {
+        linkCastJob = viewModelScope.launch {
+            refreshNetworkIp()
+            _uiState.update {
+                it.copy(
+                    linkCast = LinkCastUiState(
+                        phase = LinkCastPhase.CHECKING,
+                        targetUrl = url,
+                        message = "Preparing direct stream…",
+                    ),
+                )
+            }
+            val baseUrl = _uiState.value.telemetry.baseUrl
+            val res = extractor.extract(
+                rawInput = url,
+                localBaseUrl = baseUrl,
+                forceRefresh = false,
+                browserContext = null,
+            )
+            res.fold(
+                onSuccess = { media ->
+                    prefs.pushRecentUrl(url)
+                    _uiState.update { it.copy(linkCast = LinkCastUiState(targetUrl = url)) }
+                    castMediaToSelected(media, forceWatch = false)
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            linkCast = LinkCastUiState(),
+                            extractionError = err.message ?: "Could not open direct video link.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun castDirectAudioOrImageLink(
+        url: String,
+        title: String,
+        kind: CastMediaKind,
+        mimeType: String,
+    ) {
+        refreshNetworkIp()
+        viewModelScope.launch { prefs.pushRecentUrl(url) }
+        val target = _uiState.value.devices.firstOrNull { it.id == _uiState.value.selectedDeviceId }
+        if (target == null || target.type == ReceiverType.BROWSER_WATCH ||
+            (target.type == ReceiverType.MANUAL_IP && target.avTransportUrl == null)
+        ) {
+            if (_uiState.value.isMirroring) stopMirrorService(disconnectCloud = false)
+            dlnaCastJob?.cancel()
+            dlnaPollJob?.cancel()
+            slideshowJob?.cancel()
+            server.updateCastState(
+                active = true,
+                title = title,
+                streamUrl = url,
+                status = StreamStatus.CASTING,
+                directUrl = url,
+                mediaKind = kind.name,
+            )
+            _uiState.update { s ->
+                s.copy(
+                    extractedMedia = null,
+                    status = StreamStatus.CASTING,
+                    linkCast = LinkCastUiState(targetUrl = url),
+                    castPlayback = CastPlaybackState(
+                        targetDeviceId = "browser_watch",
+                        targetDeviceName = "Smart TV Browser (/watch)",
+                        isActive = true,
+                        isPlaying = true,
+                        volume = s.castPlayback.volume,
+                        isMuted = s.castPlayback.isMuted,
+                        activeTitle = title,
+                        activeStreamUrl = url,
+                        directStreamUrl = url,
+                        activeMediaKind = kind,
+                    ),
+                    statusMessage = "Casting ${kind.label.lowercase()} to /watch",
+                )
+            }
+            return
+        }
+
+        dlnaCastJob?.cancel()
+        dlnaCastJob = viewModelScope.launch {
+            val res = dlna.castToDlnaDevice(
+                device = target,
+                streamUrl = url,
+                title = title,
+                contentType = mimeType,
+            )
+            res.fold(
+                onSuccess = {
+                    _uiState.update { s ->
+                        s.copy(
+                            extractedMedia = null,
+                            status = StreamStatus.CASTING,
+                            linkCast = LinkCastUiState(targetUrl = url),
+                            castPlayback = CastPlaybackState(
+                                targetDeviceId = target.id,
+                                targetDeviceName = target.name,
+                                isActive = true,
+                                isPlaying = true,
+                                volume = s.castPlayback.volume,
+                                activeTitle = title,
+                                activeStreamUrl = url,
+                                directStreamUrl = url,
+                                activeMediaKind = kind,
+                            ),
+                            statusMessage = "Casting \"$title\" to ${target.name}",
+                        )
+                    }
+                    startDlnaPolling(target)
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            linkCast = LinkCastUiState(),
+                            extractionError = err.message ?: "Failed to cast to ${target.name}",
+                        )
+                    }
+                },
+            )
+        }
     }
 
     fun extractStream(overrideUrl: String? = null, skipBrowserCookies: Boolean = false) {
+        linkCastJob?.cancel()
+        _uiState.update { it.copy(linkCast = LinkCastUiState()) }
         val target = (overrideUrl ?: _uiState.value.urlInput).trim()
         if (target.isEmpty()) {
             _uiState.update { it.copy(extractionError = "Paste a webpage URL or direct .mp4 / .m3u8 link.") }
@@ -2168,6 +3211,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
         _uiState.update { s ->
             s.copy(
+                linkCast = LinkCastUiState(),
                 castPlayback = CastPlaybackState(
                     loopEnabled = s.defaultLoopEnabled,
                     playbackSpeed = s.defaultPlaybackSpeed,
@@ -3026,6 +4070,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        linkCastJob?.cancel()
         extractJob?.cancel()
         activeHarvestDeferred?.complete(null)
         activeHarvestDeferred = null
@@ -3037,6 +4082,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         sleepTimerJob?.cancel()
         boardSyncJob?.cancel()
         cloudHostReconnectJob?.cancel()
+        cloudApprovalExpiryJob?.cancel()
+        CloudApprovalNotifications.actionHandler = null
         cloudHostClient?.release()
         cloudHostClient = null
         cloudCallerClient?.release()

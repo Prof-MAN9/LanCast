@@ -23,8 +23,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Supports two-way PeerJS media signaling: OPEN, OFFER, ANSWER, CANDIDATE, LEAVE, EXPIRE, ERROR.
  */
+/**
+ * Single configuration object for the PeerJS signaling server in the Android app.
+ * Keep this in sync with PEERJS_CONFIG in netlify-receiver/index.html.
+ */
+data class PeerJsServerConfig(
+    val host: String = "0.peerjs.com",
+    val port: Int = 443,
+    val path: String = "/",
+    val key: String = "peerjs",
+    val secure: Boolean = true,
+    val peerPrefix: String = "profman9cast-",
+)
+
 class PeerJsSignalingClient(
     private val listener: Listener,
+    private val serverConfig: PeerJsServerConfig = DEFAULT_SERVER_CONFIG,
 ) {
     interface Listener {
         fun onOpen(peerId: String)
@@ -37,11 +51,13 @@ class PeerJsSignalingClient(
     }
 
     companion object {
-        const val BROKER_HOST = "0.peerjs.com"
-        const val BROKER_PORT = 443
-        const val BROKER_PATH = "/"
-        const val BROKER_SECURE = true
-        const val PEER_PREFIX = "profman9cast-"
+        val DEFAULT_SERVER_CONFIG = PeerJsServerConfig()
+
+        val BROKER_HOST: String get() = DEFAULT_SERVER_CONFIG.host
+        val BROKER_PORT: Int get() = DEFAULT_SERVER_CONFIG.port
+        val BROKER_PATH: String get() = DEFAULT_SERVER_CONFIG.path
+        val BROKER_SECURE: Boolean get() = DEFAULT_SERVER_CONFIG.secure
+        val PEER_PREFIX: String get() = DEFAULT_SERVER_CONFIG.peerPrefix
 
         private const val HEARTBEAT_INTERVAL_SEC = 15L
         private val rng = SecureRandom()
@@ -73,8 +89,29 @@ class PeerJsSignalingClient(
 
         fun generateConnectionId(): String = "mc_${randomAlnum(10)}"
 
-        fun buildWebSocketUrl(peerId: String, token: String): String =
-            "wss://$BROKER_HOST/peerjs?key=peerjs&id=$peerId&token=$token"
+        fun buildWebSocketUrl(
+            peerId: String,
+            token: String,
+            config: PeerJsServerConfig = DEFAULT_SERVER_CONFIG,
+        ): String {
+            val scheme = if (config.secure) "wss" else "ws"
+            val defaultPort = if (config.secure) 443 else 80
+            val portPart = if (config.port == defaultPort || config.port <= 0) "" else ":${config.port}"
+            val rawPath = config.path.trim().ifEmpty { "/" }
+            val normalizedPath = buildString {
+                if (!rawPath.startsWith("/")) append("/")
+                append(rawPath.trimEnd('/'))
+                append("/peerjs")
+            }
+            return "$scheme://${config.host}$portPart$normalizedPath?key=${config.key}&id=$peerId&token=$token"
+        }
+
+        fun buildDenyPayload(connectionId: String?, reason: String = "denied"): JSONObject =
+            JSONObject().apply {
+                if (!connectionId.isNullOrBlank()) put("connectionId", connectionId)
+                put("reason", reason)
+                put("denied", true)
+            }
 
         private val sharedWsClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -107,6 +144,10 @@ class PeerJsSignalingClient(
         private set
 
     @Volatile
+    var currentToken: String? = null
+        private set
+
+    @Volatile
     var isOpen: Boolean = false
         private set
 
@@ -115,14 +156,15 @@ class PeerJsSignalingClient(
     private var heartbeatFuture: ScheduledFuture<*>? = null
 
     @Synchronized
-    fun connect(peerId: String) {
+    fun connect(peerId: String, reusableToken: String? = null) {
         disconnectInternal(notifyDisconnect = false)
         closing.set(false)
         currentPeerId = peerId
         isOpen = false
 
-        val token = generateToken()
-        val url = buildWebSocketUrl(peerId, token)
+        val token = reusableToken?.trim()?.takeIf { it.isNotEmpty() } ?: generateToken()
+        currentToken = token
+        val url = buildWebSocketUrl(peerId, token, serverConfig)
         val req = Request.Builder().url(url).build()
 
         webSocket = sharedWsClient.newWebSocket(req, object : WebSocketListener() {
@@ -251,6 +293,14 @@ class PeerJsSignalingClient(
             if (!connectionId.isNullOrBlank()) put("connectionId", connectionId)
         }
         sendEnvelope("LEAVE", dstPeerId, payload)
+    }
+
+    /**
+     * Explicitly notifies a dialing receiver that the user denied the request (or timed out),
+     * so the browser stops auto-redialing and displays the "Not allowed" message.
+     */
+    fun sendDeny(dstPeerId: String, connectionId: String? = null, reason: String = "denied"): Boolean {
+        return sendEnvelope("LEAVE", dstPeerId, buildDenyPayload(connectionId, reason))
     }
 
     private fun sendEnvelope(type: String, dstPeerId: String, payload: JSONObject): Boolean {

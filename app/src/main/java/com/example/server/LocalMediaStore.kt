@@ -128,6 +128,8 @@ class LocalMediaStore(private val context: Context) {
             CastMediaKind.IMAGE -> "image/jpeg"
             CastMediaKind.PDF -> "application/pdf"
             CastMediaKind.TEXT -> "text/plain; charset=utf-8"
+            CastMediaKind.YOUTUBE,
+            CastMediaKind.WEBPAGE -> "text/html; charset=utf-8"
             null -> "application/octet-stream"
         }
     }

@@ -22,9 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -410,6 +413,8 @@ fun ActiveNonVideoCastCard(
         CastMediaKind.PDF -> R.drawable.ic_description
         CastMediaKind.TEXT -> R.drawable.ic_tv
         CastMediaKind.VIDEO -> R.drawable.ic_cast_connected
+        CastMediaKind.YOUTUBE -> R.drawable.ic_cast_connected
+        CastMediaKind.WEBPAGE -> R.drawable.ic_language
     }
     StudioCard(
         modifier = modifier,
@@ -621,6 +626,375 @@ fun ActiveNonVideoCastCard(
                 Text("Stop", maxLines = 1)
             }
         }
+    }
+}
+
+@Composable
+fun YouTubeCastRemoteCard(
+    playback: CastPlaybackState,
+    youtubeErrorMessage: String?,
+    onTogglePlayPause: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onSkipBy: (Long) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onStopCast: () -> Unit,
+    onScreenMirrorInstead: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    StudioCard(
+        modifier = modifier,
+        containerColor = cs.secondaryContainer.copy(alpha = 0.55f),
+        borderColor = cs.secondary.copy(alpha = 0.45f),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(cs.secondary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_cast_connected),
+                    contentDescription = "YouTube",
+                    tint = cs.onSecondary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playback.activeTitle.ifBlank { "YouTube" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Official YouTube Player · ${playback.targetDeviceName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = cs.primaryContainer,
+            ) {
+                Text(
+                    text = "YOUTUBE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        if (!youtubeErrorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = cs.errorContainer.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("youtube_error_banner"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_error_outline),
+                            contentDescription = null,
+                            tint = cs.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = youtubeErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onErrorContainer,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onScreenMirrorInstead,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("youtube_error_mirror_button"),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_screen_share),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Screen mirror instead", maxLines = 1)
+                    }
+                    Text(
+                        text = "Protected video (like Netflix) may appear black when mirrored.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onErrorContainer.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+        }
+
+        if (playback.durationSeconds > 0L) {
+            Spacer(Modifier.height(12.dp))
+            Slider(
+                value = playback.positionSeconds.toFloat().coerceIn(0f, playback.durationSeconds.toFloat()),
+                onValueChange = { onSeek(it.toLong()) },
+                valueRange = 0f..playback.durationSeconds.toFloat().coerceAtLeast(1f),
+                modifier = Modifier.testTag("youtube_seek_slider"),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    NetworkUtils.formatDuration(playback.positionSeconds),
+                    fontFamily = JetBrainsMono,
+                    fontSize = 11.sp,
+                    color = cs.onSurfaceVariant,
+                )
+                Text(
+                    NetworkUtils.formatDuration(playback.durationSeconds),
+                    fontFamily = JetBrainsMono,
+                    fontSize = 11.sp,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalButton(
+                onClick = { onSkipBy(-10L) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("youtube_rewind_10_button"),
+            ) {
+                Text("-10s", fontWeight = FontWeight.SemiBold)
+            }
+            FilledTonalIconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier
+                    .size(60.dp)
+                    .testTag("youtube_play_pause_button"),
+            ) {
+                if (playback.isPlaying) {
+                    Icon(painterResource(R.drawable.ic_pause), contentDescription = "Pause", modifier = Modifier.size(28.dp))
+                } else {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Play", modifier = Modifier.size(30.dp))
+                }
+            }
+            FilledTonalButton(
+                onClick = { onSkipBy(10L) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("youtube_forward_10_button"),
+            ) {
+                Text("+10s", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(
+                onClick = onToggleMute,
+                modifier = Modifier.testTag("youtube_mute_button"),
+            ) {
+                Icon(
+                    painter = painterResource(if (playback.isMuted) R.drawable.ic_volume_off else R.drawable.ic_volume_up),
+                    contentDescription = if (playback.isMuted) "Unmute YouTube" else "Mute YouTube",
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Slider(
+                value = if (playback.isMuted) 0f else playback.volume,
+                onValueChange = onVolumeChange,
+                valueRange = 0f..1f,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("youtube_volume_slider"),
+            )
+            FilledTonalButton(
+                onClick = onStopCast,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = cs.errorContainer,
+                    contentColor = cs.onErrorContainer,
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("youtube_stop_button"),
+            ) {
+                Icon(painterResource(R.drawable.ic_stop), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Stop", maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+fun WebPageCastRemoteCard(
+    playback: CastPlaybackState,
+    isHttpTarget: Boolean,
+    onReload: () -> Unit,
+    onStopCast: () -> Unit,
+    onScreenMirrorInstead: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    StudioCard(
+        modifier = modifier,
+        containerColor = cs.secondaryContainer.copy(alpha = 0.45f),
+        borderColor = cs.secondary.copy(alpha = 0.45f),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(cs.secondary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_language),
+                    contentDescription = "Web page",
+                    tint = cs.onSecondary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playback.activeTitle.ifBlank { "Web Page" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = playback.activeStreamUrl,
+                    fontFamily = JetBrainsMono,
+                    fontSize = 11.sp,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = cs.primaryContainer,
+            ) {
+                Text(
+                    text = "WEB PAGE",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Clicking inside the page happens on the TV.",
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant,
+        )
+
+        if (isHttpTarget) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Note: Plain http:// sites cannot load inside an HTTPS hosted receiver — use the local http://.../watch URL on TV or Screen Mirroring.",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = onReload,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("webpage_reload_button"),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Reload", maxLines = 1)
+            }
+            FilledTonalButton(
+                onClick = onStopCast,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = cs.errorContainer,
+                    contentColor = cs.onErrorContainer,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("webpage_stop_button"),
+            ) {
+                Icon(painterResource(R.drawable.ic_stop), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Stop", maxLines = 1)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onScreenMirrorInstead,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("webpage_mirror_instead_button"),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_screen_share),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Screen mirror instead", maxLines = 1)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Protected video (like Netflix) may appear black when mirrored.",
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurfaceVariant.copy(alpha = 0.8f),
+            fontSize = 11.sp,
+        )
     }
 }
 

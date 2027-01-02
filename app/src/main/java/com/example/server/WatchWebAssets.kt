@@ -429,6 +429,60 @@ ${BoardReceiverAssets.BOARD_CSS}
       font-size: 12.5px;
       font-weight: 700;
     }
+    #castYoutubeWrap {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      display: none;
+    }
+    #castYoutubeFrame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+      background: #000;
+    }
+    #castWebFrame {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #fff;
+      display: none;
+    }
+    #castLinkNotice {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 28;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      width: min(90vw, 480px);
+      padding: 20px 24px;
+      border-radius: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      text-align: center;
+      box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55);
+    }
+    #castLinkNotice .notice-title {
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    #castLinkNotice .notice-body {
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
     #standby, #pinGate {
       position: relative;
       z-index: 10;
@@ -692,6 +746,14 @@ ${BoardReceiverAssets.BOARD_CSS}
 ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     <iframe id="castPdfFrame" title="Cast document"></iframe>
     <a id="castPdfOpen" target="_blank" rel="noopener noreferrer">Open PDF in Tab</a>
+    <div id="castYoutubeWrap">
+      <iframe id="castYoutubeFrame" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="YouTube Player"></iframe>
+    </div>
+    <iframe id="castWebFrame" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin" title="Cast web page"></iframe>
+    <div id="castLinkNotice" role="status" aria-live="polite">
+      <div class="notice-title" id="castLinkNoticeTitle"></div>
+      <div class="notice-body" id="castLinkNoticeBody"></div>
+    </div>
 
     <div id="standby">
       <div class="mark">$LOGO_SVG_TAG</div>
@@ -799,6 +861,12 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     const castTextBoard = document.getElementById('castTextBoard');
     const castPdfFrame = document.getElementById('castPdfFrame');
     const castPdfOpen = document.getElementById('castPdfOpen');
+    const castYoutubeWrap = document.getElementById('castYoutubeWrap');
+    const castWebFrame = document.getElementById('castWebFrame');
+    const castLinkNotice = document.getElementById('castLinkNotice');
+    const castLinkNoticeTitle = document.getElementById('castLinkNoticeTitle');
+    const castLinkNoticeBody = document.getElementById('castLinkNoticeBody');
+    const DEFAULT_UNMUTE_TEXT = 'Tap to Enable Stereo Audio';
     const statusBadge = document.getElementById('statusBadge');
     const statusLabel = document.getElementById('statusLabel');
     const metaText = document.getElementById('metaText');
@@ -816,6 +884,14 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
 
     let currentMode = 'IDLE';
     let currentCastKind = 'VIDEO';
+    let ytApiPromise = null;
+    let ytPlayer = null;
+    let ytPlayerReady = false;
+    let ytSessionNonce = 0;
+    let ytAutoplayTimer = null;
+    let ytDesiredVolume = 0.8;
+    let ytDesiredMuted = false;
+    let currentWebPageUrl = '';
     let castLoop = false;
     let castSpeed = 1.0;
     let activeTransport = 'IDLE'; // WEBRTC | MJPEG | SNAPSHOT
@@ -951,9 +1027,54 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       currentCastAudioFallbackTried = false;
     }
 
+    function showLinkNotice(title, body) {
+      if (!castLinkNotice) return;
+      castLinkNoticeTitle.textContent = title || 'Playback Notice';
+      castLinkNoticeBody.textContent = body || '';
+      castLinkNotice.style.display = 'flex';
+    }
+
+    function hideLinkNotice() {
+      if (!castLinkNotice) return;
+      castLinkNotice.style.display = 'none';
+      castLinkNoticeTitle.textContent = '';
+      castLinkNoticeBody.textContent = '';
+    }
+
+    function ensureCleanYoutubeFrame() {
+      const prev = document.getElementById('castYoutubeFrame');
+      if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+      const frame = document.createElement('iframe');
+      frame.id = 'castYoutubeFrame';
+      frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+      frame.setAttribute('allowfullscreen', '');
+      frame.title = 'YouTube Player';
+      castYoutubeWrap.appendChild(frame);
+      return frame;
+    }
+
+    function stopYoutubePlayer() {
+      ytSessionNonce++;
+      if (ytAutoplayTimer) { clearTimeout(ytAutoplayTimer); ytAutoplayTimer = null; }
+      ytPlayerReady = false;
+      if (ytPlayer) {
+        try { if (typeof ytPlayer.stopVideo === 'function') ytPlayer.stopVideo(); } catch (e) {}
+        try { if (typeof ytPlayer.destroy === 'function') ytPlayer.destroy(); } catch (e) {}
+        ytPlayer = null;
+      }
+      castYoutubeWrap.style.display = 'none';
+      const existing = document.getElementById('castYoutubeFrame');
+      if (existing) {
+        try { existing.src = 'about:blank'; } catch (e) {}
+      }
+    }
+
     function hideAllCastMedia(keepImage) {
       destroyHls();
       stopCastVideoAudio();
+      stopYoutubePlayer();
+      hideLinkNotice();
       castHlsRes = '';
       castHlsBitrateKbps = 0;
       if (castFrameWatchTimer) { clearTimeout(castFrameWatchTimer); castFrameWatchTimer = null; }
@@ -973,6 +1094,9 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       castPdfFrame.style.display = 'none';
       castPdfFrame.removeAttribute('src');
       castPdfOpen.style.display = 'none';
+      castWebFrame.style.display = 'none';
+      try { castWebFrame.src = 'about:blank'; } catch (e) { castWebFrame.removeAttribute('src'); }
+      currentWebPageUrl = '';
     }
 
     function showPinGate(errText) {
@@ -1185,7 +1309,16 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         }
       }
       if (currentMode === 'CASTING' && currentCastKind === 'AUDIO' && castAudioPanel.style.display === 'flex') castAudio.play().catch(() => {});
+      if (currentMode === 'CASTING' && currentCastKind === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
+        ytDesiredMuted = false;
+        try {
+          ytPlayer.unMute();
+          ytPlayer.setVolume(Math.round(ytDesiredVolume * 100));
+          ytPlayer.playVideo();
+        } catch (e) {}
+      }
       syncAudioBtnUi();
+      unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
       unmuteOverlay.style.display = 'none';
       if (currentMode === 'LIVE' && (!ws || ws.readyState !== WebSocket.OPEN)) {
         startAudioHttpFallback();
@@ -1200,6 +1333,10 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         castVideo.muted = true;
         castVideoAudio.muted = true;
         castAudio.muted = true;
+        if (currentMode === 'CASTING' && currentCastKind === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
+          ytDesiredMuted = true;
+          try { ytPlayer.mute(); } catch (e) {}
+        }
         syncAudioBtnUi();
       }
     });
@@ -1957,7 +2094,175 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
 
 ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
 
-    function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl) {
+    function loadYoutubeApi() {
+      if (window.YT && typeof window.YT.Player === 'function') {
+        return Promise.resolve(window.YT);
+      }
+      if (ytApiPromise) return ytApiPromise;
+      ytApiPromise = new Promise((resolve, reject) => {
+        const prevReady = window.onYouTubeIframeAPIReady;
+        let done = false;
+        const finish = (err) => {
+          if (done) return;
+          done = true;
+          clearInterval(poll);
+          clearTimeout(timer);
+          if (window.YT && typeof window.YT.Player === 'function') resolve(window.YT);
+          else {
+            ytApiPromise = null;
+            reject(err || new Error('YouTube IFrame API unavailable'));
+          }
+        };
+        window.onYouTubeIframeAPIReady = function () {
+          if (typeof prevReady === 'function') { try { prevReady(); } catch (e) {} }
+          finish();
+        };
+        const poll = setInterval(() => {
+          if (window.YT && typeof window.YT.Player === 'function') finish();
+        }, 80);
+        const timer = setTimeout(() => finish(new Error('YouTube API timed out')), 10000);
+        const s = document.createElement('script');
+        s.src = 'https://www.youtube.com/iframe_api';
+        s.async = true;
+        s.onerror = () => finish(new Error('Failed to load YouTube IFrame API'));
+        document.head.appendChild(s);
+      });
+      return ytApiPromise;
+    }
+
+    function buildYoutubeEmbedSrc(videoId, playlistId, startSeconds) {
+      const params = ['enablejsapi=1', 'rel=0', 'playsinline=1', 'autoplay=1'];
+      if (playlistId) params.push('list=' + encodeURIComponent(playlistId));
+      if (startSeconds > 0) params.push('start=' + Math.floor(startSeconds));
+      if (location.origin && location.origin !== 'null' && /^https?:\/\//i.test(location.origin)) {
+        params.push('origin=' + encodeURIComponent(location.origin));
+      }
+      const pathId = videoId ? encodeURIComponent(videoId) : 'videoseries';
+      return 'https://www.youtube.com/embed/' + pathId + '?' + params.join('&');
+    }
+
+    function mapYoutubeError(code) {
+      if (code === 101 || code === 150) {
+        return 'This YouTube video cannot play inside an embedded player (restricted by the video owner).';
+      }
+      if (code === 153) {
+        return 'YouTube rejected embedded playback for this video (error 153).';
+      }
+      if (code === 100) {
+        return 'This YouTube video was removed or marked private.';
+      }
+      if (code === 2) {
+        return 'Invalid YouTube video or playlist link.';
+      }
+      return 'YouTube player reported an error (code ' + code + ').';
+    }
+
+    function startYoutubeCast(videoId, playlistId, startSeconds) {
+      hideAllCastMedia(false);
+      unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
+      unmuteOverlay.style.display = 'none';
+      if (!videoId && !playlistId) {
+        const msg = 'Could not read the YouTube video or playlist ID from that link.';
+        showLinkNotice('YouTube Playback Unavailable', msg + ' Use Screen Mirroring on your phone instead.');
+        sendWsJson({ type: 'yt_error', code: 2, message: msg });
+        return;
+      }
+      const nonce = ++ytSessionNonce;
+      const frame = ensureCleanYoutubeFrame();
+      frame.src = buildYoutubeEmbedSrc(videoId, playlistId, startSeconds);
+      castYoutubeWrap.style.display = 'block';
+
+      loadYoutubeApi().then((YT) => {
+        if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+        ytPlayerReady = false;
+        ytPlayer = new YT.Player('castYoutubeFrame', {
+          events: {
+            onReady: (ev) => {
+              if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+              ytPlayerReady = true;
+              try {
+                ev.target.setVolume(Math.round(ytDesiredVolume * 100));
+                if (ytDesiredMuted) ev.target.mute();
+                else ev.target.unMute();
+                ev.target.playVideo();
+              } catch (e) {}
+              ytAutoplayTimer = setTimeout(() => {
+                if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+                try {
+                  const st = ev.target.getPlayerState ? ev.target.getPlayerState() : -1;
+                  if (st === -1 || st === 2 || st === 5) {
+                    ev.target.mute();
+                    ytDesiredMuted = true;
+                    ev.target.playVideo();
+                    unmuteOverlay.textContent = 'Click to enable sound';
+                    unmuteOverlay.style.display = 'flex';
+                  } else if (ev.target.isMuted && ev.target.isMuted()) {
+                    unmuteOverlay.textContent = 'Click to enable sound';
+                    unmuteOverlay.style.display = 'flex';
+                  }
+                } catch (e) {}
+              }, 850);
+            },
+            onStateChange: (ev) => {
+              if (nonce !== ytSessionNonce || currentMode !== 'CASTING' || currentCastKind !== 'YOUTUBE') return;
+              try {
+                const dur = Number(ev.target.getDuration ? ev.target.getDuration() : 0);
+                const pos = Number(ev.target.getCurrentTime ? ev.target.getCurrentTime() : 0);
+                if (ev.data === 1) {
+                  if (ev.target.isMuted && ev.target.isMuted()) {
+                    unmuteOverlay.textContent = 'Click to enable sound';
+                    unmuteOverlay.style.display = 'flex';
+                  } else {
+                    unmuteOverlay.style.display = 'none';
+                  }
+                }
+                if (dur > 0) {
+                  sendWsJson({
+                    type: 'progress',
+                    position: Math.floor(pos),
+                    duration: Math.floor(dur),
+                    paused: ev.data !== 1
+                  });
+                }
+              } catch (e) {}
+            },
+            onError: (ev) => {
+              if (nonce !== ytSessionNonce) return;
+              const code = Number(ev && ev.data != null ? ev.data : 0);
+              const plain = mapYoutubeError(code);
+              showLinkNotice('YouTube Playback Unavailable', plain + ' Use Screen Mirroring on your phone instead.');
+              sendWsJson({ type: 'yt_error', code: code, message: plain });
+            }
+          }
+        });
+      }).catch(() => {
+        if (nonce !== ytSessionNonce) return;
+        const plain = 'Could not load YouTube Player API. Try Screen Mirroring on your phone instead.';
+        sendWsJson({ type: 'yt_error', code: 0, message: plain });
+      });
+    }
+
+    function startWebPageCast(url) {
+      hideAllCastMedia(false);
+      unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
+      unmuteOverlay.style.display = 'none';
+      if (!url || !/^https?:\/\//i.test(url)) {
+        showLinkNotice('Unsupported Link', 'Only http:// and https:// pages can be shown here.');
+        return;
+      }
+      currentWebPageUrl = url;
+      if (location.protocol === 'https:' && /^http:\/\//i.test(url)) {
+        showLinkNotice(
+          'HTTP Page Blocked on HTTPS Receiver',
+          'This page uses http:// and cannot load inside an https:// receiver. Open your phone\u2019s http://.../watch link on the TV or use Screen Mirroring instead.'
+        );
+        return;
+      }
+      castWebFrame.src = url;
+      castWebFrame.style.display = 'block';
+    }
+
+    function startCastMedia(kind, url, directUrl, isHls, title, boardTitle, boardBody, boardConfig, audioUrl, directAudioUrl, ytVideoId, ytPlaylistId, ytStartSec) {
       const safeKind = (kind || 'VIDEO').toUpperCase();
       currentCastKind = safeKind;
       showBanner('');
@@ -1968,6 +2273,17 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         currentCastUrl = '';
         return;
       }
+      if (safeKind === 'YOUTUBE') {
+        currentCastUrl = url || '';
+        startYoutubeCast(ytVideoId || '', ytPlaylistId || '', Number(ytStartSec || 0));
+        return;
+      }
+      if (safeKind === 'WEBPAGE') {
+        currentCastUrl = url || '';
+        startWebPageCast(url || '');
+        return;
+      }
+      unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
       const authUrl = appendAuthToken(url || '');
       currentCastUrl = authUrl;
       if (safeKind === 'IMAGE') {
@@ -2138,6 +2454,7 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
           titleToast.style.display = 'none';
           const wantMjpeg = transportPreference === 'MJPEG_LEGACY' || (!window.RTCPeerConnection && transportPreference !== 'WEBRTC_ONLY');
           switchTransport(wantMjpeg ? 'MJPEG' : 'WEBRTC');
+          unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
           if (!audioEnabled) unmuteOverlay.style.display = 'block';
           showHudTemporarily();
         } else if (transportPreference === 'MJPEG_LEGACY' && activeTransport !== 'MJPEG') {
@@ -2161,15 +2478,33 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
         const directTarget = d.castDirectUrl || '';
         const audioTarget = d.castAudioUrl || '';
         const directAudioTarget = d.castDirectAudioUrl || '';
-        const normalizedTarget = appendAuthToken(target);
+        const normalizedTarget = (castKind === 'YOUTUBE' || castKind === 'WEBPAGE') ? target : appendAuthToken(target);
         const normalizedAudio = appendAuthToken(audioTarget);
         const bCfg = d.castBoardConfig || null;
         const nextKey = castKind === 'TEXT'
           ? ('TEXT|' + (d.castBoardTitle || '') + '|' + (d.castBoardBody || '') + '|' + (bCfg ? JSON.stringify(bCfg) : ''))
+          : castKind === 'YOUTUBE'
+          ? ('YOUTUBE|' + (d.youtubeVideoId || '') + '|' + (d.youtubePlaylistId || '') + '|' + (d.youtubeStartSec || 0) + '|' + target)
+          : castKind === 'WEBPAGE'
+          ? ('WEBPAGE|' + target + '|' + (d.castWebReloadNonce || 0))
           : (castKind + '|' + normalizedTarget + '|' + directTarget + '|' + normalizedAudio + '|' + directAudioTarget);
         if (currentCastKey !== nextKey) {
           currentCastKey = nextKey;
-          startCastMedia(castKind, target, directTarget, !!d.castIsHls, d.castTitle || '', d.castBoardTitle || '', d.castBoardBody || '', bCfg, audioTarget, directAudioTarget);
+          startCastMedia(
+            castKind,
+            target,
+            directTarget,
+            !!d.castIsHls,
+            d.castTitle || '',
+            d.castBoardTitle || '',
+            d.castBoardBody || '',
+            bCfg,
+            audioTarget,
+            directAudioTarget,
+            d.youtubeVideoId || '',
+            d.youtubePlaylistId || '',
+            d.youtubeStartSec || 0
+          );
         }
         if (d.castTitle && castKind !== 'TEXT') {
           titleToast.textContent = d.castTitle;
@@ -2195,6 +2530,7 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
           screenFeed.removeAttribute('src');
           hideAllCastMedia(false);
           if (!pinLocked) standby.style.display = 'flex';
+          unmuteOverlay.textContent = DEFAULT_UNMUTE_TEXT;
           unmuteOverlay.style.display = 'none';
           titleToast.style.display = 'none';
           showHudTemporarily();
@@ -2207,6 +2543,40 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
 
     async function handleMessage(msg) {
       if (msg.type === 'command') {
+        if (currentCastKind === 'WEBPAGE') {
+          if (msg.action === 'reload' && currentWebPageUrl) {
+            if (!(location.protocol === 'https:' && /^http:\/\//i.test(currentWebPageUrl))) {
+              castWebFrame.src = currentWebPageUrl;
+            }
+          }
+          return;
+        }
+        if (currentCastKind === 'YOUTUBE') {
+          if (msg.action === 'volume' && typeof msg.volume === 'number') {
+            ytDesiredVolume = Math.max(0, Math.min(1, msg.volume));
+          } else if (msg.action === 'mute') {
+            ytDesiredMuted = !!msg.muted;
+          }
+          if (ytPlayer && ytPlayerReady) {
+            try {
+              if (msg.action === 'play') ytPlayer.playVideo();
+              else if (msg.action === 'pause') ytPlayer.pauseVideo();
+              else if (msg.action === 'stop') ytPlayer.stopVideo();
+              else if (msg.action === 'seek' && typeof msg.position === 'number') ytPlayer.seekTo(Math.max(0, msg.position), true);
+              else if (msg.action === 'volume' && typeof msg.volume === 'number') {
+                ytPlayer.setVolume(Math.round(ytDesiredVolume * 100));
+                if (ytDesiredVolume > 0 && !ytDesiredMuted && ytPlayer.isMuted && ytPlayer.isMuted()) {
+                  ytPlayer.unMute();
+                  unmuteOverlay.style.display = 'none';
+                }
+              } else if (msg.action === 'mute') {
+                if (ytDesiredMuted) ytPlayer.mute();
+                else { ytPlayer.unMute(); unmuteOverlay.style.display = 'none'; }
+              }
+            } catch (e) {}
+          }
+          return;
+        }
         const el = getActiveMediaEl();
         if (msg.action === 'play') {
           el.play().catch(() => {});
@@ -2375,6 +2745,20 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
               paused: el.paused
             });
           }
+        } else if (currentMode === 'CASTING' && currentCastKind === 'YOUTUBE' && ytPlayer && ytPlayerReady) {
+          try {
+            const dur = Number(ytPlayer.getDuration ? ytPlayer.getDuration() : 0);
+            const pos = Number(ytPlayer.getCurrentTime ? ytPlayer.getCurrentTime() : 0);
+            const st = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
+            if (dur > 0) {
+              sendWsJson({
+                type: 'progress',
+                position: Math.floor(pos),
+                duration: Math.floor(dur),
+                paused: st !== 1
+              });
+            }
+          } catch (e) {}
         }
       }, 3000);
     }
