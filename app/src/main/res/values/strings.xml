@@ -5,6 +5,10 @@
     <string name="notification_mirror_title">LanCast is live</string>
     <string name="notification_mirror_text">Sharing screen and audio on local Wi-Fi</string>
     <string name="notification_action_stop">Stop</string>
+    <string name="notification_action_pause_privacy">Privacy Pause</string>
+    <string name="notification_action_resume_privacy">Resume</string>
+    <string name="notification_mirror_paused_text">Paused for privacy — TV shows a blank screen</string>
+    <string name="qs_tile_mirror_label">LanCast Mirror</string>
     <string name="shared_slides_title">Shared Slides &amp; Remote</string>
     <string name="shared_slides_subtitle">Share any Google Slides or PowerPoint deck as &quot;Anyone with the link&quot;, paste it below, and control it from your phone.</string>
     <string name="shared_slides_load_button">Load &amp; Control Slides</string>

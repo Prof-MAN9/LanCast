@@ -583,17 +583,13 @@ class VideoExtractor(appContext: Context? = null) {
             ProxyHeaderStore.register(sanitized)
         } else null
 
-        val encoded = URLEncoder.encode(targetUrl, "UTF-8")
-        val refPart = if (!effRef.isNullOrBlank()) {
-            "&ref=${URLEncoder.encode(effRef, "UTF-8")}"
-        } else ""
-        val uaPart = if (!effUa.isNullOrBlank()) {
-            "&ua=${URLEncoder.encode(effUa, "UTF-8")}"
-        } else ""
-        val hidPart = if (!hid.isNullOrBlank()) {
-            "&hid=${URLEncoder.encode(hid, "UTF-8")}"
-        } else ""
-        return "$localBaseUrl/api/proxy?url=$encoded$refPart$uaPart$hidPart"
+        return com.example.server.ProxyAuthAndUrlGuard.shared.buildSignedProxyUrl(
+            basePrefix = localBaseUrl,
+            targetUrl = targetUrl,
+            referer = effRef,
+            userAgent = effUa,
+            headerId = hid,
+        )
     }
 
     fun normalizeInputUrl(rawInput: String): String {

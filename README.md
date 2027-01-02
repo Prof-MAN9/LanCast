@@ -12,14 +12,14 @@
 <p>No cloud accounts, no trackers, no Google Play Services. Stop sharing and the local server shuts right down.</p>
 
 <p>
-<a href="releases/"><img src="https://img.shields.io/badge/version-v13.0--beta-01E1A4?style=flat-square&labelColor=043730" alt="Version v13.0-beta"></a>
+<a href="https://github.com/Prof-MAN9/LanCast/releases/latest"><img src="https://img.shields.io/badge/version-v14.0-01E1A4?style=flat-square&labelColor=043730" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024–37)-043730?style=flat-square" alt="Android 7.0+">
 <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-019D75?style=flat-square&labelColor=043730" alt="Kotlin & Jetpack Compose">
 <a href="LICENSE"><img src="https://img.shields.io/badge/GPL--3.0-only-01E1A4?style=flat-square&labelColor=043730" alt="GPL-3.0-only"></a>
 <a href="fdroid/README.md"><img src="https://img.shields.io/badge/F--Droid-ready%20metadata-043730?style=flat-square" alt="F-Droid metadata"></a>
 </p>
 
-<h3><a href="releases/">⬇ Download APK</a> &nbsp;·&nbsp; <a href="#build-it-yourself">🛠 Build from source</a></h3>
+<h3><a href="https://github.com/Prof-MAN9/LanCast/releases/latest">⬇ Download APK</a> &nbsp;·&nbsp; <a href="#build-it-yourself">🛠 Build from source</a></h3>
 
 <p>📡 Open <code>http://&lt;your-phone-ip&gt;:8080/watch</code> on any browser — or pair in seconds with a 6-digit code.</p>
 
@@ -38,16 +38,18 @@ Share your Android screen and audio with any laptop, tablet, or TV that has a br
 
 - **Three transport modes:** `MJPEG (Default)` for maximum compatibility, `WebRTC + Fallback` for ultra-low latency with automatic fallback, and `WebRTC Only` for peer-to-peer tuning.
 - **Built-in resilience:** Live viewer tracking, configurable resolution &amp; FPS, Fit / Crop / Fill scaling, Picture-in-Picture, snapshots, and wake lock support.
-- **Simple 6-digit pairing:** Join over WebSocket using a short 6-digit numeric code (plus optional access PIN protection for shared networks).
+- **Simple 6-digit pairing:** Join over local Wi-Fi or optional cross-network PeerJS + STUN/TURN cloud pairing using a persistent 6-digit code with device approval and access PIN protection.
 
 ### 🎬 Cast links, webpages, and local files
 
 Paste a direct video URL, a webpage, or a YouTube/social link — or pick videos, photos, and audio straight from your phone. LanCast resolves playable streams locally and pushes them to your browser receiver or compatible DLNA TV.
 
 
-- **Embedded `yt-dlp` engine:** Extracts direct stream URLs right on the device — with an automatic weekly update check (toggleable in **Settings → About LanCast**, plus a manual **Update yt-dlp Now** button).
+- **Smart link casting:** YouTube links open in YouTube's official embedded player without running `yt-dlp`; direct video/audio/image streams play directly; frameable web pages open in an iframe; and blocked pages explain clearly with a one-tap Screen Mirroring option.
+- **Optional web video extraction:** Keep **Find video on this page** handy using the embedded `yt-dlp` engine — with an automatic weekly update check (toggleable in **Settings → About LanCast**, plus a manual **Update yt-dlp Now** button).
 - **Verified playback before casting:** Probes top candidate formats with a lightweight HTTP `Range` request (`bytes=0-15` / HLS check) and keeps cascading if an upstream URL rejects playback.
-- **Hardened HTTP/1.1 relay proxy:** Routes streams through `/api/proxy` with per-candidate `Referer` / `User-Agent` headers, automatic retry on expired or rate-limited responses, and clear mixed-content guidance if a hosted HTTPS receiver tries to reach your LAN.
+- **Hardened HTTP/1.1 relay proxy:** Routes signed stream URLs through `/api/proxy` with per-candidate `Referer` / `User-Agent` headers, automatic retry on expired or rate-limited responses, and clear mixed-content guidance if a hosted HTTPS receiver tries to reach your LAN.
+- **Shared presentation links &amp; local PDFs:** Paste any publicly shared ("Anyone with the link") Google Slides, PowerPoint/OneDrive, or PDF link — or pick a local PDF — with zero account sign-in required.
 - **DLNA / UPnP discovery:** Finds smart TVs and media renderers on your subnet over SSDP and controls playback with SOAP `AVTransport`.
 
 ### ⏱️ Board Studio
@@ -68,7 +70,7 @@ Turn any TV, monitor, or browser tab into a crisp 60 fps message board, presenta
 <td width="50%" valign="top"><b>🩺 Actionable diagnostic logs</b><br>Capture exact extraction attempts, HTTP probe codes, proxy status lines, and receiver playback errors right inside the app — copy or export in one tap when troubleshooting tricky streams or routers.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>🔐 Controls &amp; privacy first</b><br>Optional access PIN, active viewer list, wake lock, foreground notification stop button, and a distraction-free auto-hiding UI while casting.</td>
+<td width="50%" valign="top"><b>🔐 Controls &amp; privacy first</b><br>Random 6-digit access PIN enabled by default (toggleable in Settings), active viewer list, wake lock, foreground notification stop button, and a distraction-free auto-hiding UI while casting.</td>
 <td width="50%" valign="top"><b>📦 Lean &amp; FOSS-friendly</b><br>No Google Play Services, no Firebase, no ads, no analytics, and Play dependency metadata stripped from both APKs and bundles. Restricted strictly to AndroidX + Maven Central.</td>
 </tr>
 </table>
@@ -96,17 +98,17 @@ LanCast runs an embedded HTTP + WebSocket server (`LanStreamServer`, default por
 
 ## Install
 
-1. Download the APK matching your device from [`releases/`](releases/) (split builds are available for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal`).
+1. Download the APK matching your device from [**GitHub Releases**](https://github.com/Prof-MAN9/LanCast/releases/latest) (split builds are available for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal`).
    - **Most modern phones &amp; tablets:** `arm64-v8a` (~25 MB)
    - **Older 32-bit ARM phones / TV boxes:** `armeabi-v7a` (~22 MB)
    - **x86_64 emulators / Chromebooks:** `x86_64` (~25 MB)
 2. Verify the checksum if you like:
    ```bash
-   cd releases && sha256sum -c SHA256SUMS.txt
+   sha256sum -c SHA256SUMS.txt
    ```
 3. Install the APK on Android 7.0+ (API 24+). Connect your phone and receiver device to the same Wi-Fi network, tap **Start**, and open the address shown on screen.
 
-> **Note:** Prebuilt APKs in `releases/` are currently debug-signed with a consistent certificate for sideload upgrades and are only refreshed on request via the manual GitHub Actions workflow. See [`fdroid/README.md`](fdroid/README.md) for F-Droid metadata and submission notes.
+> **Note:** Prebuilt APKs are published as GitHub Release assets via the manual GitHub Actions workflow instead of being committed to git. See [`fdroid/README.md`](fdroid/README.md) for F-Droid metadata and submission notes.
 
 ## Permissions &amp; Privacy
 
@@ -125,6 +127,8 @@ LanCast has **no backend server, no account system, and no analytics**. External
 **External connections (only when triggered by you):**
 
 - **URL casting:** Fetches the link you paste (and upstream media segments) directly from your phone.
+- **Shared presentation links:** Fetches publicly shared Google Slides, PowerPoint/OneDrive, or PDF links directly from your phone with no account sign-in.
+- **Cross-network WebRTC pairing (optional):** Uses PeerJS signaling (`wss://0.peerjs.com`), Google STUN, and Metered STUN/TURN relays when enabled.
 - **Weekly `yt-dlp` updater:** Checks upstream releases on startup once every 7 days — can be turned off anytime in **Settings → About LanCast**.
 - **Optional hosted receiver (`netlify-receiver/index.html`):** Loads `hls.js` from `cdn.jsdelivr.net` only if a browser lacks native HLS support.
 
@@ -135,13 +139,14 @@ app/src/main/java/com/example/
 ├── castor/       # YtDlpExtractor, VideoExtractor, DlnaDiscoveryManager (SSDP/SOAP)
 ├── data/         # DataStore preferences (settings, pairing, presets, updater state)
 ├── model/        # Board Studio JSON codec, stream candidates, telemetry models
-├── server/       # Embedded HTTP/WS server, proxy, local media store, receiver HTML
+├── server/       # Embedded HTTP/WS server, proxy, auth, local media store, receiver HTML
 ├── service/      # ScreenCaptureService (MediaProjection foreground service)
+├── slides/       # Shared presentation link loader, local PDF renderer, slide models
 ├── ui/           # Jetpack Compose Material 3 screens, themes, and Board Studio editor
-├── util/         # DiagnosticLogger, LAN IP discovery, 6-digit sync code helper
-├── viewmodel/    # LanCastViewModel (state orchestration & failover logic)
-└── webrtc/       # WebRtcHostEngine (optional peer-to-peer transport)
-netlify-receiver/ # Standalone single-file WebSocket receiver page
+├── util/         # DiagnosticLogger, LAN IP discovery, shared link helpers
+├── viewmodel/    # LanCastViewModel, CloudSlidesViewModel (state orchestration)
+└── webrtc/       # WebRtcHostEngine, PeerJS signaling, TURN credentials
+netlify-receiver/ # Standalone single-file hosted receiver page
 fastlane/         # F-Droid / Fastlane store metadata & changelogs
 fdroid/           # F-Droid recipe and submission checklist
 scripts/          # Manual split-APK release build script
@@ -165,7 +170,7 @@ cd LanCast
 ./gradlew :app:assembleDebug -PenableAbiSplits=true -PminifyDebug=true
 ```
 
-To use the helper release script (writes split APKs + `SHA256SUMS.txt` into `releases/`):
+To use the helper release script locally (writes split APKs + `SHA256SUMS.txt` into `releases/` for uploading to a GitHub Release):
 
 ```bash
 bash scripts/build_releases.sh

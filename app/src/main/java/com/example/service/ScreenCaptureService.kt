@@ -79,6 +79,8 @@ class ScreenCaptureService : Service() {
     companion object {
         const val ACTION_START = "com.example.action.START_MIRROR"
         const val ACTION_STOP = "com.example.action.STOP_MIRROR"
+        const val ACTION_TOGGLE_PRIVACY_PAUSE = "com.example.action.TOGGLE_PRIVACY_PAUSE"
+        const val EXTRA_SET_PRIVACY_PAUSED = "extra_set_privacy_paused"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
 
@@ -93,6 +95,36 @@ class ScreenCaptureService : Service() {
 
         @Volatile
         var multiDeviceOptimizerEnabled: Boolean = true
+
+        @Volatile
+        var privacyPaused: Boolean = false
+            private set
+
+        private val _privacyPausedFlow = MutableStateFlow(false)
+        val privacyPausedFlow: StateFlow<Boolean> = _privacyPausedFlow.asStateFlow()
+
+        @Volatile
+        private var cachedBlankJpeg: ByteArray? = null
+
+        fun setPrivacyPaused(paused: Boolean) {
+            privacyPaused = paused
+            _privacyPausedFlow.value = paused
+            val srv = sharedServer
+            srv?.setPrivacyPaused(paused)
+            if (paused) {
+                cachedBlankJpeg?.let { srv?.broadcastMjpegFrame(it) }
+            }
+            srv?.logEvent(
+                if (paused) "INFO" else "OK",
+                "PRIVACY",
+                if (paused) "Privacy pause ON — video blanked and audio muted" else "Privacy pause OFF — resumed live mirror",
+            )
+        }
+
+        fun buildTogglePrivacyPauseIntent(context: Context): Intent =
+            Intent(context, ScreenCaptureService::class.java).apply {
+                action = ACTION_TOGGLE_PRIVACY_PAUSE
+            }
 
         private val _config = MutableStateFlow(MirrorConfig())
         val configFlow: StateFlow<MirrorConfig> = _config.asStateFlow()
@@ -182,6 +214,7 @@ class ScreenCaptureService : Service() {
     private val bitmapLock = Any()
     private var reusableFullBitmap: Bitmap? = null
     private var reusableCropBitmap: Bitmap? = null
+    private var reusableBlankBitmap: Bitmap? = null
     private val jpegBuffer = ByteArrayOutputStream(96 * 1024)
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -231,6 +264,16 @@ class ScreenCaptureService : Service() {
                 stopCaptureInternal()
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_PRIVACY_PAUSE -> {
+                val target = if (intent.hasExtra(EXTRA_SET_PRIVACY_PAUSED)) {
+                    intent.getBooleanExtra(EXTRA_SET_PRIVACY_PAUSED, !privacyPaused)
+                } else {
+                    !privacyPaused
+                }
+                setPrivacyPaused(target)
+                updateNotification()
+                return START_STICKY
             }
             ACTION_START -> {
                 promoteToForeground()
@@ -503,54 +546,77 @@ class ScreenCaptureService : Service() {
 
             var frameBytes = 0L
             synchronized(bitmapLock) {
-                var fullBitmap = reusableFullBitmap
-                if (fullBitmap == null || fullBitmap.isRecycled || fullBitmap.width != paddedWidth || fullBitmap.height != image.height) {
-                    fullBitmap?.recycle()
-                    fullBitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-                    reusableFullBitmap = fullBitmap
-                }
-                fullBitmap.copyPixelsFromBuffer(buffer)
-
-                val outputBitmap: Bitmap = if (paddedWidth != image.width) {
-                    var crop = reusableCropBitmap
-                    if (crop == null || crop.isRecycled || crop.width != image.width || crop.height != image.height) {
-                        crop?.recycle()
-                        crop = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
-                        reusableCropBitmap = crop
+                if (privacyPaused) {
+                    var blank = reusableBlankBitmap
+                    if (blank == null || blank.isRecycled || blank.width != image.width || blank.height != image.height) {
+                        blank?.recycle()
+                        blank = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+                        blank.eraseColor(android.graphics.Color.rgb(14, 17, 23))
+                        reusableBlankBitmap = blank
+                        jpegBuffer.reset()
+                        blank.compress(Bitmap.CompressFormat.JPEG, 60, jpegBuffer)
+                        cachedBlankJpeg = jpegBuffer.toByteArray()
                     }
-                    val canvas = android.graphics.Canvas(crop)
-                    canvas.drawBitmap(fullBitmap, 0f, 0f, null)
-                    crop
+                    if (needWebRtc && srv != null) {
+                        srv.webRtcEngine.pushBitmapFrame(blank, nowNs)
+                    }
+                    if (needMjpeg && srv != null) {
+                        val blankBytes = cachedBlankJpeg ?: ByteArray(0)
+                        if (blankBytes.isNotEmpty()) {
+                            srv.broadcastMjpegFrame(blankBytes)
+                            frameBytes += blankBytes.size.toLong()
+                        }
+                    }
                 } else {
-                    fullBitmap
-                }
+                    var fullBitmap = reusableFullBitmap
+                    if (fullBitmap == null || fullBitmap.isRecycled || fullBitmap.width != paddedWidth || fullBitmap.height != image.height) {
+                        fullBitmap?.recycle()
+                        fullBitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+                        reusableFullBitmap = fullBitmap
+                    }
+                    fullBitmap.copyPixelsFromBuffer(buffer)
 
-                val encodeStartNs = if (com.example.util.DiagnosticLogger.isEnabled) System.nanoTime() else 0L
+                    val outputBitmap: Bitmap = if (paddedWidth != image.width) {
+                        var crop = reusableCropBitmap
+                        if (crop == null || crop.isRecycled || crop.width != image.width || crop.height != image.height) {
+                            crop?.recycle()
+                            crop = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+                            reusableCropBitmap = crop
+                        }
+                        val canvas = android.graphics.Canvas(crop)
+                        canvas.drawBitmap(fullBitmap, 0f, 0f, null)
+                        crop
+                    } else {
+                        fullBitmap
+                    }
 
-                // 1) Shared hardware WebRTC track fan-out (ONLY when a WebRTC viewer is active)
-                if (needWebRtc && srv != null) {
-                    srv.webRtcEngine.pushBitmapFrame(outputBitmap, nowNs)
-                    frameBytes += ((cfg.bitrateMbps * 1_000_000f) / 8f / targetFps).toLong()
-                }
+                    val encodeStartNs = if (com.example.util.DiagnosticLogger.isEnabled) System.nanoTime() else 0L
 
-                // 2) Single JPEG encode fan-out (MJPEG default + legacy TV fallback)
-                if (needMjpeg && srv != null) {
-                    val quality = cfg.adaptiveJpegQuality(viewerCount, multiDeviceOptimizerEnabled)
-                    jpegBuffer.reset()
-                    outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, jpegBuffer)
-                    val jpegBytes = jpegBuffer.toByteArray()
-                    srv.broadcastMjpegFrame(jpegBytes)
-                    frameBytes += jpegBytes.size.toLong()
-                }
+                    // 1) Shared hardware WebRTC track fan-out (ONLY when a WebRTC viewer is active)
+                    if (needWebRtc && srv != null) {
+                        srv.webRtcEngine.pushBitmapFrame(outputBitmap, nowNs)
+                        frameBytes += ((cfg.bitrateMbps * 1_000_000f) / 8f / targetFps).toLong()
+                    }
 
-                if (encodeStartNs > 0L) {
-                    val encMs = (System.nanoTime() - encodeStartNs) / 1_000_000L
-                    if (encMs >= 45L) {
-                        com.example.util.DiagnosticLogger.logApp(
-                            "PERF",
-                            "CAPTURE",
-                            "Slow frame encode: ${encMs}ms (${image.width}x${image.height}, ${frameBytes / 1024}KB, viewers=$viewerCount, mjpeg=$needMjpeg, rtc=$needWebRtc)",
-                        )
+                    // 2) Single JPEG encode fan-out (MJPEG default + legacy TV fallback)
+                    if (needMjpeg && srv != null) {
+                        val quality = cfg.adaptiveJpegQuality(viewerCount, multiDeviceOptimizerEnabled)
+                        jpegBuffer.reset()
+                        outputBitmap.compress(Bitmap.CompressFormat.JPEG, quality, jpegBuffer)
+                        val jpegBytes = jpegBuffer.toByteArray()
+                        srv.broadcastMjpegFrame(jpegBytes)
+                        frameBytes += jpegBytes.size.toLong()
+                    }
+
+                    if (encodeStartNs > 0L) {
+                        val encMs = (System.nanoTime() - encodeStartNs) / 1_000_000L
+                        if (encMs >= 45L) {
+                            com.example.util.DiagnosticLogger.logApp(
+                                "PERF",
+                                "CAPTURE",
+                                "Slow frame encode: ${encMs}ms (${image.width}x${image.height}, ${frameBytes / 1024}KB, viewers=$viewerCount, mjpeg=$needMjpeg, rtc=$needWebRtc)",
+                            )
+                        }
                     }
                 }
             }
@@ -641,7 +707,7 @@ class ScreenCaptureService : Service() {
         val activePresetRef = java.util.concurrent.atomic.AtomicReference(_config.value.audioQuality)
 
         sharedServer?.webRtcEngine?.onSystemAudioSamples = { samples, _, ch ->
-            if (sessionRunning.get() && isCapturing.get()) {
+            if (sessionRunning.get() && isCapturing.get() && !privacyPaused) {
                 sysAudioActive = true
                 sysRing.write(samples, samples.size, ch)
             }
@@ -847,8 +913,27 @@ class ScreenCaptureService : Service() {
                         nextTickNs = System.nanoTime()
                     }
 
-                    val mGain = if (cfg.micMuted || !cfg.micEnabled) 0f else cfg.micGain
-                    val sGain = if (cfg.systemMuted || !cfg.systemAudioEnabled) 0f else cfg.systemGain
+                    val mGain = if (privacyPaused || cfg.micMuted || !cfg.micEnabled) 0f else cfg.micGain
+                    val sGain = if (privacyPaused || cfg.systemMuted || !cfg.systemAudioEnabled) 0f else cfg.systemGain
+                    if (privacyPaused) {
+                        sysRing.clear()
+                        micRing.clear()
+                        val srv = sharedServer
+                        if (srv?.hasAudioListeners() == true) {
+                            val byteLen = chunkFrames * channels * 2
+                            srv.broadcastAudioPcm(
+                                pcmBytes = ByteArray(byteLen),
+                                rateCode = activePreset.rateCode,
+                                channels = channels.toByte(),
+                            )
+                        }
+                        _captureTelemetry.value = _captureTelemetry.value.copy(
+                            audioPeakMic = 0f,
+                            audioPeakSystem = 0f,
+                            audioSourceLabel = "Privacy Pause",
+                        )
+                        continue
+                    }
                     val (sysRead, sysCh) = sysRing.read(sysTmp, chunkFrames * sysRing.channels.get().coerceIn(1, 2))
                     val (micRead, micCh) = micRing.read(micTmp, chunkFrames * micRing.channels.get().coerceIn(1, 2))
 
@@ -1070,6 +1155,11 @@ class ScreenCaptureService : Service() {
             } catch (_: Exception) {
             }
             reusableCropBitmap = null
+            try {
+                reusableBlankBitmap?.recycle()
+            } catch (_: Exception) {
+            }
+            reusableBlankBitmap = null
         }
     }
 
@@ -1149,6 +1239,13 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun updateNotification() {
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(NOTIFICATION_ID, buildNotification())
+        }
+    }
+
     private fun buildNotification(): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -1159,18 +1256,36 @@ class ScreenCaptureService : Service() {
             openIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val privacyPending = PendingIntent.getService(
+            this,
+            2,
+            buildTogglePrivacyPauseIntent(this),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val stopPending = PendingIntent.getService(
             this,
             1,
             buildStopIntent(this),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val paused = privacyPaused
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_cast)
             .setContentTitle(getString(R.string.notification_mirror_title))
-            .setContentText(getString(R.string.notification_mirror_text))
+            .setContentText(
+                getString(
+                    if (paused) R.string.notification_mirror_paused_text else R.string.notification_mirror_text,
+                ),
+            )
             .setContentIntent(openPending)
             .setOngoing(true)
+            .addAction(
+                R.drawable.ic_pause,
+                getString(
+                    if (paused) R.string.notification_action_resume_privacy else R.string.notification_action_pause_privacy,
+                ),
+                privacyPending,
+            )
             .addAction(
                 R.drawable.ic_stop,
                 getString(R.string.notification_action_stop),

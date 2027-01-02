@@ -245,6 +245,7 @@ class YtDlpExtractor(private val appContext: Context) {
             var lastErrorMsg = ""
             var bestTitle = browserContext?.capturedTitle?.takeIf { it.isNotBlank() } ?: "Cast Video"
             var bestThumbnail: String? = browserContext?.capturedThumbnail?.takeIf { it.startsWith("http", true) }
+            val collectedSubtitles = mutableListOf<com.example.model.SubtitleTrack>()
             val collected = mutableListOf<RawFmt>()
             val verifiedPlayable = mutableListOf<RawFmt>()
             val probedKeys = mutableSetOf<String>()
@@ -270,6 +271,9 @@ class YtDlpExtractor(private val appContext: Context) {
                 }
                 if (attemptResult.title.isNotBlank()) bestTitle = attemptResult.title
                 if (bestThumbnail == null && attemptResult.thumbnail != null) bestThumbnail = attemptResult.thumbnail
+                if (collectedSubtitles.isEmpty() && attemptResult.subtitles.isNotEmpty()) {
+                    collectedSubtitles.addAll(attemptResult.subtitles)
+                }
                 attemptResult.formats.forEach { sourceByUrl[it.url] = plan.sourceLabel }
 
                 val ytUrlsThisPass = attemptResult.formats.mapTo(hashSetOf()) { it.url }
@@ -418,6 +422,7 @@ class YtDlpExtractor(private val appContext: Context) {
                     thumbnailUrl = bestThumbnail,
                     candidates = candidates,
                     extractionSource = winningSource,
+                    subtitles = collectedSubtitles,
                 ),
             )
         } finally {
@@ -604,6 +609,7 @@ class YtDlpExtractor(private val appContext: Context) {
         val title: String = "",
         val thumbnail: String? = null,
         val formats: List<RawFmt> = emptyList(),
+        val subtitles: List<com.example.model.SubtitleTrack> = emptyList(),
         val errorSummary: String? = null,
     )
 
@@ -684,6 +690,7 @@ class YtDlpExtractor(private val appContext: Context) {
                 title = parsed.title,
                 thumbnail = parsed.thumbnail,
                 formats = parsed.formats,
+                subtitles = parsed.subtitles,
                 errorSummary = if (parsed.formats.isEmpty() || maxH <= 360) extractInterestingStderr(response.err) else null,
             )
         } catch (e: CancellationException) {
@@ -707,6 +714,7 @@ class YtDlpExtractor(private val appContext: Context) {
         val totalFormats: Int,
         val formats: List<RawFmt>,
         val sampleSummaries: List<String>,
+        val subtitles: List<com.example.model.SubtitleTrack> = emptyList(),
     )
 
     internal data class AttemptPlan(
@@ -863,7 +871,6 @@ class YtDlpExtractor(private val appContext: Context) {
             addOption("--dump-single-json")
             addOption("--skip-download")
             addOption("--ignore-no-formats-error")
-            addOption("--no-check-certificates")
             addOption("--socket-timeout", "8")
             addOption("--extractor-retries", "1")
             val cookiePath = if (includeCookies) {
@@ -1210,13 +1217,62 @@ class YtDlpExtractor(private val appContext: Context) {
                 )
             }
 
+            val parsedSubtitles = parseSubtitlesJson(info)
             return ParsedInfo(
                 title = title,
                 thumbnail = thumbnail,
                 totalFormats = formatsArr?.length() ?: 0,
                 formats = found,
                 sampleSummaries = rawFormatSummaries,
+                subtitles = parsedSubtitles,
             )
+        }
+
+        internal fun parseSubtitlesJson(info: JSONObject): List<com.example.model.SubtitleTrack> {
+            val result = mutableListOf<com.example.model.SubtitleTrack>()
+            val seenLangs = mutableSetOf<String>()
+            fun collectFrom(obj: JSONObject?, isAuto: Boolean) {
+                if (obj == null) return
+                val keys = obj.keys()
+                while (keys.hasNext() && result.size < 12) {
+                    val lang = keys.next()
+                    if (lang in seenLangs) continue
+                    val tracksArr = obj.optJSONArray(lang) ?: continue
+                    var bestUrl = ""
+                    var bestExt = ""
+                    for (i in 0 until tracksArr.length()) {
+                        val t = tracksArr.optJSONObject(i) ?: continue
+                        val url = t.optString("url").trim()
+                        if (!url.startsWith("http", ignoreCase = true)) continue
+                        val ext = t.optString("ext").lowercase(Locale.US)
+                        if (ext == "vtt") {
+                            bestUrl = url
+                            bestExt = "vtt"
+                            break
+                        } else if (ext == "srt" && bestExt != "vtt") {
+                            bestUrl = url
+                            bestExt = "srt"
+                        }
+                    }
+                    if (bestUrl.isNotEmpty()) {
+                        seenLangs.add(lang)
+                        val label = if (isAuto) "$lang (auto)" else lang
+                        result.add(
+                            com.example.model.SubtitleTrack(
+                                id = "yt_${lang}_${if (isAuto) "a" else "m"}",
+                                label = label,
+                                language = lang,
+                                url = bestUrl,
+                                isLocal = false,
+                                isVtt = bestExt == "vtt",
+                            ),
+                        )
+                    }
+                }
+            }
+            collectFrom(info.optJSONObject("subtitles"), isAuto = false)
+            collectFrom(info.optJSONObject("automatic_captions"), isAuto = true)
+            return result
         }
 
         private fun pickBestAudioFor(videoFmt: String, tracks: List<AudioTrack>): AudioTrack? {

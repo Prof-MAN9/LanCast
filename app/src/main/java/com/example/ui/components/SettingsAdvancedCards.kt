@@ -100,7 +100,7 @@ fun ConnectedDevicesCard(
 
         if (clients.isEmpty()) {
             Text(
-                text = "No viewers connected yet. Open /watch or enter your 6-digit pairing code on a receiver.",
+                text = "No TVs connected yet. Open /watch or enter your 6-digit pairing code on a TV or browser.",
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )
@@ -220,7 +220,7 @@ fun NetlifyFallbackCard(
                 modifier = Modifier.size(20.dp),
             )
             Text(
-                text = "Web Receiver & Pairing",
+                text = "Web TV & Pairing",
                 style = MaterialTheme.typography.titleLarge,
                 color = cs.onSurface,
             )
@@ -228,7 +228,7 @@ fun NetlifyFallbackCard(
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Hosted WebRTC receiver using PeerJS Cloud signaling and Metered TURN relays for cross-network casting, plus LAN WebSocket fallback. Re-upload this exported index.html to Netlify Drop.",
+            text = "Hosted web TV page for casting across networks (plus LAN Wi-Fi fallback). Re-upload this exported index.html to Netlify Drop if self-hosting.",
             style = MaterialTheme.typography.bodySmall,
             color = cs.onSurfaceVariant,
         )

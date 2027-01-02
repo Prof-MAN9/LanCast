@@ -215,7 +215,10 @@ ${paletteRootCss(palette)}
       <span style="color:var(--muted)">Security</span>
       <span class="accent">${if (pinRequired) "PIN Protected" else "Open on LAN"}</span>
     </div>
-    <a class="btn" href="/watch">Open Receiver (/watch)</a>
+    <div style="display:flex;justify-content:center;padding:10px 0 4px;">
+      <img src="/api/pair-qr.svg" alt="LanCast Pairing QR Code" width="148" height="148" style="border-radius:12px;background:#fff;padding:6px;" />
+    </div>
+    <a class="btn" href="/watch">Open TV Page (/watch)</a>
   </div>
   <script>
     function _parseHex(h) {
@@ -759,6 +762,23 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       <div class="mark">$LOGO_SVG_TAG</div>
       <h1>Waiting for stream</h1>
       <p class="sub" id="standbySub">Start mirroring or cast a video, photo, audio, PDF, or message from LanCast.</p>
+      <div style="margin-top:14px;display:flex;flex-direction:column;align-items:center;gap:6px;">
+        <img src="/api/pair-qr.svg" alt="Scan to pair this TV" width="136" height="136" style="border-radius:12px;background:#fff;padding:6px;" />
+        <span style="font-size:12px;color:var(--muted);">Scan from LanCast on your phone to connect</span>
+      </div>
+    </div>
+
+    <div id="privacyOverlay" style="display:none;position:fixed;inset:0;z-index:900;background:#0e1117;color:#eef2f7;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px;">
+      <div style="font-size:28px;font-weight:700;">Stream paused for privacy</div>
+      <div style="font-size:15px;color:#9aa4b2;">The host paused video and muted audio. It will return when resumed on the phone.</div>
+    </div>
+
+    <div id="laserDot" aria-hidden="true" style="display:none;position:fixed;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle,#ff5252 0%,#ff1744 45%,rgba(255,23,68,0) 75%);box-shadow:0 0 14px 4px rgba(255,23,68,0.65);pointer-events:none;z-index:950;transform:translate(-50%,-50%);"></div>
+
+    <div id="qaBanner" style="display:none;position:fixed;left:50%;bottom:36px;transform:translateX(-50%);max-width:min(900px,90vw);z-index:880;background:rgba(14,17,23,0.94);color:#fff;border:2px solid var(--accent,#6ee7b7);border-radius:18px;padding:18px 26px;box-shadow:0 16px 40px rgba(0,0,0,0.45);text-align:center;">
+      <div id="qaBannerLabel" style="font-size:13px;letter-spacing:1.6px;text-transform:uppercase;color:var(--accent,#6ee7b7);font-weight:700;margin-bottom:6px;">Audience Question</div>
+      <div id="qaBannerText" style="font-size:clamp(22px,3vw,36px);font-weight:700;line-height:1.25;"></div>
+      <div id="qaBannerAuthor" style="font-size:16px;color:#9aa4b2;margin-top:8px;"></div>
     </div>
 
     <div id="pinGate">
@@ -993,7 +1013,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
 
     function appendAuthToken(url) {
       if (!url) return '';
-      if ((url.includes('/api/proxy') || url.includes('/api/local')) && sessionToken && !/[?&]token=/.test(url)) {
+      if ((url.includes('/api/proxy') || url.includes('/api/local') || url.includes('/api/slides')) && sessionToken && !/[?&]token=/.test(url)) {
         return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(sessionToken);
       }
       return url;
@@ -2130,8 +2150,45 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
       return ytApiPromise;
     }
 
+    let lastSubtitleUrl = '';
+    let lastSubtitleEnabled = false;
+    let lastSubtitleScale = 1.0;
+
+    function applySubtitleState(subUrl, subLabel, subEnabled, subScale) {
+      const url = subUrl ? appendAuthToken(subUrl) : '';
+      const scale = Math.max(0.6, Math.min(2.0, Number(subScale) || 1.0));
+      let styleEl = document.getElementById('lcSubStyle');
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'lcSubStyle';
+        document.head.appendChild(styleEl);
+      }
+      styleEl.textContent = 'video::cue { font-size: ' + Math.round(scale * 100) + '%; background: rgba(0,0,0,0.72); color: #fff; }';
+      if (url !== lastSubtitleUrl) {
+        lastSubtitleUrl = url;
+        castVideo.querySelectorAll('track[data-lancast="1"]').forEach(t => t.remove());
+        if (url) {
+          const track = document.createElement('track');
+          track.setAttribute('data-lancast', '1');
+          track.kind = 'subtitles';
+          track.label = subLabel || 'Subtitles';
+          track.src = url;
+          track.default = !!subEnabled;
+          castVideo.appendChild(track);
+        }
+      }
+      lastSubtitleEnabled = !!subEnabled;
+      lastSubtitleScale = scale;
+      try {
+        for (let i = 0; i < castVideo.textTracks.length; i++) {
+          castVideo.textTracks[i].mode = lastSubtitleEnabled ? 'showing' : 'hidden';
+        }
+      } catch (e) {}
+    }
+
     function buildYoutubeEmbedSrc(videoId, playlistId, startSeconds) {
       const params = ['enablejsapi=1', 'rel=0', 'playsinline=1', 'autoplay=1'];
+      if (lastSubtitleEnabled) { params.push('cc_load_policy=1'); }
       if (playlistId) params.push('list=' + encodeURIComponent(playlistId));
       if (startSeconds > 0) params.push('start=' + Math.floor(startSeconds));
       if (location.origin && location.origin !== 'null' && /^https?:\/\//i.test(location.origin)) {
@@ -2438,6 +2495,20 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
       }
 
       const isLive = !!d.isMirroring;
+      const isPrivacyPaused = !!d.privacyPaused;
+      const privEl = document.getElementById('privacyOverlay');
+      if (privEl) privEl.style.display = (isLive && isPrivacyPaused) ? 'flex' : 'none';
+      const qaEl = document.getElementById('qaBanner');
+      if (qaEl) {
+        const qt = (d.qaQuestionText || '').trim();
+        if (qt) {
+          document.getElementById('qaBannerText').textContent = qt;
+          document.getElementById('qaBannerAuthor').textContent = d.qaQuestionAuthor ? ('— ' + d.qaQuestionAuthor) : '';
+          qaEl.style.display = 'block';
+        } else {
+          qaEl.style.display = 'none';
+        }
+      }
       const castKind = (d.castMediaKind || 'VIDEO').toUpperCase();
       const isCasting = !isLive && !!d.castActive && (!!d.castStreamUrl || castKind === 'TEXT');
       stageEl.classList.toggle('has-media', isLive || isCasting);
@@ -2506,6 +2577,7 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
             d.youtubeStartSec || 0
           );
         }
+        applySubtitleState(d.subtitleUrl || '', d.subtitleLabel || '', !!d.subtitleEnabled, d.subtitleScale || 1.0);
         if (d.castTitle && castKind !== 'TEXT') {
           titleToast.textContent = d.castTitle;
           titleToast.style.display = 'block';
@@ -2620,6 +2692,39 @@ ${BoardReceiverAssets.buildBoardScript("appendAuthToken")}
       } else if (msg.type === 'pong' && typeof msg.ts === 'number') {
         rttMs = Math.max(1, Date.now() - msg.ts);
         updateHudMeta();
+      } else if (msg.type === 'laser') {
+        const dot = document.getElementById('laserDot');
+        if (dot) {
+          if (!msg.active) {
+            dot.style.display = 'none';
+          } else {
+            const nx = Math.max(0, Math.min(1, Number(msg.x) || 0.5));
+            const ny = Math.max(0, Math.min(1, Number(msg.y) || 0.5));
+            const target = [rtcVideo, screenFeed, castVideo, castImage, boardFrame].find(el => el && el.style.display !== 'none' && el.getBoundingClientRect().width > 0);
+            let left = nx * window.innerWidth;
+            let top = ny * window.innerHeight;
+            if (target) {
+              const r = target.getBoundingClientRect();
+              const natW = target.videoWidth || target.naturalWidth || 0;
+              const natH = target.videoHeight || target.naturalHeight || 0;
+              if (natW > 0 && natH > 0) {
+                const arNat = natW / natH;
+                const arBox = r.width / r.height;
+                let rw = r.width, rh = r.height, ox = r.left, oy = r.top;
+                if (arNat > arBox) { rh = r.width / arNat; oy = r.top + (r.height - rh) / 2; }
+                else { rw = r.height * arNat; ox = r.left + (r.width - rw) / 2; }
+                left = ox + nx * rw;
+                top = oy + ny * rh;
+              } else {
+                left = r.left + nx * r.width;
+                top = r.top + ny * r.height;
+              }
+            }
+            dot.style.left = left + 'px';
+            dot.style.top = top + 'px';
+            dot.style.display = 'block';
+          }
+        }
       } else if (msg.type === 'failover' && msg.streamUrl) {
         titleToast.textContent = 'Switched to backup stream';
         titleToast.style.display = 'block';

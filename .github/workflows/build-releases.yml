@@ -3,6 +3,12 @@ name: Build Release APKs
 # Strictly manual trigger — never runs automatically on pushes or PRs.
 on:
   workflow_dispatch:
+    inputs:
+      release_channel:
+        description: Release channel suffix (e.g. beta, rc, or empty for stable)
+        required: false
+        default: beta
+        type: string
 
 permissions:
   contents: write
@@ -26,20 +32,34 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build split debug APKs and replace releases folder
+      - name: Build split debug APKs and checksums
+        env:
+          RELEASE_CHANNEL: ${{ inputs.release_channel }}
         run: |
           chmod +x scripts/build_releases.sh gradlew
           bash scripts/build_releases.sh
 
-      - name: Commit updated releases folder
+      - name: Resolve release tag and version metadata
+        id: meta
+        env:
+          RELEASE_CHANNEL: ${{ inputs.release_channel }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A releases/
-          if git diff --cached --quiet; then
-            echo "No changes in releases/ to commit."
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -n "$RELEASE_CHANNEL" ]; then
+            TAG="v${VERSION_NAME}-${RELEASE_CHANNEL}"
           else
-            VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
-            git commit -m "chore(releases): update LanCast v${VERSION_NAME} APKs [skip ci]"
-            git push
+            TAG="v${VERSION_NAME}"
           fi
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish APKs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: LanCast ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ inputs.release_channel != '' }}
+          generate_release_notes: true
+          files: |
+            releases/*.apk
+            releases/SHA256SUMS.txt

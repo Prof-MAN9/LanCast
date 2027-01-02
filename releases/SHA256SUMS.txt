@@ -1,4 +1,0 @@
-015b793697e95b8c6a1656a7471980899a9d8fba986e4e0206d67ecc89847420  LanCast-v13.0-beta-arm64-v8a-debug.apk
-38388487245944bd5bfe876c30b5c412515d64256dddd71d5d50c8ae5e521b75  LanCast-v13.0-beta-armeabi-v7a-debug.apk
-b79f0734d63de69bb3ec69613cebc2cfd252fbf0f1f705bd1e3103c637373855  LanCast-v13.0-beta-x86_64-debug.apk
-d2f5a9cef9620fc608637a258da90712083dc521cb7879b2f72d0c5c0653aa25  LanCast-v13.0-beta-universal-debug.apk

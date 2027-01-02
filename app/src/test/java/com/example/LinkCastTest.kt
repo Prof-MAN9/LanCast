@@ -309,10 +309,12 @@ class LinkCastTest {
     fun receiverHtml_localAndNetlifyContainYouTubeAndSandboxedWebPageSupport() {
         val localHtml = WatchWebAssets.buildWatchReceiverHtml(pinRequired = false)
         val netlifyFile = listOf(
+            File("../netlify-receiver/index.html"),
+            File("netlify-receiver/index.html"),
             File("src/main/assets/netlify_receiver.html"),
             File("app/src/main/assets/netlify_receiver.html"),
         ).firstOrNull { it.exists() }
-        assertNotNull("Expected netlify_receiver.html asset to exist", netlifyFile)
+        assertNotNull("Expected netlify-receiver/index.html source to exist", netlifyFile)
         val netlifyHtml = netlifyFile!!.readText()
 
         listOf("local /watch" to localHtml, "netlify receiver" to netlifyHtml).forEach { (label, html) ->

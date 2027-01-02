@@ -567,7 +567,7 @@ class YtDlpPipelineTest {
             browserContext = null,
             verbose = false,
         ).buildCommand()
-        assertTrue(reqArgs.contains("--no-check-certificates"))
+        assertFalse(reqArgs.contains("--no-check-certificates"))
     }
 
     @Test

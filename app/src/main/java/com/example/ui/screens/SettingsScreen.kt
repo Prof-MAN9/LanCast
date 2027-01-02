@@ -73,6 +73,7 @@ import com.example.ui.components.DiagnosticLogsCard
 import com.example.ui.components.NetlifyFallbackCard
 import com.example.ui.components.ResilienceCard
 import com.example.ui.components.StudioCard
+import com.example.ui.components.TelemetryStrip
 import com.example.ui.components.copyToClipboard
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.NetworkUtils
@@ -84,6 +85,9 @@ fun SettingsScreen(
     state: BroadcastUiState,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    onOpenTvPicker: () -> Unit,
+    onForgetAllowedDevices: () -> Unit,
+    onCopyCloudDiagnostics: () -> Unit,
     onSavePin: (Boolean, String) -> Unit,
     onClearPin: () -> Unit,
     onSelectAudioQuality: (AudioQualityPreset) -> Unit,
@@ -112,6 +116,7 @@ fun SettingsScreen(
     onToggleYtDlpAutoUpdate: () -> Unit,
     onUpdateYtDlpNow: () -> Unit,
     onMessage: (String) -> Unit,
+    onOpenFirstRunGuide: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -134,63 +139,76 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 1. Everyday Display & Theme Preferences
+        // 1. CONNECTION
         item {
             StudioCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                SectionHeader(
+                    iconRes = R.drawable.ic_tv,
+                    title = "Connection",
+                    tint = cs.primary,
+                )
+                Spacer(Modifier.height(8.dp))
+                val selectedDevice = state.devices.firstOrNull { it.isSelected } ?: state.devices.firstOrNull()
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = cs.surfaceContainerHigh,
+                    onClick = onOpenTvPicker,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("settings_choose_tv_button"),
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            painter = painterResource(
-                                if (isDarkTheme) R.drawable.ic_dark_mode else R.drawable.ic_light_mode,
-                            ),
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Target TV", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                             Text(
-                                text = "Dark Theme",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = selectedDevice?.name ?: "Browser TV (/watch)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurface,
-                            )
-                            Text(
-                                text = if (isDarkTheme) "Dark palette active" else "Light palette active",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Text("Switch", style = MaterialTheme.typography.labelLarge, color = cs.primary)
                     }
-                    Switch(
-                        checked = isDarkTheme,
-                        onCheckedChange = { onToggleTheme() },
-                        modifier = Modifier.testTag("settings_theme_switch"),
-                    )
                 }
-
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
-                Spacer(Modifier.height(12.dp))
-
-                SwitchSettingRow(
-                    title = "Keep Phone Screen Awake",
-                    subtitle = "Prevents screen sleep while mirroring or casting",
-                    checked = state.keepScreenAwake,
-                    onToggle = onToggleKeepScreenAwake,
-                    testTag = "settings_keep_awake_switch",
-                )
+                if (onOpenFirstRunGuide != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onOpenFirstRunGuide,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_setup_guide_button"),
+                    ) {
+                        Text("Open Setup Guide", maxLines = 1)
+                    }
+                }
             }
         }
-        // 2. Optional Custom Access PIN
+
+        item {
+            ConnectedDevicesCard(
+                clients = state.connectedClients,
+                onKickClient = onKickClient,
+            )
+        }
+
+        item {
+            NetlifyFallbackCard(
+                syncCode = state.telemetry.syncCode,
+                onMessage = onMessage,
+            )
+        }
+
+        // 2. SECURITY
         item {
             StudioCard {
                 Row(
@@ -203,17 +221,8 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = "Access PIN",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = cs.onSurface,
-                        )
+                        Icon(imageVector = Icons.Filled.Lock, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                        Text(text = "Security", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                     }
                     Row(
                         modifier = Modifier
@@ -232,27 +241,18 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(10.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                    ) {
-                        Text(
-                            text = "Require PIN on /watch",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface,
-                        )
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Require PIN on TV", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
                             text = if (sec.isLockActive) {
-                                "Viewers on Wi-Fi must enter your 4–6 digit PIN to watch."
+                                "TVs on Wi-Fi must enter your 4–6 digit PIN to watch."
                             } else {
-                                "Off by default. Anyone on your Wi-Fi can open /watch."
+                                "Anyone on your Wi-Fi can open /watch."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
@@ -278,7 +278,6 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-
                 OutlinedTextField(
                     value = pinDraft,
                     onValueChange = { raw ->
@@ -299,7 +298,6 @@ fun SettingsScreen(
                 )
 
                 Spacer(Modifier.height(10.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -334,322 +332,58 @@ fun SettingsScreen(
                         Text("Clear", maxLines = 1)
                     }
                 }
-            }
-        }
 
-        // 2. Video Quality & 1-Tap Profiles
-        item {
-            StudioCard {
-                SectionHeader(
-                    iconRes = R.drawable.ic_tune,
-                    title = "Video Quality",
-                    tint = cs.primary,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Pick a quick profile or fine-tune resolution, smoothness, and bandwidth.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                )
                 Spacer(Modifier.height(10.dp))
-
-                // Friendly 1-Tap Quality Profiles
-                Row(
+                OutlinedButton(
+                    onClick = onForgetAllowedDevices,
+                    enabled = state.cloudCast.allowedDeviceCount > 0,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .heightIn(min = 48.dp)
+                        .testTag("forget_allowed_devices_button"),
                 ) {
-                    val isBatterySaver = cfg.resolution == ResolutionPreset.SD_480 && cfg.frameRate == FrameRatePreset.FPS_15
-                    val isBalanced = cfg.resolution == ResolutionPreset.HD_720 && cfg.frameRate == FrameRatePreset.FPS_30
-                    val isCrisp = cfg.resolution == ResolutionPreset.FHD_1080 && cfg.frameRate == FrameRatePreset.FPS_60
-
-                    FilterChip(
-                        selected = isBatterySaver,
-                        enabled = !cfg.receiverOffloadEnabled,
-                        onClick = {
-                            onSelectResolution(ResolutionPreset.SD_480)
-                            onSelectFrameRate(FrameRatePreset.FPS_15)
-                            onChangeBitrate(2.0f)
-                        },
-                        label = { Text("Battery Saver", maxLines = 1) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
-                    FilterChip(
-                        selected = isBalanced,
-                        enabled = !cfg.receiverOffloadEnabled,
-                        onClick = {
-                            onSelectResolution(ResolutionPreset.HD_720)
-                            onSelectFrameRate(FrameRatePreset.FPS_30)
-                            onChangeBitrate(4.0f)
-                        },
-                        label = { Text("Balanced (720p)", maxLines = 1) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
-                    FilterChip(
-                        selected = isCrisp,
-                        enabled = !cfg.receiverOffloadEnabled,
-                        onClick = {
-                            onSelectResolution(ResolutionPreset.FHD_1080)
-                            onSelectFrameRate(FrameRatePreset.FPS_60)
-                            onChangeBitrate(8.0f)
-                        },
-                        label = { Text("Crisp HD (1080p)", maxLines = 1) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text("RESOLUTION", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    ResolutionPreset.entries.forEachIndexed { index, preset ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = ResolutionPreset.entries.size,
-                            ),
-                            selected = cfg.resolution == preset,
-                            enabled = !cfg.receiverOffloadEnabled,
-                            onClick = { onSelectResolution(preset) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_res_${preset.name.lowercase(Locale.US)}"),
-                        ) {
-                            Text(preset.label, maxLines = 1)
-                        }
-                    }
-                }
-                if (cfg.receiverOffloadEnabled) {
-                    Spacer(Modifier.height(6.dp))
-                    val hasTv = state.resilienceTelemetry.tvViewers > 0
                     Text(
-                        text = if (hasTv) {
-                            "Serving a TV right now — capturing at ${cfg.resolution.label} for crisp native playback."
+                        text = if (state.cloudCast.allowedDeviceCount > 0) {
+                            "Forget allowed TVs (${state.cloudCast.allowedDeviceCount})"
                         } else {
-                            "Drops to 480p when serving PCs/browsers without a TV connected."
+                            "Forget allowed TVs"
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.secondary,
+                        maxLines = 1,
                     )
                 }
-
-                Spacer(Modifier.height(14.dp))
-                Text("FRAME RATE", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    FrameRatePreset.entries.forEachIndexed { index, preset ->
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = FrameRatePreset.entries.size,
-                            ),
-                            selected = cfg.frameRate == preset,
-                            onClick = { onSelectFrameRate(preset) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_fps_${preset.fps}"),
-                        ) {
-                            Text(preset.label, maxLines = 1)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("TARGET BITRATE", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    Text(
-                        text = String.format(Locale.US, "%.1f Mbps · Q%d", cfg.bitrateMbps, cfg.jpegQuality),
-                        fontFamily = JetBrainsMono,
-                        fontSize = 12.sp,
-                        color = cs.primary,
-                    )
-                }
-                Slider(
-                    value = cfg.bitrateMbps,
-                    onValueChange = onChangeBitrate,
-                    valueRange = 1f..12f,
-                    modifier = Modifier.testTag("settings_bitrate_slider"),
-                )
             }
         }
 
-        // 3. Audio Quality Presets & Soft Limiter
+        // 3. APPEARANCE
         item {
             StudioCard {
                 SectionHeader(
-                    iconRes = R.drawable.ic_graphic_eq,
-                    title = "Sound Quality",
-                    tint = cs.tertiary,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Choose stereo hi-fi for music & movies, or lower bandwidth on busy Wi-Fi.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
+                    iconRes = if (isDarkTheme) R.drawable.ic_dark_mode else R.drawable.ic_light_mode,
+                    title = "Appearance",
+                    tint = cs.primary,
                 )
                 Spacer(Modifier.height(12.dp))
-
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    AudioQualityPreset.entries.forEachIndexed { index, preset ->
-                        val shortLabel = when (preset) {
-                            AudioQualityPreset.HIFI_48K_STEREO -> "48k Stereo"
-                            AudioQualityPreset.BALANCED_44K_STEREO -> "44.1k"
-                            AudioQualityPreset.VOICE_24K_MONO -> "24k Mono"
-                        }
-                        SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = AudioQualityPreset.entries.size,
-                            ),
-                            selected = cfg.audioQuality == preset,
-                            onClick = { onSelectAudioQuality(preset) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_audio_${preset.name.lowercase(Locale.US)}"),
-                        ) {
-                            Text(shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = cfg.audioQuality.detail,
-                    fontFamily = JetBrainsMono,
-                    fontSize = 11.sp,
-                    color = cs.primary,
+                SwitchSettingRow(
+                    title = "Dark Theme",
+                    subtitle = if (isDarkTheme) "Dark palette active" else "Light palette active",
+                    checked = isDarkTheme,
+                    onToggle = onToggleTheme,
+                    testTag = "settings_theme_switch",
                 )
-
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
                 Spacer(Modifier.height(12.dp))
-
                 SwitchSettingRow(
-                    title = "Soft Volume Limiter",
-                    subtitle = "Prevents sudden loud sounds from distorting",
-                    checked = cfg.softLimiterEnabled,
-                    onToggle = onToggleSoftLimiter,
-                    testTag = "settings_soft_limiter_switch",
+                    title = "Keep Phone Screen Awake",
+                    subtitle = "Prevents sleep while mirroring or casting",
+                    checked = state.keepScreenAwake,
+                    onToggle = onToggleKeepScreenAwake,
+                    testTag = "settings_keep_awake_switch",
                 )
             }
         }
 
-        // 4. Playback Defaults (Sleep Timer, Loop, Speed, Slideshow)
-        item {
-            StudioCard {
-                SectionHeader(
-                    iconRes = R.drawable.ic_tune,
-                    title = "Playback & Sleep Timer",
-                    tint = cs.secondary,
-                )
-                Spacer(Modifier.height(12.dp))
-
-                SwitchSettingRow(
-                    title = "Repeat by Default",
-                    subtitle = "Automatically loop videos, audio tracks, and photo slideshows",
-                    checked = state.defaultLoopEnabled,
-                    onToggle = onToggleDefaultLoop,
-                    testTag = "settings_default_loop_switch",
-                )
-
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("SLEEP TIMER", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    if (state.sleepTimer != SleepTimerPreset.OFF && state.sleepRemainingSeconds > 0L) {
-                        Text(
-                            text = "Stops in ${NetworkUtils.formatDuration(state.sleepRemainingSeconds)}",
-                            fontFamily = JetBrainsMono,
-                            fontSize = 11.sp,
-                            color = cs.primary,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SleepTimerPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = state.sleepTimer == preset,
-                            onClick = { onSelectSleepTimer(preset) },
-                            label = { Text(preset.label, maxLines = 1) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_sleep_${preset.name.lowercase(Locale.US)}"),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text("PHOTO SLIDESHOW INTERVAL", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SlideshowIntervalPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = state.slideshowInterval == preset,
-                            onClick = { onSelectSlideshowInterval(preset) },
-                            label = { Text(preset.label, maxLines = 1) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text("DEFAULT PLAYBACK SPEED", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
-                        val lbl = if (spd == 1.0f) "1×" else if (spd == 2.0f) "2×" else "${spd}×"
-                        FilterChip(
-                            selected = kotlin.math.abs(state.defaultPlaybackSpeed - spd) < 0.05f,
-                            onClick = { onSelectDefaultSpeed(spd) },
-                            label = { Text(lbl, maxLines = 1) },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Connected Devices (multi-device control)
-        item {
-            ConnectedDevicesCard(
-                clients = state.connectedClients,
-                onKickClient = onKickClient,
-            )
-        }
-
-        // 6. Web Receiver & Pairing
-        item {
-            NetlifyFallbackCard(
-                syncCode = state.telemetry.syncCode,
-                onMessage = onMessage,
-            )
-        }
-
-        // 7. Collapsible Advanced & Diagnostics Drawer (keeps Settings calm for everyday use)
+        // 4. ADVANCED (everything else lives cleanly here)
         item {
             val transportShort = when (state.resilienceConfig.transportMode) {
                 TransportMode.MJPEG_LEGACY -> "MJPEG"
@@ -681,19 +415,15 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_shield),
+                            painter = painterResource(R.drawable.ic_tune),
                             contentDescription = null,
                             tint = cs.primary,
                             modifier = Modifier.size(20.dp),
                         )
                         Column {
+                            Text("Advanced", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                             Text(
-                                text = "Advanced & Diagnostics",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = cs.onSurface,
-                            )
-                            Text(
-                                text = "$transportShort · ${state.resilienceTelemetry.healthState.label} · $logsLabel",
+                                text = "Quality, bitrate, transport, diagnostics & yt-dlp · $transportShort · $logsLabel",
                                 fontFamily = JetBrainsMono,
                                 fontSize = 11.sp,
                                 color = cs.onSurfaceVariant,
@@ -714,53 +444,201 @@ fun SettingsScreen(
         if (showAdvancedSection) {
             item {
                 StudioCard {
-                    SectionHeader(
-                        iconRes = R.drawable.ic_battery_saver,
-                        title = "PC-Only Graphics Offload",
-                        tint = cs.secondary,
+                    Text("Live Telemetry", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                    Spacer(Modifier.height(10.dp))
+                    TelemetryStrip(telemetry = state.telemetry)
+                }
+            }
+
+            // Video Quality Fine-Tuning
+            item {
+                StudioCard {
+                    SectionHeader(iconRes = R.drawable.ic_tune, title = "Video Quality", tint = cs.primary)
+                    Spacer(Modifier.height(10.dp))
+                    Text("RESOLUTION", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ResolutionPreset.entries.forEachIndexed { index, preset ->
+                            SegmentedButton(
+                                shape = SegmentedButtonDefaults.itemShape(index, ResolutionPreset.entries.size),
+                                selected = cfg.resolution == preset,
+                                enabled = !cfg.receiverOffloadEnabled,
+                                onClick = { onSelectResolution(preset) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_res_${preset.name.lowercase(Locale.US)}"),
+                            ) {
+                                Text(preset.label, maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text("FRAME RATE", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        FrameRatePreset.entries.forEachIndexed { index, preset ->
+                            SegmentedButton(
+                                shape = SegmentedButtonDefaults.itemShape(index, FrameRatePreset.entries.size),
+                                selected = cfg.frameRate == preset,
+                                onClick = { onSelectFrameRate(preset) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_fps_${preset.fps}"),
+                            ) {
+                                Text(preset.label, maxLines = 1)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("TARGET BITRATE", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Text(
+                            text = String.format(Locale.US, "%.1f Mbps · Q%d", cfg.bitrateMbps, cfg.jpegQuality),
+                            fontFamily = JetBrainsMono,
+                            fontSize = 12.sp,
+                            color = cs.primary,
+                        )
+                    }
+                    Slider(
+                        value = cfg.bitrateMbps,
+                        onValueChange = onChangeBitrate,
+                        valueRange = 1f..12f,
+                        modifier = Modifier.testTag("settings_bitrate_slider"),
+                    )
+                }
+            }
+
+            // Sound Quality & Soft Limiter
+            item {
+                StudioCard {
+                    SectionHeader(iconRes = R.drawable.ic_graphic_eq, title = "Sound Quality", tint = cs.tertiary)
+                    Spacer(Modifier.height(12.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        AudioQualityPreset.entries.forEachIndexed { index, preset ->
+                            val shortLabel = when (preset) {
+                                AudioQualityPreset.HIFI_48K_STEREO -> "48k Stereo"
+                                AudioQualityPreset.BALANCED_44K_STEREO -> "44.1k"
+                                AudioQualityPreset.VOICE_24K_MONO -> "24k Mono"
+                            }
+                            SegmentedButton(
+                                shape = SegmentedButtonDefaults.itemShape(index, AudioQualityPreset.entries.size),
+                                selected = cfg.audioQuality == preset,
+                                onClick = { onSelectAudioQuality(preset) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_audio_${preset.name.lowercase(Locale.US)}"),
+                            ) {
+                                Text(shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(cfg.audioQuality.detail, fontFamily = JetBrainsMono, fontSize = 11.sp, color = cs.primary)
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
+                    Spacer(Modifier.height(12.dp))
+                    SwitchSettingRow(
+                        title = "Soft Volume Limiter",
+                        subtitle = "Prevents sudden loud sounds from distorting",
+                        checked = cfg.softLimiterEnabled,
+                        onToggle = onToggleSoftLimiter,
+                        testTag = "settings_soft_limiter_switch",
+                    )
+                }
+            }
+
+            // Playback Defaults
+            item {
+                StudioCard {
+                    SectionHeader(iconRes = R.drawable.ic_tune, title = "Playback Defaults", tint = cs.secondary)
+                    Spacer(Modifier.height(12.dp))
+                    SwitchSettingRow(
+                        title = "Repeat by Default",
+                        subtitle = "Automatically loop videos, audio, and slideshows",
+                        checked = state.defaultLoopEnabled,
+                        onToggle = onToggleDefaultLoop,
+                        testTag = "settings_default_loop_switch",
                     )
                     Spacer(Modifier.height(12.dp))
-
-                    SwitchSettingRow(
-                        title = "PC-Only Upscaling & Smoothing",
-                        subtitle = "Off by default. Runs canvas upscaling only on desktop browsers; Smart TVs and phones always use lightweight native playback.",
-                        checked = cfg.receiverOffloadEnabled,
-                        onToggle = onToggleReceiverOffload,
-                        testTag = "settings_receiver_offload_switch",
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-                    val hasTv = state.resilienceTelemetry.tvViewers > 0
-                    val effectiveRes = cfg.effectiveCaptureResolution(hasTvViewer = hasTv)
+                    Text("SLEEP TIMER", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(cs.surfaceContainerHigh)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = if (hasTv) "TV detected (native safe)" else "Active capture",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = cs.onSurfaceVariant,
-                        )
-                        Text(
-                            text = when {
-                                cfg.receiverOffloadEnabled && hasTv -> "${effectiveRes.label} · TV safe"
-                                cfg.receiverOffloadEnabled -> "${effectiveRes.label} → PC upscale"
-                                else -> effectiveRes.label
-                            },
-                            fontFamily = JetBrainsMono,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            color = if (cfg.receiverOffloadEnabled && !hasTv) cs.secondary else cs.onSurface,
-                        )
+                        SleepTimerPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = state.sleepTimer == preset,
+                                onClick = { onSelectSleepTimer(preset) },
+                                label = { Text(preset.label, maxLines = 1) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_sleep_${preset.name.lowercase(Locale.US)}"),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("PHOTO SLIDESHOW INTERVAL", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SlideshowIntervalPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = state.slideshowInterval == preset,
+                                onClick = { onSelectSlideshowInterval(preset) },
+                                label = { Text(preset.label, maxLines = 1) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("DEFAULT PLAYBACK SPEED", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                            val lbl = if (spd == 1.0f) "1×" else if (spd == 2.0f) "2×" else "${spd}×"
+                            FilterChip(
+                                selected = kotlin.math.abs(state.defaultPlaybackSpeed - spd) < 0.05f,
+                                onClick = { onSelectDefaultSpeed(spd) },
+                                label = { Text(lbl, maxLines = 1) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
                     }
                 }
             }
 
+            // PC-Only Offload
+            item {
+                StudioCard {
+                    SectionHeader(iconRes = R.drawable.ic_battery_saver, title = "PC-Only Graphics Offload", tint = cs.secondary)
+                    Spacer(Modifier.height(12.dp))
+                    SwitchSettingRow(
+                        title = "PC-Only Upscaling & Smoothing",
+                        subtitle = "Runs canvas upscaling only on desktop browsers. Smart TVs always use native playback.",
+                        checked = cfg.receiverOffloadEnabled,
+                        onToggle = onToggleReceiverOffload,
+                        testTag = "settings_receiver_offload_switch",
+                    )
+                }
+            }
+
+            // Transport & Resilience
             item {
                 ResilienceCard(
                     config = state.resilienceConfig,
@@ -774,6 +652,19 @@ fun SettingsScreen(
                     onToggleKeepWifiAwake = onToggleKeepWifiAwake,
                     onForceRestartServer = onForceRestartServer,
                 )
+            }
+
+            // Cloud & Backend Diagnostics
+            item {
+                OutlinedButton(
+                    onClick = onCopyCloudDiagnostics,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("copy_cloud_diagnostics_button"),
+                ) {
+                    Text("Copy Cloud Pairing Diagnostics", maxLines = 1)
+                }
             }
 
             item {
@@ -793,6 +684,96 @@ fun SettingsScreen(
                 )
             }
 
+            // About & yt-dlp Updater
+            item {
+                StudioCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        com.example.ui.components.ThemedLanCastLogo(
+                            contentDescription = "LanCast logo",
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Text("About LanCast", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val versionLabel = if (state.appVersionName.isNotBlank()) {
+                        "v${state.appVersionName} (Build ${state.appVersionCode})"
+                    } else {
+                        "Version info unavailable"
+                    }
+                    val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("App Version", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        Text(
+                            text = versionLabel,
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = cs.primary,
+                            modifier = Modifier.testTag("settings_app_version_text"),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Server Port", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        Text(":${state.telemetry.serverPort}", fontFamily = JetBrainsMono, fontSize = 12.sp, color = cs.onSurface)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("yt-dlp Engine", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        Text(
+                            text = state.ytDlpVersion.ifBlank { "Bundled (checks weekly)" },
+                            fontFamily = JetBrainsMono,
+                            fontSize = 12.sp,
+                            color = cs.onSurface,
+                            modifier = Modifier.testTag("settings_ytdlp_version_text"),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SwitchSettingRow(
+                        title = "Auto-update yt-dlp weekly",
+                        subtitle = "Checks for newer extractor releases every 7 days",
+                        checked = state.ytDlpAutoUpdate,
+                        onToggle = onToggleYtDlpAutoUpdate,
+                        testTag = "settings_ytdlp_autoupdate_switch",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onUpdateYtDlpNow,
+                        enabled = !state.ytDlpUpdating,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_ytdlp_update_button"),
+                    ) {
+                        Icon(painter = painterResource(R.drawable.ic_restart), contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.ytDlpUpdating) "Updating yt-dlp…" else "Update yt-dlp Now", maxLines = 1)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(deviceLabel, fontFamily = JetBrainsMono, fontSize = 11.sp, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val info = "LanCast $versionLabel\n$deviceLabel\nLAN: ${state.telemetry.watchUrl}\nTransport: ${state.resilienceConfig.transportMode.name}"
+                            copyToClipboard(context, info)
+                            onMessage("Copied version info.")
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_copy_version_button"),
+                    ) {
+                        Icon(painter = painterResource(R.drawable.ic_copy), contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Version Info", maxLines = 1)
+                    }
+                }
+            }
+
             item {
                 OutlinedButton(
                     onClick = onResetDefaults,
@@ -801,137 +782,9 @@ fun SettingsScreen(
                         .heightIn(min = 48.dp)
                         .testTag("settings_reset_defaults_button"),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_restart),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    Icon(painter = painterResource(R.drawable.ic_restart), contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Reset All Settings to Defaults", maxLines = 1)
-                }
-            }
-        }
-
-        // 12. App Version & About
-        item {
-            StudioCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    com.example.ui.components.ThemedLanCastLogo(
-                        contentDescription = "LanCast logo",
-                        modifier = Modifier.size(28.dp),
-                    )
-                    Text(
-                        text = "About LanCast",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = cs.onSurface,
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                val versionLabel = if (state.appVersionName.isNotBlank()) {
-                    "v${state.appVersionName} (Build ${state.appVersionCode})"
-                } else {
-                    "Version info unavailable"
-                }
-                val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("App Version", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                    Text(
-                        text = versionLabel,
-                        fontFamily = JetBrainsMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = cs.primary,
-                        modifier = Modifier.testTag("settings_app_version_text"),
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Server Port", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                    Text(
-                        text = ":${state.telemetry.serverPort}",
-                        fontFamily = JetBrainsMono,
-                        fontSize = 12.sp,
-                        color = cs.onSurface,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("yt-dlp Engine", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                    Text(
-                        text = state.ytDlpVersion.ifBlank { "Bundled (checks weekly)" },
-                        fontFamily = JetBrainsMono,
-                        fontSize = 12.sp,
-                        color = cs.onSurface,
-                        modifier = Modifier.testTag("settings_ytdlp_version_text"),
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                SwitchSettingRow(
-                    title = "Auto-update yt-dlp weekly",
-                    subtitle = "Checks for newer extractor releases on startup every 7 days",
-                    checked = state.ytDlpAutoUpdate,
-                    onToggle = onToggleYtDlpAutoUpdate,
-                    testTag = "settings_ytdlp_autoupdate_switch",
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onUpdateYtDlpNow,
-                    enabled = !state.ytDlpUpdating,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_ytdlp_update_button"),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_restart),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (state.ytDlpUpdating) "Updating yt-dlp…" else "Update yt-dlp Now", maxLines = 1)
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = deviceLabel,
-                    fontFamily = JetBrainsMono,
-                    fontSize = 11.sp,
-                    color = cs.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {
-                        val info = "LanCast $versionLabel\n$deviceLabel\nLAN: ${state.telemetry.watchUrl}\nTransport: ${state.resilienceConfig.transportMode.name}"
-                        copyToClipboard(context, info)
-                        onMessage("Copied version info.")
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_copy_version_button"),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_copy),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Copy Version Info", maxLines = 1)
                 }
             }
         }
@@ -948,17 +801,8 @@ private fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(20.dp),
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Icon(painter = painterResource(iconRes), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(text = title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -976,11 +820,7 @@ private fun SwitchSettingRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
-        ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         }

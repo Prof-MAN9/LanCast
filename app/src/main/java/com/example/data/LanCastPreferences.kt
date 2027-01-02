@@ -72,6 +72,19 @@ class LanCastPreferences(private val context: Context) {
         val CLOUD_PAIRING_CODE = stringPreferencesKey("cloud_pairing_code")
         val CLOUD_SIGNALING_TOKEN = stringPreferencesKey("cloud_signaling_token")
         val ALLOWED_CLOUD_DEVICES = stringSetPreferencesKey("allowed_cloud_devices")
+
+        // Stage 2: Playback history, favourites, continue watching & subtitles
+        val HISTORY_ITEMS_JSON = stringPreferencesKey("history_items_json")
+        val SUBTITLE_ENABLED = booleanPreferencesKey("subtitle_enabled")
+        val SUBTITLE_SIZE = stringPreferencesKey("subtitle_size")
+
+        // Stage 3: Saved TVs & first-run guide
+        val SAVED_SCREENS_JSON = stringPreferencesKey("saved_screens_json")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+
+        // Stage 4: Run of show & scheduled Boards
+        val RUN_OF_SHOW_JSON = stringPreferencesKey("run_of_show_json")
+        val SCHEDULED_BOARDS_JSON = stringPreferencesKey("scheduled_boards_json")
     }
 
     suspend fun runV7DefaultsMigrationIfNeeded() {
@@ -142,6 +155,36 @@ class LanCastPreferences(private val context: Context) {
             pinEnabled = prefs[Keys.PIN_ENABLED] ?: false,
             accessPin = prefs[Keys.ACCESS_PIN].orEmpty(),
         )
+    }
+
+    /**
+     * Enables a random 6-digit access PIN on first launch (when `PIN_ENABLED` has never
+     * been saved). Users who have already explicitly turned the PIN off keep their choice.
+     */
+    suspend fun ensureDefaultPinIfUnset(
+        pinGenerator: () -> String = { SecurityConfig.generateRandomSixDigitPin() },
+    ): SecurityConfig {
+        var resolved = SecurityConfig()
+        context.lanCastDataStore.edit { prefs ->
+            val hasExplicitChoice = prefs.contains(Keys.PIN_ENABLED)
+            if (!hasExplicitChoice) {
+                val pin = pinGenerator()
+                prefs[Keys.PIN_ENABLED] = true
+                prefs[Keys.ACCESS_PIN] = pin
+                resolved = SecurityConfig(pinEnabled = true, accessPin = pin)
+            } else {
+                val enabled = prefs[Keys.PIN_ENABLED] ?: false
+                val savedPin = prefs[Keys.ACCESS_PIN].orEmpty()
+                if (enabled && !SecurityConfig(pinEnabled = true, accessPin = savedPin).isPinValid) {
+                    val pin = pinGenerator()
+                    prefs[Keys.ACCESS_PIN] = pin
+                    resolved = SecurityConfig(pinEnabled = true, accessPin = pin)
+                } else {
+                    resolved = SecurityConfig(pinEnabled = enabled, accessPin = savedPin)
+                }
+            }
+        }
+        return resolved
     }
 
     val savedResilienceConfig: Flow<ResilienceConfig> = context.lanCastDataStore.data.map { prefs ->
@@ -215,6 +258,45 @@ class LanCastPreferences(private val context: Context) {
 
     val savedAllowedCloudDevices: Flow<Set<String>> = context.lanCastDataStore.data.map { prefs ->
         prefs[Keys.ALLOWED_CLOUD_DEVICES].orEmpty()
+    }
+
+    val savedPlaybackHistory: Flow<List<com.example.model.HistoryItem>> = context.lanCastDataStore.data.map { prefs ->
+        val rawJson = prefs[Keys.HISTORY_ITEMS_JSON].orEmpty()
+        if (rawJson.isNotBlank()) {
+            com.example.model.HistoryItem.deserializeList(rawJson)
+        } else {
+            val legacy = prefs[Keys.RECENT_URLS].orEmpty()
+                .split("\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            com.example.model.HistoryItem.fromLegacyRecentUrls(legacy)
+        }
+    }
+
+    val savedSubtitlePreferences: Flow<com.example.model.SubtitlePreferences> = context.lanCastDataStore.data.map { prefs ->
+        val sizeRaw = prefs[Keys.SUBTITLE_SIZE] ?: com.example.model.SubtitleSize.NORMAL.name
+        val size = com.example.model.SubtitleSize.entries.firstOrNull { it.name == sizeRaw }
+            ?: com.example.model.SubtitleSize.NORMAL
+        com.example.model.SubtitlePreferences(
+            enabled = prefs[Keys.SUBTITLE_ENABLED] ?: false,
+            size = size,
+        )
+    }
+
+    val savedScreens: Flow<List<com.example.model.SavedScreen>> = context.lanCastDataStore.data.map { prefs ->
+        com.example.model.SavedScreen.deserializeList(prefs[Keys.SAVED_SCREENS_JSON].orEmpty())
+    }
+
+    val hasCompletedOnboarding: Flow<Boolean> = context.lanCastDataStore.data.map { prefs ->
+        prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false
+    }
+
+    val savedRunOfShow: Flow<List<com.example.model.ShowItem>> = context.lanCastDataStore.data.map { prefs ->
+        com.example.model.ShowItem.deserializeList(prefs[Keys.RUN_OF_SHOW_JSON].orEmpty())
+    }
+
+    val savedScheduledBoards: Flow<List<com.example.model.ScheduledBoardEntry>> = context.lanCastDataStore.data.map { prefs ->
+        com.example.model.ScheduledBoardEntry.deserializeList(prefs[Keys.SCHEDULED_BOARDS_JSON].orEmpty())
     }
 
     suspend fun saveResolution(preset: ResolutionPreset) {
@@ -346,6 +428,53 @@ class LanCastPreferences(private val context: Context) {
     suspend fun saveAllowedCloudDevices(deviceIds: Set<String>) {
         context.lanCastDataStore.edit { prefs ->
             prefs[Keys.ALLOWED_CLOUD_DEVICES] = deviceIds
+        }
+    }
+
+    suspend fun savePlaybackHistory(items: List<com.example.model.HistoryItem>) {
+        context.lanCastDataStore.edit { prefs ->
+            val trimmed = items.take(com.example.model.HistoryItem.MAX_HISTORY_ITEMS)
+            prefs[Keys.HISTORY_ITEMS_JSON] = com.example.model.HistoryItem.serializeList(trimmed)
+        }
+    }
+
+    suspend fun clearPlaybackHistory(keepFavorites: Boolean = true) {
+        context.lanCastDataStore.edit { prefs ->
+            val existing = com.example.model.HistoryItem.deserializeList(prefs[Keys.HISTORY_ITEMS_JSON].orEmpty())
+            val remaining = if (keepFavorites) existing.filter { it.isFavorite } else emptyList()
+            prefs[Keys.HISTORY_ITEMS_JSON] = com.example.model.HistoryItem.serializeList(remaining)
+            if (!keepFavorites) prefs[Keys.RECENT_URLS] = ""
+        }
+    }
+
+    suspend fun saveSubtitlePreferences(subPrefs: com.example.model.SubtitlePreferences) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.SUBTITLE_ENABLED] = subPrefs.enabled
+            prefs[Keys.SUBTITLE_SIZE] = subPrefs.size.name
+        }
+    }
+
+    suspend fun saveSavedScreens(items: List<com.example.model.SavedScreen>) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.SAVED_SCREENS_JSON] = com.example.model.SavedScreen.serializeList(items)
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.HAS_COMPLETED_ONBOARDING] = completed
+        }
+    }
+
+    suspend fun saveRunOfShow(items: List<com.example.model.ShowItem>) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.RUN_OF_SHOW_JSON] = com.example.model.ShowItem.serializeList(items)
+        }
+    }
+
+    suspend fun saveScheduledBoards(items: List<com.example.model.ScheduledBoardEntry>) {
+        context.lanCastDataStore.edit { prefs ->
+            prefs[Keys.SCHEDULED_BOARDS_JSON] = com.example.model.ScheduledBoardEntry.serializeList(items)
         }
     }
 }

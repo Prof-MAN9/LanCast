@@ -545,7 +545,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             ScreenCaptureService.updateConfig(initialCfg)
             server.updateStreamOptions(audioQ, offload)
 
-            val security = prefs.savedSecurityConfig.first()
+            val security = prefs.ensureDefaultPinIfUnset()
             server.updateSecurityConfig(security)
 
             val resilience = prefs.savedResilienceConfig.first()
@@ -607,6 +607,81 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefs.savedBoardPresets.collect { presets ->
                 _uiState.update { it.copy(customBoardPresets = presets) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.savedPlaybackHistory.collect { history ->
+                _uiState.update { it.copy(playbackHistory = history) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.savedSubtitlePreferences.collect { subPrefs ->
+                _uiState.update { s ->
+                    s.copy(
+                        subtitlePrefs = subPrefs,
+                        castPlayback = s.castPlayback.copy(
+                            subtitleEnabled = subPrefs.enabled,
+                            subtitleScale = subPrefs.size.scale,
+                        ),
+                    )
+                }
+                val pb = _uiState.value.castPlayback
+                if (pb.isActive) {
+                    server.updateCastSubtitle(pb.subtitleUrl, pb.subtitleLabel, subPrefs.enabled, subPrefs.size.scale)
+                }
+            }
+        }
+        viewModelScope.launch {
+            ScreenCaptureService.privacyPausedFlow.collect { paused ->
+                _uiState.update { it.copy(privacyPaused = paused) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.savedScreens.collect { screens ->
+                _uiState.update { it.copy(savedScreens = screens) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.hasCompletedOnboarding.collect { done ->
+                _uiState.update { it.copy(hasCompletedOnboarding = done) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.savedRunOfShow.collect { items ->
+                _uiState.update { it.copy(runOfShow = items) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.savedScheduledBoards.collect { schedules ->
+                _uiState.update { it.copy(scheduledBoards = schedules) }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                qaGuestToken = server.audienceQa.getCurrentGuestToken(),
+                qaSubmissionsOpen = server.audienceQa.submissionsOpen,
+            )
+        }
+        viewModelScope.launch {
+            server.audienceQa.questions.collect { list ->
+                _uiState.update { it.copy(qaQuestions = list) }
+            }
+        }
+        viewModelScope.launch {
+            server.audienceQa.activeQuestion.collect { active ->
+                _uiState.update { it.copy(activeQaQuestion = active) }
+            }
+        }
+        viewModelScope.launch {
+            server.audienceQa.openState.collect { open ->
+                _uiState.update { it.copy(qaSubmissionsOpen = open) }
+            }
+        }
+        // Scheduled Board ticker: checks every 15s while a live cast/mirror session is active.
+        viewModelScope.launch {
+            while (isActive) {
+                delay(15_000L)
+                checkAndTriggerScheduledBoards(System.currentTimeMillis())
             }
         }
     }
@@ -710,6 +785,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                             ),
                         )
                     }
+                    maybePersistVideoProgress(prog.positionSeconds, prog.durationSeconds)
                 }
             }
         }
@@ -1035,6 +1111,21 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefs.saveBitrate(mbps) }
     }
 
+    fun applyMirrorQualityPreset(preset: com.example.model.MirrorQualityPreset) {
+        updateMirrorConfig {
+            copy(
+                resolution = preset.resolution,
+                frameRate = preset.frameRate,
+                bitrateMbps = preset.bitrateMbps,
+            )
+        }
+        viewModelScope.launch {
+            prefs.saveResolution(preset.resolution)
+            prefs.saveFrameRate(preset.frameRate)
+            prefs.saveBitrate(preset.bitrateMbps)
+        }
+    }
+
     fun setAudioQuality(preset: AudioQualityPreset) {
         updateMirrorConfig { copy(audioQuality = preset) }
         server.updateStreamOptions(preset, _uiState.value.mirrorConfig.receiverOffloadEnabled)
@@ -1124,7 +1215,280 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             disconnectCloudCast()
         }
         appContext.startService(ScreenCaptureService.buildStopIntent(appContext))
-        _uiState.update { it.copy(statusMessage = "Screen broadcast stopped.") }
+        ScreenCaptureService.setPrivacyPaused(false)
+        _uiState.update { it.copy(privacyPaused = false, statusMessage = "Screen broadcast stopped.") }
+    }
+
+    fun togglePrivacyPause() {
+        setPrivacyPause(!_uiState.value.privacyPaused)
+    }
+
+    fun setPrivacyPause(paused: Boolean) {
+        ScreenCaptureService.setPrivacyPaused(paused)
+        _uiState.update {
+            it.copy(
+                privacyPaused = paused,
+                statusMessage = if (paused) "Privacy pause ON — TV shows a blank screen and audio is muted." else "Privacy pause OFF — stream resumed.",
+            )
+        }
+        if (_uiState.value.isMirroring) {
+            runCatching {
+                val intent = Intent(appContext, ScreenCaptureService::class.java).apply {
+                    action = ScreenCaptureService.ACTION_TOGGLE_PRIVACY_PAUSE
+                    putExtra(ScreenCaptureService.EXTRA_SET_PRIVACY_PAUSED, paused)
+                }
+                appContext.startService(intent)
+            }
+        }
+    }
+
+    fun saveScreenForCurrentTv(customName: String) {
+        val cleanName = customName.trim().take(40)
+        if (cleanName.isEmpty()) return
+        val selected = _uiState.value.devices.firstOrNull { it.id == _uiState.value.selectedDeviceId }
+        val screen = com.example.model.SavedScreen(
+            id = "saved_${System.currentTimeMillis()}",
+            name = cleanName,
+            targetAddress = selected?.ip.orEmpty(),
+            port = selected?.port ?: _uiState.value.telemetry.serverPort,
+            type = selected?.type ?: ReceiverType.BROWSER_WATCH,
+            pairingCode = _uiState.value.telemetry.syncCode,
+            lastConnectedMs = System.currentTimeMillis(),
+        )
+        val next = (listOf(screen) + _uiState.value.savedScreens.filterNot {
+            it.name.equals(cleanName, ignoreCase = true) ||
+                (screen.targetAddress.isNotBlank() && it.targetAddress == screen.targetAddress && it.port == screen.port)
+        }).take(com.example.model.SavedScreen.MAX_SAVED_SCREENS)
+        _uiState.update { it.copy(savedScreens = next, statusMessage = "Saved \"$cleanName\".") }
+        viewModelScope.launch { prefs.saveSavedScreens(next) }
+    }
+
+    fun reconnectSavedScreen(screen: com.example.model.SavedScreen) {
+        val existing = _uiState.value.devices.firstOrNull {
+            (screen.targetAddress.isNotBlank() && it.ip == screen.targetAddress) ||
+                it.name.equals(screen.name, ignoreCase = true)
+        }
+        if (existing != null) {
+            selectDevice(existing.id)
+            showMessage("Selected ${screen.name}.")
+        } else if (screen.targetAddress.isNotBlank()) {
+            addManualTv(screen.name, screen.targetAddress, screen.port)
+        } else if (screen.pairingCode.isNotBlank()) {
+            setMode(AppMode.MIRROR)
+            showMessage("Enter pairing code ${screen.pairingCode} on ${screen.name}.")
+        }
+    }
+
+    fun forgetSavedScreen(screenId: String) {
+        val next = _uiState.value.savedScreens.filterNot { it.id == screenId }
+        _uiState.update { it.copy(savedScreens = next, statusMessage = "Forgot saved TV.") }
+        viewModelScope.launch { prefs.saveSavedScreens(next) }
+    }
+
+    fun handleScannedPairingCode(code: String, hostUrl: String?) {
+        val digits = code.filter { it.isDigit() }.take(6)
+        if (digits.length != 6) {
+            showMessage("Invalid pairing code.")
+            return
+        }
+        if (!hostUrl.isNullOrBlank()) {
+            val uri = runCatching { java.net.URI(hostUrl) }.getOrNull()
+            val host = uri?.host
+            val port = if (uri != null && uri.port > 0) uri.port else 8080
+            if (!host.isNullOrBlank() && host != _uiState.value.telemetry.localIp) {
+                addManualTv("TV $digits", host, port)
+                return
+            }
+        }
+        setShowQrModal(false)
+        showMessage("Pairing code $digits verified.")
+    }
+
+    fun completeOnboarding(targetTab: AppMode?) {
+        _uiState.update {
+            it.copy(
+                hasCompletedOnboarding = true,
+                activeMode = targetTab ?: it.activeMode,
+            )
+        }
+        viewModelScope.launch { prefs.setOnboardingCompleted(true) }
+    }
+
+    // --- Stage 4: Run of Show, Scheduled Boards, Laser Pointer, Audience Q&A ---
+
+    fun addCurrentBoardToShow() {
+        val draft = _uiState.value.boardDraft
+        val title = draft.title.ifBlank { draft.situation.label }
+        val json = draft.toJson().toString()
+        val item = com.example.model.ShowItem(
+            id = "show_${System.currentTimeMillis()}",
+            title = title,
+            kind = com.example.model.ShowItemKind.BOARD,
+            targetRef = json,
+        )
+        val next = (_uiState.value.runOfShow + item).take(com.example.model.ShowItem.MAX_ITEMS)
+        _uiState.update { it.copy(runOfShow = next, statusMessage = "Added Board \"$title\" to Run of Show.") }
+        viewModelScope.launch { prefs.saveRunOfShow(next) }
+    }
+
+    fun addCurrentVideoToShow() {
+        val pb = _uiState.value.castPlayback
+        val url = pb.directStreamUrl.ifBlank { pb.activeStreamUrl }.trim()
+        if (url.isEmpty()) return
+        val item = com.example.model.ShowItem(
+            id = "show_${System.currentTimeMillis()}",
+            title = pb.activeTitle.ifBlank { "Video" },
+            kind = com.example.model.ShowItemKind.VIDEO,
+            targetRef = url,
+        )
+        val next = (_uiState.value.runOfShow + item).take(com.example.model.ShowItem.MAX_ITEMS)
+        _uiState.update { it.copy(runOfShow = next, statusMessage = "Added \"${item.title}\" to Run of Show.") }
+        viewModelScope.launch { prefs.saveRunOfShow(next) }
+    }
+
+    fun stepShowBy(delta: Int) {
+        val list = _uiState.value.runOfShow
+        if (list.isEmpty()) return
+        val current = _uiState.value.activeShowIndex
+        val nextIdx = if (current !in list.indices) {
+            if (delta >= 0) 0 else list.lastIndex
+        } else {
+            (current + delta + list.size) % list.size
+        }
+        jumpShowTo(nextIdx)
+    }
+
+    fun jumpShowTo(index: Int) {
+        val list = _uiState.value.runOfShow
+        if (index !in list.indices) return
+        val item = list[index]
+        _uiState.update { it.copy(activeShowIndex = index) }
+        when (item.kind) {
+            com.example.model.ShowItemKind.BOARD -> {
+                val cfg = BoardConfig.fromJsonString(item.targetRef)
+                if (cfg != null) {
+                    updateBoardDraft(cfg)
+                    pushBoardLive(cfg)
+                }
+            }
+            com.example.model.ShowItemKind.VIDEO,
+            com.example.model.ShowItemKind.PRESENTATION, -> {
+                castPastedLink(item.targetRef)
+            }
+        }
+    }
+
+    fun moveShowItem(from: Int, to: Int) {
+        val list = _uiState.value.runOfShow.toMutableList()
+        if (from !in list.indices || to !in list.indices || from == to) return
+        val moved = list.removeAt(from)
+        list.add(to, moved)
+        _uiState.update { it.copy(runOfShow = list) }
+        viewModelScope.launch { prefs.saveRunOfShow(list) }
+    }
+
+    fun removeShowItem(id: String) {
+        val list = _uiState.value.runOfShow.filterNot { it.id == id }
+        val nextIdx = _uiState.value.activeShowIndex.coerceAtMost(list.lastIndex)
+        _uiState.update { it.copy(runOfShow = list, activeShowIndex = nextIdx) }
+        viewModelScope.launch { prefs.saveRunOfShow(list) }
+    }
+
+    fun scheduleCurrentBoard(hour: Int, minute: Int) {
+        val draft = _uiState.value.boardDraft
+        val entry = com.example.model.ScheduledBoardEntry(
+            id = "sched_${System.currentTimeMillis()}",
+            boardName = draft.title.ifBlank { draft.situation.label },
+            boardConfigJson = draft.toJson().toString(),
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            enabled = true,
+        )
+        val next = (listOf(entry) + _uiState.value.scheduledBoards).take(com.example.model.ScheduledBoardEntry.MAX_SCHEDULES)
+        _uiState.update {
+            it.copy(
+                scheduledBoards = next,
+                statusMessage = "Scheduled \"${entry.boardName}\" for ${entry.formattedTime}. Keep LanCast open.",
+            )
+        }
+        viewModelScope.launch { prefs.saveScheduledBoards(next) }
+    }
+
+    fun toggleScheduledBoard(id: String) {
+        val next = _uiState.value.scheduledBoards.map {
+            if (it.id == id) it.copy(enabled = !it.enabled) else it
+        }
+        _uiState.update { it.copy(scheduledBoards = next) }
+        viewModelScope.launch { prefs.saveScheduledBoards(next) }
+    }
+
+    fun removeScheduledBoard(id: String) {
+        val next = _uiState.value.scheduledBoards.filterNot { it.id == id }
+        _uiState.update { it.copy(scheduledBoards = next) }
+        viewModelScope.launch { prefs.saveScheduledBoards(next) }
+    }
+
+    private fun checkAndTriggerScheduledBoards(nowMs: Long) {
+        val state = _uiState.value
+        if (!state.castPlayback.isActive && !state.isMirroring) return
+        if (state.scheduledBoards.isEmpty()) return
+        var changed = false
+        var triggeredBoard: BoardConfig? = null
+        var triggeredName = ""
+        val updated = state.scheduledBoards.map { entry ->
+            val (shouldFire, key) = entry.shouldTriggerNow(nowMs)
+            if (shouldFire) {
+                changed = true
+                triggeredBoard = BoardConfig.fromJsonString(entry.boardConfigJson)
+                triggeredName = entry.boardName
+                entry.copy(lastTriggeredKey = key)
+            } else entry
+        }
+        if (changed) {
+            _uiState.update { it.copy(scheduledBoards = updated) }
+            viewModelScope.launch { prefs.saveScheduledBoards(updated) }
+            triggeredBoard?.let { cfg ->
+                updateBoardDraft(cfg)
+                pushBoardLive(cfg)
+                showMessage("Switched to scheduled Board: $triggeredName")
+            }
+        }
+    }
+
+    fun sendLaserPoint(x: Float, y: Float, active: Boolean) {
+        server.sendLaserPoint(x, y, active)
+    }
+
+    fun toggleQaSubmissionsOpen(open: Boolean) {
+        server.audienceQa.setSubmissionsOpen(open)
+        showMessage(if (open) "Audience questions open." else "Audience questions closed.")
+    }
+
+    fun rotateQaGuestLink() {
+        val next = server.audienceQa.rotateGuestToken()
+        _uiState.update { it.copy(qaGuestToken = next, statusMessage = "Created a new guest Q&A link.") }
+    }
+
+    fun approveQaQuestion(id: String) {
+        server.audienceQa.approve(id)
+    }
+
+    fun dismissQaQuestion(id: String) {
+        server.audienceQa.dismiss(id)
+        server.notifyQaChanged()
+    }
+
+    fun showQaOnTv(id: String) {
+        if (server.audienceQa.showOnTv(id) != null) {
+            server.notifyQaChanged()
+            showMessage("Showing audience question on TV.")
+        }
+    }
+
+    fun clearQaFromTv() {
+        server.audienceQa.clearFromTv()
+        server.notifyQaChanged()
+        showMessage("Cleared question from TV.")
     }
 
     // --- Cross-Network PeerJS + Metered TURN Casting ---
@@ -2140,7 +2504,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     fun handleSharedText(rawText: String?) {
         val url = com.example.util.SharedUrlParser.extractFirstHttpUrl(rawText) ?: return
-        setMode(AppMode.CASTOR)
+        setMode(AppMode.CAST)
         setCastSourceTab(CastSourceTab.URL)
         castPastedLink(url)
     }
@@ -2364,6 +2728,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         dlnaPollJob?.cancel()
         slideshowJob?.cancel()
         viewModelScope.launch { prefs.pushRecentUrl(url) }
+        recordHistoryItem(title = title, urlOrMediaId = url, kind = CastMediaKind.YOUTUBE)
         val vid = yt.videoId.orEmpty()
         val pid = yt.playlistId.orEmpty()
         server.updateCastState(
@@ -2409,6 +2774,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         dlnaPollJob?.cancel()
         slideshowJob?.cancel()
         viewModelScope.launch { prefs.pushRecentUrl(url) }
+        recordHistoryItem(title = title, urlOrMediaId = url, kind = CastMediaKind.WEBPAGE)
         val nonce = System.currentTimeMillis()
         server.updateCastState(
             active = true,
@@ -2467,6 +2833,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             res.fold(
                 onSuccess = { media ->
                     prefs.pushRecentUrl(url)
+                    recordHistoryItem(title = media.title, urlOrMediaId = url, kind = CastMediaKind.VIDEO, thumbnailUrl = media.thumbnailUrl.orEmpty())
                     _uiState.update { it.copy(linkCast = LinkCastUiState(targetUrl = url)) }
                     castMediaToSelected(media, forceWatch = false)
                 },
@@ -2490,6 +2857,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     ) {
         refreshNetworkIp()
         viewModelScope.launch { prefs.pushRecentUrl(url) }
+        recordHistoryItem(title = title, urlOrMediaId = url, kind = kind)
         val target = _uiState.value.devices.firstOrNull { it.id == _uiState.value.selectedDeviceId }
         if (target == null || target.type == ReceiverType.BROWSER_WATCH ||
             (target.type == ReceiverType.MANUAL_IP && target.avTransportUrl == null)
@@ -2529,11 +2897,16 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
+        server.allowExplicitCastUrl(url)
+        val dlnaDirectUrl = appendPinTokenIfNeeded(
+            url,
+            url.contains("/api/proxy") || url.contains("/api/local/") || url.contains("/api/slides/"),
+        )
         dlnaCastJob?.cancel()
         dlnaCastJob = viewModelScope.launch {
             val res = dlna.castToDlnaDevice(
                 device = target,
-                streamUrl = url,
+                streamUrl = dlnaDirectUrl,
                 title = title,
                 contentType = mimeType,
             )
@@ -2671,6 +3044,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     null
                 }
                 val baseUrl = _uiState.value.telemetry.baseUrl
+                server.allowExplicitCastUrl(target)
                 extractor.extract(
                     rawInput = target,
                     localBaseUrl = baseUrl,
@@ -2691,6 +3065,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                         "OK format=${media.format} top=$topLabel hls=${media.isHls} proxy=${media.useProxy} candidates=${media.candidates.size} title=${media.title.take(60)} url=${media.streamUrl.take(120)}",
                     )
                     prefs.pushRecentUrl(target)
+                    recordHistoryItem(title = media.title, urlOrMediaId = target, kind = CastMediaKind.VIDEO, thumbnailUrl = media.thumbnailUrl.orEmpty())
                     _uiState.update { s ->
                         s.copy(
                             isExtracting = false,
@@ -3027,6 +3402,14 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 audioUrl = audioUrl,
                 directAudioUrl = directAudioUrl,
             )
+            val subPrefs = _uiState.value.subtitlePrefs
+            val initialSub = if (subPrefs.enabled) syncedMedia.subtitles.firstOrNull() else null
+            server.updateCastSubtitle(
+                url = initialSub?.url.orEmpty(),
+                label = initialSub?.label.orEmpty(),
+                enabled = subPrefs.enabled && initialSub != null,
+                scale = subPrefs.size.scale,
+            )
             dlnaPollJob?.cancel()
             _uiState.update { s ->
                 s.copy(
@@ -3045,6 +3428,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                         activeAudioUrl = audioUrl,
                         localAudioUrl = loopbackAudioUrl,
                         directAudioUrl = directAudioUrl,
+                        subtitleUrl = initialSub?.url.orEmpty(),
+                        subtitleLabel = initialSub?.label.orEmpty(),
+                        subtitleEnabled = subPrefs.enabled && initialSub != null,
+                        subtitleScale = subPrefs.size.scale,
+                        availableSubtitles = syncedMedia.subtitles,
                     ),
                     statusMessage = "Streaming to /watch (${s.telemetry.watchUrl})",
                 )
@@ -3175,6 +3563,243 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         } else if (target != null) {
             viewModelScope.launch { dlna.setVolumeDlna(target, clamped) }
         }
+    }
+
+    fun nudgeCastVolume(delta: Float) {
+        val pb = _uiState.value.castPlayback
+        if (!pb.isActive) return
+        val next = (pb.volume + delta).coerceIn(0f, 1f)
+        setCastVolume(next)
+        val pct = (next * 100f).toInt()
+        showMessage("TV volume: $pct%")
+    }
+
+    // --- Stage 2: History, Favourites, Continue Watching, Play Next & Subtitles ---
+
+    private var lastSavedProgressMs: Long = 0L
+
+    private fun maybePersistVideoProgress(posSec: Long, durSec: Long) {
+        val pb = _uiState.value.castPlayback
+        if (pb.activeMediaKind != CastMediaKind.VIDEO) return
+        val now = System.currentTimeMillis()
+        if (now - lastSavedProgressMs < 5_000L && posSec > 0L) return
+        lastSavedProgressMs = now
+        val key = pb.directStreamUrl.ifBlank { pb.activeStreamUrl }.trim()
+        if (key.isEmpty()) return
+        val current = _uiState.value.playbackHistory.toMutableList()
+        val idx = current.indexOfFirst { it.urlOrMediaId == key }
+        val updated = if (idx >= 0) {
+            val prev = current[idx]
+            current[idx] = prev.copy(
+                title = pb.activeTitle.ifBlank { prev.title },
+                positionSeconds = posSec.coerceAtLeast(0L),
+                durationSeconds = durSec.coerceAtLeast(prev.durationSeconds),
+                lastPlayedMs = now,
+            )
+            current
+        } else {
+            val item = com.example.model.HistoryItem(
+                id = "hist_${key.hashCode().toUInt()}",
+                title = pb.activeTitle.ifBlank { key.removePrefix("https://").removePrefix("http://").take(48) },
+                urlOrMediaId = key,
+                kind = pb.activeMediaKind,
+                lastPlayedMs = now,
+                positionSeconds = posSec.coerceAtLeast(0L),
+                durationSeconds = durSec.coerceAtLeast(0L),
+                isLocal = key.contains("/api/local/"),
+            )
+            (listOf(item) + current).take(com.example.model.HistoryItem.MAX_HISTORY_ITEMS)
+        }
+        _uiState.update { it.copy(playbackHistory = updated) }
+        viewModelScope.launch { prefs.savePlaybackHistory(updated) }
+    }
+
+    fun recordHistoryItem(
+        title: String,
+        urlOrMediaId: String,
+        kind: CastMediaKind,
+        thumbnailUrl: String = "",
+        isLocal: Boolean = false,
+    ) {
+        val clean = urlOrMediaId.trim()
+        if (clean.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val current = _uiState.value.playbackHistory.toMutableList()
+        val existingIdx = current.indexOfFirst { it.urlOrMediaId == clean }
+        val updatedItem = if (existingIdx >= 0) {
+            val old = current.removeAt(existingIdx)
+            old.copy(
+                title = title.ifBlank { old.title },
+                kind = kind,
+                thumbnailUrl = thumbnailUrl.ifBlank { old.thumbnailUrl },
+                lastPlayedMs = now,
+                isLocal = isLocal || old.isLocal,
+            )
+        } else {
+            com.example.model.HistoryItem(
+                id = "hist_${clean.hashCode().toUInt()}",
+                title = title.ifBlank { clean.removePrefix("https://").removePrefix("http://").take(48) },
+                urlOrMediaId = clean,
+                kind = kind,
+                thumbnailUrl = thumbnailUrl,
+                lastPlayedMs = now,
+                isLocal = isLocal,
+            )
+        }
+        val next = (listOf(updatedItem) + current).take(com.example.model.HistoryItem.MAX_HISTORY_ITEMS)
+        _uiState.update { it.copy(playbackHistory = next) }
+        viewModelScope.launch { prefs.savePlaybackHistory(next) }
+    }
+
+    fun toggleHistoryFavorite(itemId: String) {
+        val next = _uiState.value.playbackHistory.map { item ->
+            if (item.id == itemId) item.copy(isFavorite = !item.isFavorite) else item
+        }
+        _uiState.update { it.copy(playbackHistory = next) }
+        viewModelScope.launch { prefs.savePlaybackHistory(next) }
+    }
+
+    fun clearPlaybackHistory(keepFavorites: Boolean = true) {
+        val next = if (keepFavorites) _uiState.value.playbackHistory.filter { it.isFavorite } else emptyList()
+        _uiState.update { it.copy(playbackHistory = next) }
+        viewModelScope.launch { prefs.clearPlaybackHistory(keepFavorites) }
+        showMessage(if (keepFavorites) "Cleared recent items (favourites kept)." else "Cleared history.")
+    }
+
+    fun requestCastHistoryItem(item: com.example.model.HistoryItem) {
+        if (item.canResume) {
+            _uiState.update { it.copy(pendingResumePrompt = item) }
+        } else {
+            castHistoryItemNow(item, resumePositionSec = 0L)
+        }
+    }
+
+    fun dismissResumePrompt() {
+        _uiState.update { it.copy(pendingResumePrompt = null) }
+    }
+
+    fun castHistoryItemNow(item: com.example.model.HistoryItem, resumePositionSec: Long) {
+        _uiState.update { it.copy(pendingResumePrompt = null) }
+        if (item.isLocal) {
+            showMessage("Re-pick this local file from your phone to cast it again.")
+            return
+        }
+        castPastedLink(item.urlOrMediaId)
+        if (resumePositionSec > 0L) {
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(1_200L)
+                seekCast(resumePositionSec)
+            }
+        }
+    }
+
+    fun playNextLink(rawUrl: String, title: String = "", kind: CastMediaKind = CastMediaKind.VIDEO) {
+        val clean = rawUrl.trim()
+        if (clean.isEmpty()) return
+        val label = title.ifBlank { clean.removePrefix("https://").removePrefix("http://").take(42) }
+        val newItem = CastQueueItem(
+            id = "q_${System.currentTimeMillis()}_${clean.hashCode().toUInt()}",
+            title = label,
+            kind = kind,
+            streamUrl = clean,
+            directStreamUrl = clean,
+        )
+        val currentQueue = _uiState.value.castQueue.toMutableList()
+        val insertAt = (_uiState.value.currentQueueIndex + 1).coerceIn(0, currentQueue.size)
+        currentQueue.add(insertAt, newItem)
+        _uiState.update { it.copy(castQueue = currentQueue) }
+        recordHistoryItem(title = label, urlOrMediaId = clean, kind = kind)
+        showMessage("Added \"$label\" to Play Next.")
+    }
+
+    fun loadLocalSubtitleUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val content = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (content.isNullOrBlank()) {
+                withContext(Dispatchers.Main) { showMessage("Couldn't read that subtitle file.") }
+                return@launch
+            }
+            val fileName = runCatching {
+                getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
+                }
+            }.getOrNull()?.ifBlank { "Loaded Subtitles" } ?: "Loaded Subtitles"
+
+            val subPath = server.registerSubtitleVtt("local_${System.currentTimeMillis()}", content)
+            val track = com.example.model.SubtitleTrack(
+                id = "local_${System.currentTimeMillis()}",
+                label = fileName,
+                language = "und",
+                url = subPath,
+                isLocal = true,
+                isVtt = true,
+            )
+            withContext(Dispatchers.Main) {
+                val subPrefs = _uiState.value.subtitlePrefs.copy(enabled = true)
+                _uiState.update { s ->
+                    val existing = s.castPlayback.availableSubtitles.filterNot { it.url == track.url }
+                    s.copy(
+                        subtitlePrefs = subPrefs,
+                        castPlayback = s.castPlayback.copy(
+                            subtitleUrl = track.url,
+                            subtitleLabel = track.label,
+                            subtitleEnabled = true,
+                            subtitleScale = subPrefs.size.scale,
+                            availableSubtitles = listOf(track) + existing,
+                        ),
+                    )
+                }
+                server.updateCastSubtitle(track.url, track.label, true, subPrefs.size.scale)
+                viewModelScope.launch { prefs.saveSubtitlePreferences(subPrefs) }
+                showMessage("Loaded subtitles: $fileName")
+            }
+        }
+    }
+
+    fun selectSubtitleTrack(track: com.example.model.SubtitleTrack) {
+        val subPrefs = _uiState.value.subtitlePrefs.copy(enabled = true)
+        _uiState.update { s ->
+            s.copy(
+                subtitlePrefs = subPrefs,
+                castPlayback = s.castPlayback.copy(
+                    subtitleUrl = track.url,
+                    subtitleLabel = track.label,
+                    subtitleEnabled = true,
+                    subtitleScale = subPrefs.size.scale,
+                ),
+            )
+        }
+        server.updateCastSubtitle(track.url, track.label, true, subPrefs.size.scale)
+        viewModelScope.launch { prefs.saveSubtitlePreferences(subPrefs) }
+    }
+
+    fun toggleSubtitlesEnabled() {
+        val next = _uiState.value.subtitlePrefs.copy(enabled = !_uiState.value.subtitlePrefs.enabled)
+        _uiState.update { s ->
+            s.copy(
+                subtitlePrefs = next,
+                castPlayback = s.castPlayback.copy(subtitleEnabled = next.enabled),
+            )
+        }
+        val pb = _uiState.value.castPlayback
+        server.updateCastSubtitle(pb.subtitleUrl, pb.subtitleLabel, next.enabled, next.size.scale)
+        viewModelScope.launch { prefs.saveSubtitlePreferences(next) }
+    }
+
+    fun selectSubtitleSize(size: com.example.model.SubtitleSize) {
+        val next = _uiState.value.subtitlePrefs.copy(size = size)
+        _uiState.update { s ->
+            s.copy(
+                subtitlePrefs = next,
+                castPlayback = s.castPlayback.copy(subtitleScale = size.scale),
+            )
+        }
+        val pb = _uiState.value.castPlayback
+        server.updateCastSubtitle(pb.subtitleUrl, pb.subtitleLabel, next.enabled, size.scale)
+        viewModelScope.launch { prefs.saveSubtitlePreferences(next) }
     }
 
     fun toggleCastMute() {
@@ -3366,6 +3991,14 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     sizeBytes = entry.sizeBytes,
                     localMediaId = entry.id,
                     isHls = false,
+                )
+            }
+            newItems.firstOrNull()?.let { first ->
+                recordHistoryItem(
+                    title = first.title,
+                    urlOrMediaId = first.localMediaId?.let { "local://$it" } ?: first.streamUrl,
+                    kind = first.kind,
+                    isLocal = true,
                 )
             }
             val addToQueueOnly = _uiState.value.addPickedToQueue && _uiState.value.castPlayback.isActive
@@ -3777,9 +4410,16 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             directAudioUrl = synced.audioUrl,
         )
         _uiState.update { s ->
+            val nextQueue = s.castQueue.toMutableList()
+            val insertAt = if (s.castPlayback.isActive && s.currentQueueIndex in nextQueue.indices) {
+                (s.currentQueueIndex + 1).coerceIn(0, nextQueue.size)
+            } else {
+                nextQueue.size
+            }
+            nextQueue.add(insertAt, item)
             s.copy(
-                castQueue = s.castQueue + item,
-                statusMessage = "Queued \"${synced.title}\".",
+                castQueue = nextQueue,
+                statusMessage = "Added \"${synced.title}\" to Play Next.",
             )
         }
     }
@@ -3795,11 +4435,14 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun appendPinTokenIfNeeded(url: String, isLocalOrProxy: Boolean): String {
-        if (!isLocalOrProxy || !_uiState.value.securityConfig.isLockActive || url.contains("token=")) {
+        if (!isLocalOrProxy || !_uiState.value.securityConfig.isLockActive) {
             return url
         }
-        val tok = URLEncoder.encode(server.getOrCreateInternalToken(), "UTF-8")
-        return "$url${if (url.contains("?")) "&" else "?"}token=$tok"
+        return if (url.contains("dlna_sig=") || url.contains("token=")) {
+            url
+        } else {
+            server.signDlnaMediaUrl(url)
+        }
     }
 
     fun playQueueItemAt(index: Int) {

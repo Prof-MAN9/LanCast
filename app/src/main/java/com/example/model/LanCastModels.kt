@@ -1,9 +1,29 @@
 package com.example.model
 
 enum class AppMode(val label: String) {
-    SCREENSTREAM("Mirror"),
-    CASTOR("Cast"),
+    CAST("Cast"),
+    MIRROR("Mirror"),
+    BOARD("Board"),
     SETTINGS("Settings"),
+}
+
+enum class MirrorQualityPreset(
+    val label: String,
+    val subtitle: String,
+    val resolution: ResolutionPreset,
+    val frameRate: FrameRatePreset,
+    val bitrateMbps: Float,
+) {
+    SMOOTH("Smooth", "480p · 15 fps · Low Wi-Fi", ResolutionPreset.SD_480, FrameRatePreset.FPS_15, 2.0f),
+    BALANCED("Balanced", "720p · 30 fps · Best mix", ResolutionPreset.HD_720, FrameRatePreset.FPS_30, 4.0f),
+    SHARP("Sharp", "1080p · 60 fps · Crisp HD", ResolutionPreset.FHD_1080, FrameRatePreset.FPS_60, 8.0f),
+    ;
+
+    companion object {
+        fun fromConfig(config: MirrorConfig): MirrorQualityPreset? = entries.firstOrNull {
+            it.resolution == config.resolution && it.frameRate == config.frameRate
+        }
+    }
 }
 
 enum class StreamStatus(val label: String) {
@@ -193,6 +213,14 @@ data class SecurityConfig(
 
     val isLockActive: Boolean
         get() = pinEnabled && isPinValid
+
+    companion object {
+        private val pinRandom = java.security.SecureRandom()
+
+        fun generateRandomSixDigitPin(random: java.security.SecureRandom = pinRandom): String {
+            return String.format(java.util.Locale.US, "%06d", random.nextInt(1_000_000))
+        }
+    }
 }
 
 data class ResilienceConfig(
@@ -306,6 +334,7 @@ data class ExtractedMedia(
     val thumbnailUrl: String? = null,
     val candidates: List<StreamCandidate> = emptyList(),
     val extractionSource: String = "",
+    val subtitles: List<SubtitleTrack> = emptyList(),
 ) {
     val effectiveUrl: String
         get() = if (useProxy) proxyUrl else streamUrl
@@ -366,6 +395,11 @@ data class CastPlaybackState(
     val youtubeVideoId: String = "",
     val youtubePlaylistId: String = "",
     val youtubeStartSeconds: Long = 0L,
+    val subtitleUrl: String = "",
+    val subtitleLabel: String = "",
+    val subtitleEnabled: Boolean = false,
+    val subtitleScale: Float = 1.0f,
+    val availableSubtitles: List<SubtitleTrack> = emptyList(),
 )
 
 data class LiveTelemetry(
@@ -431,7 +465,7 @@ data class CloudCastUiState(
 )
 
 data class BroadcastUiState(
-    val activeMode: AppMode = AppMode.SCREENSTREAM,
+    val activeMode: AppMode = AppMode.CAST,
     val status: StreamStatus = StreamStatus.IDLE,
     val isMirroring: Boolean = false,
     val isScanningDevices: Boolean = false,
@@ -490,6 +524,19 @@ data class BroadcastUiState(
     val extractionHitsCount: Int = 0,
     val cloudCast: CloudCastUiState = CloudCastUiState(),
     val linkCast: LinkCastUiState = LinkCastUiState(),
+    val playbackHistory: List<HistoryItem> = emptyList(),
+    val subtitlePrefs: SubtitlePreferences = SubtitlePreferences(),
+    val pendingResumePrompt: HistoryItem? = null,
+    val privacyPaused: Boolean = false,
+    val savedScreens: List<SavedScreen> = emptyList(),
+    val hasCompletedOnboarding: Boolean = true,
+    val runOfShow: List<ShowItem> = emptyList(),
+    val activeShowIndex: Int = -1,
+    val scheduledBoards: List<ScheduledBoardEntry> = emptyList(),
+    val qaGuestToken: String = "",
+    val qaSubmissionsOpen: Boolean = true,
+    val qaQuestions: List<AudienceQuestion> = emptyList(),
+    val activeQaQuestion: AudienceQuestion? = null,
 )
 
 enum class LinkCastPhase {

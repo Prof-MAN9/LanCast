@@ -191,14 +191,8 @@
 
       <h2>3. Optional Cloud &amp; Third-Party Services</h2>
 
-      <h3>Firebase Authentication &amp; Cloud Firestore (Cloud Slide Bookmarks)</h3>
-      <p>If you sign in with Google under Cloud Slide Sync, LanCast uses Google Credential Manager and Firebase Authentication to identify your account (<code>uid</code>, display name, and email). Cloud Firestore stores your sync profile and presentation bookmarks (<code>title</code>, <code>provider</code>, <code>url</code>, <code>embedUrl</code>, <code>notes</code>, <code>fileName</code>, and timestamps) under <code>/users/{uid}</code>, protected by per-user security rules. OAuth tokens for OneDrive or Google Slides are never stored in Firestore.</p>
-
-      <h3>Microsoft OneDrive &amp; PowerPoint (Microsoft Graph API)</h3>
-      <p>If you connect OneDrive via OAuth 2.0 (PKCE) with redirect URI <code>lancast://oauth/onedrive</code> (scopes: <code>offline_access</code>, <code>Files.Read</code>, <code>User.Read</code>), LanCast reads your Microsoft profile, searches for PowerPoint and PDF files, and downloads selected decks (or previews) strictly for remote slide rendering and control. LanCast does not upload, edit, or delete your OneDrive files.</p>
-
-      <h3>Google Slides &amp; Google Drive API</h3>
-      <p>If you connect Google Slides via OAuth 2.0 (PKCE) with redirect URI <code>lancast://oauth/google</code> (scopes: <code>openid</code>, <code>email</code>, <code>profile</code>, <code>drive.readonly</code>, <code>presentations.readonly</code>), LanCast lists your presentations, reads slide metadata and speaker notes, and caches slide preview images locally for remote presenting. LanCast does not edit, create, or delete your Drive files or presentations.</p>
+      <h3>Shared Presentation Links (&ldquo;Anyone with the link&rdquo;)</h3>
+      <p>If you paste a publicly shared Google Slides, PowerPoint/OneDrive, or PDF link, LanCast fetches it directly from your device without signing into any Google or Microsoft account or storing OAuth tokens. When direct PDF export is available, pages are rendered locally inside the app&rsquo;s private cache directory; otherwise the receiver loads the provider&rsquo;s official embed URL.</p>
 
       <h3>Cloud Cast Signaling, STUN &amp; TURN Relay</h3>
       <p>When using WebRTC or cross-network pairing, LanCast uses PeerJS Cloud signaling (<code>wss://0.peerjs.com</code>) to exchange pairing codes, SDP offers/answers, and ICE candidates. When STUN/TURN fallback is enabled, LanCast uses Google&rsquo;s public STUN server (<code>stun:stun.l.google.com:19302</code>) and dynamically fetched Metered STUN/TURN credentials; your IP address may be visible to those servers and media may relay through TURN when a direct peer-to-peer path is unavailable.</p>
@@ -211,10 +205,10 @@
 
       <h2>4. Security Safeguards</h2>
       <ul>
-        <li>OneDrive and Google Slides use <strong>OAuth 2.0 Authorization Code flow with PKCE (S256)</strong> and cryptographic <code>state</code> validation.</li>
-        <li>Cloud slide OAuth tokens are encrypted locally with <strong>Android Keystore (AES-256-GCM)</strong> and are never logged, transmitted to receivers, or stored in Firestore.</li>
-        <li>Optional access PIN protection gates local streaming endpoints (<code>/api/local/</code>, <code>/api/slides/</code>, <code>/api/proxy</code>, <code>/stream.mjpg</code>, <code>/ws</code>). Local slide serving validates filenames and confines reads to the app&rsquo;s slide cache directory.</li>
-        <li>Android Auto Backup is enabled on the app manifest; Keystore-bound encryption keys cannot be decrypted outside the original device keystore.</li>
+        <li>Access PIN protection gates local streaming, presentation, proxy, and control endpoints (<code>/watch</code>, <code>/api/local/</code>, <code>/api/slides/</code>, <code>/api/proxy</code>, <code>/stream.mjpg</code>, <code>/ws</code>).</li>
+        <li>Proxy and DLNA media URLs use per-session cryptographic signatures so unsigned or tampered requests are refused.</li>
+        <li>Local slide serving validates filenames and confines reads to the app&rsquo;s slide cache directory.</li>
+        <li>Android Auto Backup is enabled on the app manifest and governed by your device&rsquo;s backup settings.</li>
       </ul>
 
       <h2>5. Android Permissions</h2>
@@ -263,8 +257,6 @@
       <h2>6. Data Retention &amp; Your Choices</h2>
       <ul>
         <li><strong>Stop streaming immediately:</strong> Tap <strong>Stop</strong> in the app or notification shade to shut down capture and the local server.</li>
-        <li><strong>Disconnect OneDrive or Google Slides:</strong> Tap <strong>Unlink</strong> in the Files tab to wipe locally encrypted tokens and clear synced deck lists. You can also revoke access at <a href="https://account.live.com/consent/Manage" target="_blank" rel="noopener noreferrer">Microsoft Account Permissions</a> or <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Security</a>.</li>
-        <li><strong>Delete Firebase Cloud Slide Sync data:</strong> Delete decks inside the app, sign out of Google Slide Sync, or submit a deletion request via GitHub Issues below.</li>
         <li><strong>Remove local data:</strong> Clear LanCast&rsquo;s app storage/cache in Android Settings or uninstall the app.</li>
       </ul>
 

@@ -156,6 +156,8 @@ fun TopBrandHeader(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onOpenQr: () -> Unit,
+    selectedDeviceName: String = "Browser TV",
+    onOpenTvPicker: (() -> Unit)? = null,
     onOpenHelp: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -163,19 +165,19 @@ fun TopBrandHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ThemedLanCastLogo(
                 contentDescription = "LanCast logo",
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(30.dp)
                     .testTag("header_brand_logo"),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -184,40 +186,73 @@ fun TopBrandHeader(
                         text = "Lan",
                         fontFamily = SpaceGrotesk,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
+                        fontSize = 20.sp,
                         color = cs.onSurface,
                     )
                     Text(
                         text = "Cast",
                         fontFamily = SpaceGrotesk,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
+                        fontSize = 20.sp,
                         color = cs.primary,
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     StatusBadge(status = status)
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = if (telemetry.serverRunning) {
-                        val codePart = if (telemetry.syncCode.isNotBlank()) "Code ${telemetry.syncCode} · " else ""
-                        val lockLabel = if (telemetry.pinRequired) " · PIN" else ""
-                        "$codePart${telemetry.localIp}:${telemetry.serverPort}$lockLabel"
-                    } else {
-                        "Connect to Wi-Fi to broadcast"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (telemetry.syncCode.isNotBlank() || telemetry.serverRunning) {
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = if (telemetry.serverRunning) {
+                            val codePart = if (telemetry.syncCode.isNotBlank()) "Code ${telemetry.syncCode}" else "${telemetry.localIp}:${telemetry.serverPort}"
+                            val lockLabel = if (telemetry.pinRequired) " · PIN" else ""
+                            "$codePart$lockLabel"
+                        } else {
+                            "Connect to Wi-Fi"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            if (onOpenTvPicker != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = cs.secondaryContainer,
+                    onClick = onOpenTvPicker,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("tv_target_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_tv),
+                            contentDescription = "Choose TV",
+                            tint = cs.onSecondaryContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = selectedDeviceName.ifBlank { "TV" }.take(12),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
             if (onOpenHelp != null) {
                 IconButton(
                     onClick = onOpenHelp,
@@ -225,36 +260,11 @@ fun TopBrandHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Info,
-                        contentDescription = "How LanCast works",
+                        contentDescription = "Help",
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
                 }
-            }
-            IconButton(
-                onClick = onToggleTheme,
-                modifier = Modifier.testTag("header_theme_toggle"),
-            ) {
-                Icon(
-                    painter = painterResource(if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode),
-                    contentDescription = if (isDarkTheme) "Switch to light theme" else "Switch to dark theme",
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            FilledTonalIconButton(
-                onClick = onOpenQr,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = cs.primaryContainer,
-                    contentColor = cs.onPrimaryContainer,
-                ),
-                modifier = Modifier.testTag("header_qr_button"),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_qr_code),
-                    contentDescription = "Open QR Code Modal",
-                    modifier = Modifier.size(20.dp),
-                )
             }
         }
     }

@@ -1,7 +1,6 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -112,14 +111,39 @@ android {
   }
 }
 
+abstract class CopyHostedReceiverTask : DefaultTask() {
+  @get:InputFile
+  abstract val sourceHtml: RegularFileProperty
+
+  @get:OutputDirectory
+  abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun copy() {
+    val target = outputDir.file("netlify_receiver.html").get().asFile
+    target.parentFile.mkdirs()
+    sourceHtml.get().asFile.copyTo(target, overwrite = true)
+  }
+}
+
+androidComponents {
+  onVariants { variant ->
+    val taskName = "copyHostedReceiverAsset${variant.name.replaceFirstChar { it.uppercase() }}"
+    val copyTask = tasks.register<CopyHostedReceiverTask>(taskName) {
+      sourceHtml.set(rootProject.layout.projectDirectory.file("netlify-receiver/index.html"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(copyTask, CopyHostedReceiverTask::outputDir)
+  }
+}
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
   // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
@@ -142,12 +166,6 @@ dependencies {
   // implementation(libs.retrofit)
   implementation(libs.zxing.core)
   implementation(libs.stream.webrtc)
-  // implementation(platform(libs.firebase.bom))
-  // implementation(libs.firebase.firestore)
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
   implementation("io.github.junkfood02.youtubedl-android:library:0.18.1") {
     exclude(group = "androidx.appcompat")
     exclude(group = "androidx.fragment")

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -98,8 +99,13 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_REQUEST_START_MIRROR = "extra_request_start_mirror"
+    }
+
     private val viewModel: LanCastViewModel by viewModels()
     private val cloudSlidesViewModel: CloudSlidesViewModel by viewModels()
+    private val pendingStartMirrorFromTile = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,12 +116,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val systemDark = isSystemInDarkTheme()
             var isDarkTheme by rememberSaveable { mutableStateOf(systemDark) }
+            val startMirrorTrigger by pendingStartMirrorFromTile
             LanCastTheme(darkTheme = isDarkTheme, dynamicColor = true) {
                 LanCastApp(
                     viewModel = viewModel,
                     cloudSlidesViewModel = cloudSlidesViewModel,
                     isDarkTheme = isDarkTheme,
                     onToggleTheme = { isDarkTheme = !isDarkTheme },
+                    startMirrorFromTile = startMirrorTrigger,
+                    onConsumedTileStartMirror = { pendingStartMirrorFromTile.value = false },
                 )
             }
         }
@@ -129,16 +138,39 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingShareIntent(incoming: Intent?) {
         if (incoming == null) return
-        if (incoming.action != Intent.ACTION_SEND) return
-        if (incoming.type?.startsWith("text/") != true) return
-        val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        incoming.removeExtra(Intent.EXTRA_TEXT)
-        viewModel.handleSharedText(sharedText)
+        if (incoming.getBooleanExtra(EXTRA_REQUEST_START_MIRROR, false)) {
+            incoming.removeExtra(EXTRA_REQUEST_START_MIRROR)
+            viewModel.setMode(AppMode.MIRROR)
+            pendingStartMirrorFromTile.value = true
+            return
+        }
+        when (val payload = com.example.util.ShareIntentParser.parse(incoming)) {
+            is com.example.util.ParsedSharePayload.SharedText -> {
+                incoming.removeExtra(Intent.EXTRA_TEXT)
+                viewModel.handleSharedText(payload.text)
+            }
+            is com.example.util.ParsedSharePayload.SharedMedia -> {
+                incoming.removeExtra(Intent.EXTRA_STREAM)
+                viewModel.setMode(AppMode.CAST)
+                viewModel.castLocalUris(payload.uris, payload.kind)
+            }
+            com.example.util.ParsedSharePayload.Empty -> Unit
+        }
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.refreshNetworkIp()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val isCasting = viewModel.uiState.value.castPlayback.isActive
+        if (isCasting && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 0.05f else -0.05f
+            viewModel.nudgeCastVolume(delta)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }
 
@@ -148,13 +180,26 @@ private fun LanCastApp(
     cloudSlidesViewModel: CloudSlidesViewModel,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
+    startMirrorFromTile: Boolean = false,
+    onConsumedTileStartMirror: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val incomingVideoTrack by viewModel.incomingRemoteVideoTrack.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val cloudSlidesState by cloudSlidesViewModel.uiState.collectAsStateWithLifecycle()
     var showHelpModal by rememberSaveable { mutableStateOf(false) }
+    var showTvPickerSheet by rememberSaveable { mutableStateOf(false) }
+    var showNowPlayingSheet by rememberSaveable { mutableStateOf(false) }
+    var showQrScannerDialog by rememberSaveable { mutableStateOf(false) }
+    var manualOpenFirstRunGuide by rememberSaveable { mutableStateOf(false) }
+
+    val selectedDeviceName = remember(state.devices, state.selectedDeviceId) {
+        (state.devices.firstOrNull { it.isSelected } ?: state.devices.firstOrNull())?.name
+            ?.replace("Browser /watch", "Browser TV")
+            ?: "Browser TV"
+    }
 
     LaunchedEffect(cs, isDarkTheme) {
         viewModel.updateThemePalette(
@@ -168,8 +213,8 @@ private fun LanCastApp(
         viewModel.clearStatusMessage()
     }
 
-    BackHandler(enabled = state.activeMode != AppMode.SCREENSTREAM) {
-        viewModel.setMode(AppMode.SCREENSTREAM)
+    BackHandler(enabled = state.activeMode != AppMode.CAST) {
+        viewModel.setMode(AppMode.CAST)
     }
 
     LaunchedEffect(Unit) {
@@ -243,11 +288,26 @@ private fun LanCastApp(
         }
     }
 
+    LaunchedEffect(startMirrorFromTile) {
+        if (startMirrorFromTile) {
+            onConsumedTileStartMirror()
+            if (!state.isMirroring) requestStartMirror()
+        }
+    }
+
     val requestToggleMic: () -> Unit = {
         if (!state.mirrorConfig.micEnabled && !state.hasMicPermission) {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
             viewModel.toggleMicAudio()
+        }
+    }
+
+    val stopActiveNowPlaying: () -> Unit = {
+        when {
+            state.isMirroring -> viewModel.stopMirrorService()
+            cloudSlidesState.presentation.isActive -> cloudSlidesViewModel.endPresentation { viewModel.stopCast() }
+            else -> viewModel.stopCast()
         }
     }
 
@@ -261,19 +321,28 @@ private fun LanCastApp(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (!isWide) {
-                    NavigationBar(
-                        containerColor = cs.surfaceContainer,
-                        tonalElevation = 2.dp,
-                    ) {
-                        AppMode.entries.forEach { mode ->
-                            val selected = state.activeMode == mode
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.setMode(mode) },
-                                icon = { ModeNavIcon(mode = mode, selected = selected) },
-                                label = { Text(text = mode.label, maxLines = 1) },
-                                modifier = Modifier.testTag("mode_tab_${mode.name.lowercase(Locale.US)}"),
-                            )
+                    Column {
+                        com.example.ui.components.NowPlayingBar(
+                            state = state,
+                            presentation = cloudSlidesState.presentation,
+                            onExpand = { showNowPlayingSheet = true },
+                            onTogglePlayPause = { viewModel.toggleCastPlayPause() },
+                            onStop = stopActiveNowPlaying,
+                        )
+                        NavigationBar(
+                            containerColor = cs.surfaceContainer,
+                            tonalElevation = 2.dp,
+                        ) {
+                            AppMode.entries.forEach { mode ->
+                                val selected = state.activeMode == mode
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { viewModel.setMode(mode) },
+                                    icon = { ModeNavIcon(mode = mode, selected = selected) },
+                                    label = { Text(text = mode.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("mode_tab_${mode.name.lowercase(Locale.US)}"),
+                                )
+                            }
                         }
                     }
                 }
@@ -331,6 +400,8 @@ private fun LanCastApp(
                                 isDarkTheme = isDarkTheme,
                                 onToggleTheme = onToggleTheme,
                                 onOpenQr = { viewModel.setShowQrModal(true) },
+                                selectedDeviceName = selectedDeviceName,
+                                onOpenTvPicker = { showTvPickerSheet = true },
                                 onOpenHelp = { showHelpModal = true },
                             )
                             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f))
@@ -342,7 +413,16 @@ private fun LanCastApp(
                                 onToggleTheme = onToggleTheme,
                                 onStartMirror = requestStartMirror,
                                 onToggleMic = requestToggleMic,
+                                onOpenTvPicker = { showTvPickerSheet = true },
+                                onOpenFirstRunGuide = { manualOpenFirstRunGuide = true },
                                 modifier = Modifier.weight(1f),
+                            )
+                            com.example.ui.components.NowPlayingBar(
+                                state = state,
+                                presentation = cloudSlidesState.presentation,
+                                onExpand = { showNowPlayingSheet = true },
+                                onTogglePlayPause = { viewModel.toggleCastPlayPause() },
+                                onStop = stopActiveNowPlaying,
                             )
                         }
                     }
@@ -360,6 +440,8 @@ private fun LanCastApp(
                         isDarkTheme = isDarkTheme,
                         onToggleTheme = onToggleTheme,
                         onOpenQr = { viewModel.setShowQrModal(true) },
+                        selectedDeviceName = selectedDeviceName,
+                        onOpenTvPicker = { showTvPickerSheet = true },
                         onOpenHelp = { showHelpModal = true },
                     )
                     HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
@@ -371,11 +453,158 @@ private fun LanCastApp(
                         onToggleTheme = onToggleTheme,
                         onStartMirror = requestStartMirror,
                         onToggleMic = requestToggleMic,
+                        onOpenTvPicker = { showTvPickerSheet = true },
+                        onOpenFirstRunGuide = { manualOpenFirstRunGuide = true },
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
+    }
+
+    if (showTvPickerSheet) {
+        val currentTv = state.devices.firstOrNull { it.id == state.selectedDeviceId }
+        com.example.ui.components.TvPickerSheet(
+            state = state,
+            onDismiss = { showTvPickerSheet = false },
+            onSelectDevice = { viewModel.selectDevice(it) },
+            onScanDevices = { viewModel.scanLanDevices() },
+            onOpenManualTvDialog = { viewModel.setShowManualTvDialog(true) },
+            onRemoveManualDevice = { viewModel.removeManualTv(it) },
+            onOpenQr = { viewModel.setShowQrModal(true) },
+            onCopyMessage = { viewModel.showMessage(it) },
+            extraHeaderContent = {
+                com.example.ui.components.SavedScreensHeaderSection(
+                    savedScreens = state.savedScreens,
+                    canSaveCurrentTv = currentTv != null,
+                    defaultSaveName = currentTv?.name?.replace("Browser /watch", "Browser TV").orEmpty().ifBlank { "My TV" },
+                    onScanQrClick = {
+                        showTvPickerSheet = false
+                        showQrScannerDialog = true
+                    },
+                    onSaveCurrentTv = { viewModel.saveScreenForCurrentTv(it) },
+                    onReconnectScreen = {
+                        showTvPickerSheet = false
+                        viewModel.reconnectSavedScreen(it)
+                    },
+                    onForgetScreen = { viewModel.forgetSavedScreen(it) },
+                )
+            },
+        )
+    }
+
+    if (showQrScannerDialog) {
+        com.example.ui.components.QrScannerDialog(
+            onPairingCodeAccepted = { code, hostUrl ->
+                showQrScannerDialog = false
+                viewModel.handleScannedPairingCode(code, hostUrl)
+            },
+            onDismiss = { showQrScannerDialog = false },
+        )
+    }
+
+    if (!state.hasCompletedOnboarding || manualOpenFirstRunGuide) {
+        com.example.ui.components.FirstRunGuideDialog(
+            syncCode = state.telemetry.syncCode,
+            watchUrl = state.telemetry.watchUrl,
+            onFinish = { goal ->
+                manualOpenFirstRunGuide = false
+                viewModel.completeOnboarding(goal?.targetTab)
+            },
+            onOpenQr = { viewModel.setShowQrModal(true) },
+            onOpenScanner = { showQrScannerDialog = true },
+            onDismiss = {
+                manualOpenFirstRunGuide = false
+                viewModel.completeOnboarding(null)
+            },
+        )
+    }
+
+    if (showNowPlayingSheet) {
+        val isDlnaTarget = state.devices.firstOrNull { it.id == state.castPlayback.targetDeviceId }?.type == com.example.model.ReceiverType.DLNA_UPNP
+        com.example.ui.components.NowPlayingSheet(
+            state = state,
+            onDismiss = { showNowPlayingSheet = false },
+            onStopMirror = { viewModel.stopMirrorService() },
+            onStopCast = stopActiveNowPlaying,
+            onTogglePlayPause = { viewModel.toggleCastPlayPause() },
+            onSeek = { viewModel.seekCast(it) },
+            onSkipBy = { viewModel.skipCastBy(it) },
+            onSelectCastStreamMode = { viewModel.setCastStreamMode(it) },
+            onLocalPlayerLog = { lvl, msg -> viewModel.onLocalPlayerLog(lvl, msg) },
+            onVolumeChange = { viewModel.setCastVolume(it) },
+            onToggleMute = { viewModel.toggleCastMute() },
+            onSelectPlaybackSpeed = { viewModel.setCastPlaybackSpeed(it) },
+            onToggleLoop = { viewModel.toggleCastLoop() },
+            onSkipQueueBy = { viewModel.skipQueueBy(it) },
+            onPlayQueueIndex = { viewModel.playQueueItemAt(it) },
+            onRemoveQueueItem = { viewModel.removeQueueItem(it) },
+            onClearQueue = { viewModel.clearCastQueue() },
+            onSelectSleepTimer = { viewModel.setSleepTimer(it) },
+            onAdjustBoardTimer = { viewModel.adjustActiveBoardTimer(it) },
+            onReloadWebPage = { viewModel.reloadWebPage() },
+            onScreenMirrorInstead = { url ->
+                if (!viewModel.prepareMirrorWithLink(url)) {
+                    requestStartMirror()
+                }
+            },
+            extraControls = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (state.isMirroring) {
+                        PrivacyPauseToggleButton(
+                            paused = state.privacyPaused,
+                            onToggle = { viewModel.togglePrivacyPause() },
+                        )
+                    }
+                    if (state.isMirroring ||
+                        state.castPlayback.activeMediaKind == com.example.model.CastMediaKind.IMAGE ||
+                        state.castPlayback.activeMediaKind == com.example.model.CastMediaKind.PDF ||
+                        cloudSlidesState.presentation.isActive
+                    ) {
+                        com.example.ui.components.LaserPointerPad(
+                            onLaserUpdate = { x, y, active -> viewModel.sendLaserPoint(x, y, active) },
+                        )
+                    }
+                    if (state.runOfShow.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { viewModel.stepShowBy(-1) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Text("Show Back", maxLines = 1)
+                            }
+                            androidx.compose.material3.Button(
+                                onClick = { viewModel.stepShowBy(1) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Text("Show Next", maxLines = 1)
+                            }
+                        }
+                    }
+                    com.example.ui.components.SubtitleControlsCard(
+                        playback = state.castPlayback,
+                        subtitlePrefs = state.subtitlePrefs,
+                        isDlnaTarget = isDlnaTarget,
+                        onLoadSubtitleUri = { viewModel.loadLocalSubtitleUri(it) },
+                        onSelectTrack = { viewModel.selectSubtitleTrack(it) },
+                        onToggleEnabled = { viewModel.toggleSubtitlesEnabled() },
+                        onSelectSize = { viewModel.selectSubtitleSize(it) },
+                    )
+                }
+            },
+        )
+    }
+
+    state.pendingResumePrompt?.let { resumeItem ->
+        com.example.ui.components.ResumePlaybackDialog(
+            item = resumeItem,
+            onResume = { viewModel.castHistoryItemNow(resumeItem, resumeItem.positionSeconds) },
+            onStartOver = { viewModel.castHistoryItemNow(resumeItem, 0L) },
+            onDismiss = { viewModel.dismissResumePrompt() },
+        )
     }
 
     if (state.showQrModal) {
@@ -443,7 +672,7 @@ private fun LanCastApp(
             onDismissRequest = { viewModel.denyPendingDevice(pendingApproval.requestId) },
             title = {
                 Text(
-                    text = "Allow this device?",
+                    text = "Allow this TV?",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -452,7 +681,7 @@ private fun LanCastApp(
                 val detail = if (pendingApproval.deviceId == null) {
                     "${pendingApproval.deviceLabel} wants to connect using your pairing code. It didn't share a device ID, so you'll be asked every time."
                 } else {
-                    "${pendingApproval.deviceLabel} wants to connect using your pairing code. Allowed devices won't be asked again when reconnecting."
+                    "${pendingApproval.deviceLabel} wants to connect using your pairing code. Allowed TVs won't be asked again when reconnecting."
                 }
                 Text(text = detail)
             },
@@ -483,13 +712,18 @@ private fun LanCastApp(
 @Composable
 private fun ModeNavIcon(mode: AppMode, selected: Boolean) {
     when (mode) {
-        AppMode.SCREENSTREAM -> Icon(
+        AppMode.CAST -> Icon(
+            painter = painterResource(if (selected) R.drawable.ic_cast_connected else R.drawable.ic_cast),
+            contentDescription = mode.label,
+            modifier = Modifier.size(22.dp),
+        )
+        AppMode.MIRROR -> Icon(
             painter = painterResource(R.drawable.ic_screen_share),
             contentDescription = mode.label,
             modifier = Modifier.size(22.dp),
         )
-        AppMode.CASTOR -> Icon(
-            painter = painterResource(if (selected) R.drawable.ic_cast_connected else R.drawable.ic_cast),
+        AppMode.BOARD -> Icon(
+            painter = painterResource(R.drawable.ic_tv),
             contentDescription = mode.label,
             modifier = Modifier.size(22.dp),
         )
@@ -510,9 +744,12 @@ private fun ActiveModeContent(
     onToggleTheme: () -> Unit,
     onStartMirror: () -> Unit,
     onToggleMic: () -> Unit,
+    onOpenTvPicker: () -> Unit,
+    onOpenFirstRunGuide: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val cloudSlidesState by cloudSlidesViewModel.uiState.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
     val broadcastPresentation: (ActivePresentationState) -> Unit = { pres ->
         when (pres.screenState) {
             PresentationScreenState.BLACKOUT -> viewModel.broadcastPresentationBlankScreen(
@@ -554,39 +791,11 @@ private fun ActiveModeContent(
         label = "modeCrossfade",
     ) { mode ->
         when (mode) {
-            AppMode.SCREENSTREAM -> {
-                val ctx = LocalContext.current
-                ScreenStreamScreen(
-                    state = state,
-                    onStartMirrorClick = onStartMirror,
-                    onStopMirrorClick = { viewModel.stopMirrorService() },
-                    onCopyUrl = { viewModel.showMessage(it) },
-                    onOpenQr = { viewModel.setShowQrModal(true) },
-                    onOpenSettings = { viewModel.setMode(AppMode.SETTINGS) },
-                    onToggleSystemAudio = { viewModel.toggleSystemAudio() },
-                    onToggleMicAudio = onToggleMic,
-                    onSystemGainChange = { viewModel.setSystemGain(it) },
-                    onMicGainChange = { viewModel.setMicGain(it) },
-                    onToggleSystemMute = { viewModel.toggleSystemMute() },
-                    onToggleMicMute = { viewModel.toggleMicMute() },
-                    onDisconnectCloudCast = { viewModel.disconnectCloudCast() },
-                    onReconnectCloudHost = { viewModel.reconnectCloudHost() },
-                    onAllowPendingDevice = { viewModel.allowPendingDevice(it) },
-                    onDenyPendingDevice = { viewModel.denyPendingDevice(it) },
-                    onForgetAllowedDevices = { viewModel.forgetAllowedDevices() },
-                    onCopyCloudDiagnostics = {
-                        val report = viewModel.buildCloudDiagnosticsReport()
-                        com.example.ui.components.copyToClipboard(ctx, report)
-                        viewModel.showMessage("Copied diagnostics (secrets & full IPs removed).")
-                    },
-                )
-            }
-            AppMode.CASTOR -> CastorScreen(
+            AppMode.CAST -> CastorScreen(
                 state = state,
                 onUrlChange = { viewModel.updateUrlInput(it) },
                 onCastLink = { viewModel.castPastedLink(it) },
                 onTryPageAnyway = { viewModel.tryCastWebPageAnyway() },
-                onReloadWebPage = { viewModel.reloadWebPage() },
                 onSwitchToWatchForLink = { viewModel.switchToWatchAndCastLink() },
                 onScreenMirrorLink = { url ->
                     if (!viewModel.prepareMirrorWithLink(url)) {
@@ -598,42 +807,30 @@ private fun ActiveModeContent(
                 onSelectCandidate = { viewModel.selectCandidate(it) },
                 onToggleProxy = { viewModel.toggleProxyMode() },
                 onClearExtracted = { viewModel.clearExtractedMedia() },
-                onScanDevices = { viewModel.scanLanDevices() },
-                onOpenManualTvDialog = { viewModel.setShowManualTvDialog(true) },
-                onSelectDevice = { viewModel.selectDevice(it) },
-                onRemoveManualDevice = { viewModel.removeManualTv(it) },
                 onCastCurrent = { viewModel.castCurrentMedia() },
                 onRouteToWatch = { viewModel.routeToWatchReceiver() },
-                onTogglePlayPause = { viewModel.toggleCastPlayPause() },
-                onSeek = { viewModel.seekCast(it) },
-                onSkipBy = { viewModel.skipCastBy(it) },
                 onSelectCastStreamMode = { viewModel.setCastStreamMode(it) },
                 onLocalPlayerLog = { lvl, msg -> viewModel.onLocalPlayerLog(lvl, msg) },
-                onVolumeChange = { viewModel.setCastVolume(it) },
-                onToggleMute = { viewModel.toggleCastMute() },
-                onStopCast = { viewModel.stopCast() },
                 onToggleAutoFailover = { viewModel.toggleAutoFailoverCast() },
-                onSelectSourceTab = { viewModel.setCastSourceTab(it) },
                 onToggleAddPickedToQueue = { viewModel.toggleAddPickedToQueue() },
                 onSelectSlideshowInterval = { viewModel.setSlideshowInterval(it) },
                 onCastLocalUris = { uris, kind -> viewModel.castLocalUris(uris, kind) },
-                onUpdateBoardDraft = { viewModel.updateBoardDraft(it) },
-                onCastBoard = { viewModel.pushBoardLive(it) },
-                onToggleBoardInstantSync = { viewModel.toggleBoardInstantSync() },
-                onPickBoardBackgroundImage = { viewModel.setBoardBackgroundImage(it) },
-                onSaveBoardPreset = { name, cfg -> viewModel.saveBoardPreset(name, cfg) },
-                onDuplicateBoardPreset = { viewModel.duplicateBoardPreset(it) },
-                onDeleteBoardPreset = { viewModel.deleteBoardPreset(it) },
-                onAdjustBoardTimer = { viewModel.adjustActiveBoardTimer(it) },
-                resolveLocalBoardBgUrl = { viewModel.resolveLocalBoardImageUrl(it) },
+                onEmbedPresentationLink = { embedUrl, label ->
+                    viewModel.updateBoardDraft(state.boardDraft.withEmbedPresentation(embedUrl, label))
+                    viewModel.setMode(AppMode.BOARD)
+                },
                 onMessage = { viewModel.showMessage(it) },
                 onEnqueueExtracted = { viewModel.enqueueCurrentExtractedMedia() },
-                onPlayQueueIndex = { viewModel.playQueueItemAt(it) },
-                onSkipQueueBy = { viewModel.skipQueueBy(it) },
-                onRemoveQueueItem = { viewModel.removeQueueItem(it) },
-                onClearQueue = { viewModel.clearCastQueue() },
-                onSelectPlaybackSpeed = { viewModel.setCastPlaybackSpeed(it) },
-                onToggleLoop = { viewModel.toggleCastLoop() },
+                onPlayNextLink = { viewModel.playNextLink(it) },
+                extraRecentSection = {
+                    com.example.ui.components.RecentAndFavoritesSection(
+                        items = state.playbackHistory,
+                        onCastItem = { viewModel.requestCastHistoryItem(it) },
+                        onPlayNext = { viewModel.playNextLink(it.urlOrMediaId, it.title, it.kind) },
+                        onToggleFavorite = { viewModel.toggleHistoryFavorite(it) },
+                        onClearHistory = { keepFavs -> viewModel.clearPlaybackHistory(keepFavs) },
+                    )
+                },
                 cloudSlidesState = cloudSlidesState,
                 onLoadSharedLink = { url, title ->
                     cloudSlidesViewModel.startSharedLinkPresentation(
@@ -670,10 +867,101 @@ private fun ActiveModeContent(
                     cloudSlidesViewModel.endPresentation { viewModel.stopCast() }
                 },
             )
+            AppMode.MIRROR -> ScreenStreamScreen(
+                state = state,
+                onStartMirrorClick = onStartMirror,
+                onStopMirrorClick = { viewModel.stopMirrorService() },
+                onSelectQualityPreset = { viewModel.applyMirrorQualityPreset(it) },
+                onCopyUrl = { viewModel.showMessage(it) },
+                onOpenQr = { viewModel.setShowQrModal(true) },
+                onToggleSystemAudio = { viewModel.toggleSystemAudio() },
+                onToggleMicAudio = onToggleMic,
+                onSystemGainChange = { viewModel.setSystemGain(it) },
+                onMicGainChange = { viewModel.setMicGain(it) },
+                onToggleSystemMute = { viewModel.toggleSystemMute() },
+                onToggleMicMute = { viewModel.toggleMicMute() },
+                onDisconnectCloudCast = { viewModel.disconnectCloudCast() },
+                onReconnectCloudHost = { viewModel.reconnectCloudHost() },
+                onAllowPendingDevice = { viewModel.allowPendingDevice(it) },
+                onDenyPendingDevice = { viewModel.denyPendingDevice(it) },
+                onForgetAllowedDevices = { viewModel.forgetAllowedDevices() },
+                onCopyCloudDiagnostics = {
+                    val report = viewModel.buildCloudDiagnosticsReport()
+                    com.example.ui.components.copyToClipboard(ctx, report)
+                    viewModel.showMessage("Copied diagnostics (secrets & full IPs removed).")
+                },
+                extraMirrorControls = if (state.isMirroring) {
+                    {
+                        PrivacyPauseToggleButton(
+                            paused = state.privacyPaused,
+                            onToggle = { viewModel.togglePrivacyPause() },
+                        )
+                    }
+                } else null,
+            )
+            AppMode.BOARD -> com.example.ui.screens.BoardScreen(
+                state = state,
+                resolveLocalBoardBgUrl = { viewModel.resolveLocalBoardImageUrl(it) },
+                onUpdateBoardDraft = { viewModel.updateBoardDraft(it) },
+                onCastBoard = { viewModel.pushBoardLive(it) },
+                onToggleBoardInstantSync = { viewModel.toggleBoardInstantSync() },
+                onPickBoardBackgroundImage = { viewModel.setBoardBackgroundImage(it) },
+                onSaveBoardPreset = { name, cfg -> viewModel.saveBoardPreset(name, cfg) },
+                onDuplicateBoardPreset = { viewModel.duplicateBoardPreset(it) },
+                onDeleteBoardPreset = { viewModel.deleteBoardPreset(it) },
+                onAdjustBoardTimer = { viewModel.adjustActiveBoardTimer(it) },
+                onStopCast = { viewModel.stopCast() },
+                extraContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        com.example.ui.components.RunOfShowCard(
+                            items = state.runOfShow,
+                            activeIndex = state.activeShowIndex,
+                            onAddCurrentBoard = { viewModel.addCurrentBoardToShow() },
+                            onAddCurrentVideo = { viewModel.addCurrentVideoToShow() },
+                            canAddCurrentVideo = state.castPlayback.isActive &&
+                                (state.castPlayback.activeMediaKind == com.example.model.CastMediaKind.VIDEO ||
+                                    state.castPlayback.activeMediaKind == com.example.model.CastMediaKind.YOUTUBE),
+                            onStepNext = { viewModel.stepShowBy(1) },
+                            onStepBack = { viewModel.stepShowBy(-1) },
+                            onJumpToIndex = { viewModel.jumpShowTo(it) },
+                            onMoveItem = { from, to -> viewModel.moveShowItem(from, to) },
+                            onRemoveItem = { viewModel.removeShowItem(it) },
+                        )
+                        com.example.ui.components.ScheduledBoardsCard(
+                            schedules = state.scheduledBoards,
+                            onAddScheduleForCurrentBoard = { h, m -> viewModel.scheduleCurrentBoard(h, m) },
+                            onToggleSchedule = { viewModel.toggleScheduledBoard(it) },
+                            onRemoveSchedule = { viewModel.removeScheduledBoard(it) },
+                        )
+                        val qaBase = state.telemetry.baseUrl.ifBlank { "http://${state.telemetry.localIp}:${state.telemetry.serverPort}" }
+                        val qaUrl = "$qaBase/qa?g=${state.qaGuestToken}"
+                        com.example.ui.components.AudienceQaCard(
+                            qaUrl = qaUrl,
+                            submissionsOpen = state.qaSubmissionsOpen,
+                            questions = state.qaQuestions,
+                            activeQuestion = state.activeQaQuestion,
+                            onToggleOpen = { viewModel.toggleQaSubmissionsOpen(it) },
+                            onRotateGuestLink = { viewModel.rotateQaGuestLink() },
+                            onApprove = { viewModel.approveQaQuestion(it) },
+                            onDismiss = { viewModel.dismissQaQuestion(it) },
+                            onShowOnTv = { viewModel.showQaOnTv(it) },
+                            onClearFromTv = { viewModel.clearQaFromTv() },
+                        )
+                    }
+                },
+            )
             AppMode.SETTINGS -> SettingsScreen(
                 state = state,
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
+                onOpenTvPicker = onOpenTvPicker,
+                onOpenFirstRunGuide = onOpenFirstRunGuide,
+                onForgetAllowedDevices = { viewModel.forgetAllowedDevices() },
+                onCopyCloudDiagnostics = {
+                    val report = viewModel.buildCloudDiagnosticsReport()
+                    com.example.ui.components.copyToClipboard(ctx, report)
+                    viewModel.showMessage("Copied diagnostics (secrets & full IPs removed).")
+                },
                 onSavePin = { enabled, pin -> viewModel.saveAccessPin(enabled, pin) },
                 onClearPin = { viewModel.clearAccessPin() },
                 onSelectAudioQuality = { viewModel.setAudioQuality(it) },
@@ -799,5 +1087,36 @@ private fun CloudIncomingVideoModal(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PrivacyPauseToggleButton(
+    paused: Boolean,
+    onToggle: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    FilledTonalButton(
+        onClick = onToggle,
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = if (paused) cs.errorContainer else cs.secondaryContainer,
+            contentColor = if (paused) cs.onErrorContainer else cs.onSecondaryContainer,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("privacy_pause_toggle_button"),
+    ) {
+        Icon(
+            painter = painterResource(if (paused) R.drawable.ic_screen_share else R.drawable.ic_pause),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = if (paused) "Resume Live Screen & Audio" else "Privacy Pause (Blank TV & Mute)",
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 8.dp),
+        )
     }
 }
