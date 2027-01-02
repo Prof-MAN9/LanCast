@@ -843,6 +843,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     let castHlsRes = '';
     let castHlsBitrateKbps = 0;
     let rtcConnectTimer = null;
+    let rtcFrameWatchTimer = null;
     let rtcPc = null;
     let lastLiveFrameAt = 0;
     let ws = null;
@@ -1422,6 +1423,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
     // --- Real WebRTC Receiver ---
     function stopWebRtc() {
       if (rtcConnectTimer) { clearTimeout(rtcConnectTimer); rtcConnectTimer = null; }
+      if (rtcFrameWatchTimer) { clearTimeout(rtcFrameWatchTimer); rtcFrameWatchTimer = null; }
       if (rtcPc) {
         try { rtcPc.close(); } catch (e) {}
         rtcPc = null;
@@ -1446,6 +1448,41 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
       const iceServers = stunFallback ? [{ urls: 'stun:stun.l.google.com:19302' }] : [];
       const pc = new RTCPeerConnection({ iceServers: iceServers });
       rtcPc = pc;
+      let rtcFramesSeen = false;
+
+      const markRtcFrameArrived = () => {
+        if (rtcPc !== pc) return;
+        if (rtcVideo.videoWidth > 0) {
+          rtcFramesSeen = true;
+          lastLiveFrameAt = Date.now();
+          if (rtcFrameWatchTimer) { clearTimeout(rtcFrameWatchTimer); rtcFrameWatchTimer = null; }
+          showBanner('');
+        }
+      };
+      rtcVideo.onloadeddata = markRtcFrameArrived;
+      rtcVideo.onplaying = markRtcFrameArrived;
+      rtcVideo.onloadedmetadata = () => {
+        if (rtcPc !== pc) return;
+        markRtcFrameArrived();
+        rtcVideo.play().catch(() => {});
+      };
+
+      const scheduleFrameWatch = () => {
+        if (rtcFrameWatchTimer) clearTimeout(rtcFrameWatchTimer);
+        rtcFrameWatchTimer = setTimeout(() => {
+          if (rtcPc !== pc || currentMode !== 'LIVE' || activeTransport !== 'WEBRTC') return;
+          if (!rtcFramesSeen && rtcVideo.videoWidth === 0) {
+            rxLog('WARN', 'WEBRTC', 'ICE connected but 0 video frames decoded within 4s');
+            if (transportPreference === 'WEBRTC_AUTO') {
+              showBanner('WebRTC video stalled — switching to MJPEG');
+              switchTransport('MJPEG');
+            } else if (transportPreference === 'WEBRTC_ONLY') {
+              showBanner('WebRTC connected — retrying video stream…');
+              startWebRtc();
+            }
+          }
+        }, 4000);
+      };
 
       pc.ontrack = (ev) => {
         if (rtcPc !== pc) return;
@@ -1464,6 +1501,7 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
         }
         rtcVideo.play().catch(() => {});
         showBanner('');
+        scheduleFrameWatch();
       };
 
       pc.onicecandidate = (ev) => {
@@ -1487,13 +1525,33 @@ ${BoardReceiverAssets.BOARD_HTML_MARKUP}
           if (rtcConnectTimer) { clearTimeout(rtcConnectTimer); rtcConnectTimer = null; }
           showBanner('');
           lastLiveFrameAt = Date.now();
+          scheduleFrameWatch();
         } else if (st === 'failed' || st === 'closed') {
           if (currentMode === 'LIVE' && transportPreference === 'WEBRTC_AUTO') {
             showBanner('Switching to MJPEG fallback for stability');
             switchTransport('MJPEG');
+          } else if (st === 'failed' && currentMode === 'LIVE' && transportPreference === 'WEBRTC_ONLY') {
+            showBanner('WebRTC connection lost — reconnecting…');
+            setTimeout(() => {
+              if (rtcPc === pc && currentMode === 'LIVE' && transportPreference === 'WEBRTC_ONLY') startWebRtc();
+            }, 1500);
           }
         }
         updateHudMeta();
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (rtcPc !== pc) return;
+        if (pc.connectionState === 'failed' && currentMode === 'LIVE') {
+          if (transportPreference === 'WEBRTC_AUTO') {
+            showBanner('Switching to MJPEG fallback for stability');
+            switchTransport('MJPEG');
+          } else if (transportPreference === 'WEBRTC_ONLY') {
+            setTimeout(() => {
+              if (rtcPc === pc && currentMode === 'LIVE' && transportPreference === 'WEBRTC_ONLY') startWebRtc();
+            }, 1500);
+          }
+        }
       };
 
       try {

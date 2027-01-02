@@ -45,6 +45,14 @@ class PeerJsTurnTest {
 
         assertTrue(TurnCredentialProvider.parseIceServersJson("").isEmpty())
         assertTrue(TurnCredentialProvider.parseIceServersJson("not json").isEmpty())
+
+        val wrappedJson = """
+            {"iceServers":[{"urls":"stun:stun.example.org:3478"},{"urls":"turn:relay.example.org:3478","username":"u","credential":"c"}]}
+        """.trimIndent()
+        val wrapped = TurnCredentialProvider.parseIceServersJson(wrappedJson)
+        assertEquals(2, wrapped.size)
+        assertEquals("u", wrapped[1].username)
+        assertEquals("c", wrapped[1].password)
     }
 
     @Test
@@ -136,6 +144,21 @@ class PeerJsTurnTest {
 
         client.handleRawMessage("""{"type":"PEER-UNAVAILABLE","payload":{"msg":"Could not connect to peer"}}""")
         assertEquals("PEER-UNAVAILABLE", errorType)
+
+        val goneEvents = mutableListOf<Pair<String, String>>()
+        val leaveClient = PeerJsSignalingClient(object : PeerJsSignalingClient.Listener {
+            override fun onOpen(peerId: String) {}
+            override fun onOffer(srcPeerId: String, connectionId: String, mediaType: String, sdp: String, metadata: JSONObject?) {}
+            override fun onAnswer(srcPeerId: String, connectionId: String, sdp: String) {}
+            override fun onCandidate(srcPeerId: String, connectionId: String, candidate: String, sdpMid: String, sdpMLineIndex: Int) {}
+            override fun onPeerGone(srcPeerId: String, reason: String) { goneEvents.add(srcPeerId to reason) }
+            override fun onError(type: String, message: String) {}
+            override fun onDisconnected(code: Int, reason: String) {}
+        })
+        leaveClient.handleRawMessage("""{"type":"LEAVE","src":"profman9cast-web123"}""")
+        leaveClient.handleRawMessage("""{"type":"EXPIRE","src":"profman9cast-web456"}""")
+        assertEquals(listOf("profman9cast-web123" to "LEAVE", "profman9cast-web456" to "EXPIRE"), goneEvents)
+        leaveClient.release()
         client.release()
     }
 
@@ -172,6 +195,19 @@ class PeerJsTurnTest {
         val watchHtml = com.example.server.WatchWebAssets.buildWatchReceiverHtml(false)
         assertFalse(watchHtml.contains("applyReceiverZoom"))
         assertFalse(watchHtml.contains("zoomGroup"))
+
+        // Verify local WebRTC frame-arrival watchdog and connection-state handling in both receivers
+        assertTrue(watchHtml.contains("rtcFrameWatchTimer"))
+        assertTrue(watchHtml.contains("onconnectionstatechange"))
+        assertTrue(html.contains("rtcFrameWatchTimer"))
+        assertTrue(html.contains("onconnectionstatechange"))
+        assertTrue(html.contains("screenFeed.onerror"))
+
+        // Verify Cloud P2P / PeerJS resilience & auto-recovery in netlify_receiver.html
+        assertTrue(html.contains("scheduleCloudRedial"))
+        assertTrue(html.contains("peer.on('disconnected'"))
+        assertTrue(html.contains("pc.restartIce"))
+        assertTrue(html.contains("ICE_STALE_TTL_MS"))
     }
 
     @Test

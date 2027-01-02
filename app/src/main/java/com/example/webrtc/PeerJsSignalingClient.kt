@@ -76,6 +76,14 @@ class PeerJsSignalingClient(
         fun buildWebSocketUrl(peerId: String, token: String): String =
             "wss://$BROKER_HOST/peerjs?key=peerjs&id=$peerId&token=$token"
 
+        private val sharedWsClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
+                .build()
+        }
+
         private fun randomAlnum(len: Int): String {
             val chars = CharArray(len)
             for (i in 0 until len) {
@@ -86,13 +94,6 @@ class PeerJsSignalingClient(
     }
 
     private val tag = "PeerJsSignaling"
-    private val wsClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
-            .build()
-    }
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "PeerJsHeartbeat").apply { isDaemon = true }
@@ -124,7 +125,7 @@ class PeerJsSignalingClient(
         val url = buildWebSocketUrl(peerId, token)
         val req = Request.Builder().url(url).build()
 
-        webSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
+        webSocket = sharedWsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (webSocket !== ws || closing.get()) return
                 startHeartbeat(ws)
@@ -136,6 +137,7 @@ class PeerJsSignalingClient(
             }
 
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                if (webSocket !== ws) return
                 ws.close(code, reason)
             }
 
@@ -274,15 +276,19 @@ class PeerJsSignalingClient(
 
     private fun startHeartbeat(ws: WebSocket) {
         stopHeartbeat()
+        if (scheduler.isShutdown) return
         val hb = """{"type":"HEARTBEAT"}"""
-        heartbeatFuture = scheduler.scheduleAtFixedRate({
-            try {
-                if (webSocket === ws && !closing.get()) {
-                    ws.send(hb)
+        try {
+            heartbeatFuture = scheduler.scheduleAtFixedRate({
+                try {
+                    if (webSocket === ws && !closing.get()) {
+                        ws.send(hb)
+                    }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
-            }
-        }, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_INTERVAL_SEC, TimeUnit.SECONDS)
+            }, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_INTERVAL_SEC, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        }
     }
 
     private fun stopHeartbeat() {

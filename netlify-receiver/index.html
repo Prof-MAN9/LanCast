@@ -1869,6 +1869,7 @@
       let castSyncTimer = null;
       let castFrameWatchTimer = null;
       let rtcConnectTimer = null;
+      let rtcFrameWatchTimer = null;
       let rtcPc = null;
       let ws = null;
       let wsConnectedOnce = false;
@@ -2573,6 +2574,7 @@
       // --- Video Transports (MJPEG Default, Optional WebRTC) ---
       function stopWebRtc() {
         if (rtcConnectTimer) { clearTimeout(rtcConnectTimer); rtcConnectTimer = null; }
+        if (rtcFrameWatchTimer) { clearTimeout(rtcFrameWatchTimer); rtcFrameWatchTimer = null; }
         if (rtcPc) { try { rtcPc.close(); } catch (e) {} rtcPc = null; }
         rtcVideo.srcObject = null;
         rtcVideo.style.display = 'none';
@@ -2594,6 +2596,42 @@
         const iceServers = stunFallback ? [{ urls: 'stun:stun.l.google.com:19302' }] : [];
         const pc = new RTCPeerConnection({ iceServers });
         rtcPc = pc;
+        rtcVideo.muted = true;
+        let rtcFramesSeen = false;
+
+        const markRtcFrameArrived = () => {
+          if (rtcPc !== pc) return;
+          if (rtcVideo.videoWidth > 0) {
+            rtcFramesSeen = true;
+            if (rtcFrameWatchTimer) { clearTimeout(rtcFrameWatchTimer); rtcFrameWatchTimer = null; }
+            showBanner('');
+          }
+        };
+        rtcVideo.onloadeddata = markRtcFrameArrived;
+        rtcVideo.onplaying = markRtcFrameArrived;
+        rtcVideo.onloadedmetadata = () => {
+          if (rtcPc !== pc) return;
+          markRtcFrameArrived();
+          rtcVideo.play().catch(() => {});
+        };
+
+        const scheduleFrameWatch = () => {
+          if (rtcFrameWatchTimer) clearTimeout(rtcFrameWatchTimer);
+          rtcFrameWatchTimer = setTimeout(() => {
+            if (rtcPc !== pc || currentMode !== 'LIVE' || activeTransport !== 'WEBRTC') return;
+            if (!rtcFramesSeen && rtcVideo.videoWidth === 0) {
+              rxLog('WARN', 'WEBRTC', 'ICE connected but 0 video frames decoded within 4s');
+              if (transportPreference === 'WEBRTC_AUTO') {
+                showBanner('WebRTC video stalled — switching to MJPEG');
+                switchTransport('MJPEG');
+              } else if (transportPreference === 'WEBRTC_ONLY') {
+                showBanner('WebRTC connected — retrying video stream…');
+                startWebRtc();
+              }
+            }
+          }, 4000);
+        };
+
         pc.ontrack = (ev) => {
           if (rtcPc !== pc) return;
           rtcVideo.srcObject = ev.streams && ev.streams[0] ? ev.streams[0] : new MediaStream([ev.track]);
@@ -2601,6 +2639,7 @@
           else { stopOffloadLoop(); rtcVideo.style.display = 'block'; }
           rtcVideo.play().catch(() => {});
           showBanner('');
+          scheduleFrameWatch();
         };
         pc.onicecandidate = (ev) => {
           if (rtcPc === pc && ev.candidate) {
@@ -2616,11 +2655,32 @@
           if (st === 'connected' || st === 'completed') {
             if (rtcConnectTimer) { clearTimeout(rtcConnectTimer); rtcConnectTimer = null; }
             showBanner('');
-          } else if ((st === 'failed' || st === 'closed') && currentMode === 'LIVE' && transportPreference === 'WEBRTC_AUTO') {
-            showBanner('Switching to MJPEG fallback for stability');
-            switchTransport('MJPEG');
+            scheduleFrameWatch();
+          } else if ((st === 'failed' || st === 'closed') && currentMode === 'LIVE') {
+            if (transportPreference === 'WEBRTC_AUTO') {
+              showBanner('Switching to MJPEG fallback for stability');
+              switchTransport('MJPEG');
+            } else if (st === 'failed' && transportPreference === 'WEBRTC_ONLY') {
+              showBanner('WebRTC connection lost — reconnecting…');
+              setTimeout(() => {
+                if (rtcPc === pc && currentMode === 'LIVE' && transportPreference === 'WEBRTC_ONLY') startWebRtc();
+              }, 1500);
+            }
           }
           updateHudMeta();
+        };
+        pc.onconnectionstatechange = () => {
+          if (rtcPc !== pc) return;
+          if (pc.connectionState === 'failed' && currentMode === 'LIVE') {
+            if (transportPreference === 'WEBRTC_AUTO') {
+              showBanner('Switching to MJPEG fallback for stability');
+              switchTransport('MJPEG');
+            } else if (transportPreference === 'WEBRTC_ONLY') {
+              setTimeout(() => {
+                if (rtcPc === pc && currentMode === 'LIVE' && transportPreference === 'WEBRTC_ONLY') startWebRtc();
+              }, 1500);
+            }
+          }
         };
         try {
           pc.addTransceiver('video', { direction: 'recvonly' });
@@ -2651,6 +2711,13 @@
         else { stopOffloadLoop(); screenFeed.style.display = 'block'; }
         updateHudMeta();
       }
+      screenFeed.onerror = () => {
+        if (currentMode === 'LIVE' && sessionMode === 'LAN' && activeBase) {
+          setTimeout(() => {
+            if (currentMode === 'LIVE' && sessionMode === 'LAN') switchTransport('MJPEG');
+          }, 1200);
+        }
+      };
 
       // --- Cast Video Lifecycle, HTTPS Mixed-Content Direct Preference & Bundled/CDN hls.js ---
       function destroyHls() {
@@ -4784,11 +4851,15 @@
       }
 
       const ICE_CACHE_TTL_MS = 10 * 60 * 1000;
+      const ICE_STALE_TTL_MS = 30 * 60 * 1000;
       let connectAttemptId = 0;
       let lanFallbackTimer = null;
       let cloudOpenWatchTimer = null;
       let cloudStreamWatchTimer = null;
       let cloudDisconnectGraceTimer = null;
+      let cloudReconnectTimer = null;
+      let cloudReconnectAttempts = 0;
+      let lastCloudDigits = '';
       let cloudStatsTimer = null;
       let cloudLastBytes = 0;
       let cloudLastBytesAt = 0;
@@ -4810,10 +4881,12 @@
         if (cloudOpenWatchTimer) { clearTimeout(cloudOpenWatchTimer); cloudOpenWatchTimer = null; }
         if (cloudStreamWatchTimer) { clearTimeout(cloudStreamWatchTimer); cloudStreamWatchTimer = null; }
         if (cloudDisconnectGraceTimer) { clearTimeout(cloudDisconnectGraceTimer); cloudDisconnectGraceTimer = null; }
+        if (cloudReconnectTimer) { clearTimeout(cloudReconnectTimer); cloudReconnectTimer = null; }
       }
 
       function bumpConnectAttempt() {
         connectAttemptId += 1;
+        cloudReconnectAttempts = 0;
         clearConnectWatchdogs();
         return connectAttemptId;
       }
@@ -4884,32 +4957,41 @@
           return iceInFlightPromise;
         }
         iceInFlightPromise = (async () => {
-          const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 3000) : null;
-          try {
-            const res = await fetch(_buildIceEndpoint(), {
-              method: 'GET',
-              cache: 'no-store',
-              signal: ctrl ? ctrl.signal : undefined,
-            });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            const arr = await res.json();
-            const valid = Array.isArray(arr) ? arr.filter(isValidIceServer) : [];
-            if (!valid.length) throw new Error('Empty ICE list');
-            const hasStun = valid.some((s) => {
-              const u = Array.isArray(s.urls) ? s.urls.join(',') : String(s.urls);
-              return u.toLowerCase().includes('stun:');
-            });
-            const finalServers = hasStun ? valid : [FALLBACK_STUN, ...valid];
-            iceCache = finalServers;
-            iceCacheAt = Date.now();
-            return finalServers;
-          } catch (e) {
-            return [FALLBACK_STUN];
-          } finally {
-            if (timer) clearTimeout(timer);
-            iceInFlightPromise = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 4500) : null;
+            try {
+              const res = await fetch(_buildIceEndpoint(), {
+                method: 'GET',
+                cache: 'no-store',
+                signal: ctrl ? ctrl.signal : undefined,
+              });
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              const arr = await res.json();
+              const valid = Array.isArray(arr) ? arr.filter(isValidIceServer) : [];
+              if (!valid.length) throw new Error('Empty ICE list');
+              const hasStun = valid.some((s) => {
+                const u = Array.isArray(s.urls) ? s.urls.join(',') : String(s.urls);
+                return u.toLowerCase().includes('stun:');
+              });
+              const finalServers = hasStun ? valid : [FALLBACK_STUN, ...valid];
+              iceCache = finalServers;
+              iceCacheAt = Date.now();
+              if (timer) clearTimeout(timer);
+              iceInFlightPromise = null;
+              return finalServers;
+            } catch (e) {
+              if (timer) clearTimeout(timer);
+              if (attempt === 0) {
+                await new Promise((r) => setTimeout(r, 250));
+              }
+            }
           }
+          iceInFlightPromise = null;
+          if (iceCache && (Date.now() - iceCacheAt) < ICE_STALE_TTL_MS) {
+            return iceCache;
+          }
+          return [FALLBACK_STUN, { urls: 'stun:stun1.l.google.com:19302' }];
         })();
         return iceInFlightPromise;
       }
@@ -4963,6 +5045,28 @@
           rtcVideo.style.display = 'none';
           unmuteOverlay.style.display = 'none';
         }
+      }
+
+      function scheduleCloudRedial(reasonMsg) {
+        if (intentionalDisconnect || !lastCloudDigits || cloudReconnectTimer) return false;
+        if (cloudReconnectAttempts >= 4) return false;
+        cloudReconnectAttempts += 1;
+        const delayMs = Math.min(8000, 1500 * Math.pow(2, cloudReconnectAttempts - 1));
+        const bannerText = reasonMsg || ('Reconnecting P2P (#' + cloudReconnectAttempts + ')…');
+        showBanner(bannerText);
+        showMsg(connectMsg, bannerText, 'info');
+        if (sessionMode === 'P2P') {
+          statusLabel.textContent = 'RECONNECTING';
+          statusBadge.className = 'hud-pill reconnecting';
+        }
+        const savedAttempt = connectAttemptId;
+        const digits = lastCloudDigits;
+        cloudReconnectTimer = setTimeout(() => {
+          cloudReconnectTimer = null;
+          if (intentionalDisconnect || savedAttempt !== connectAttemptId) return;
+          connectViaCloudPeer(digits, savedAttempt);
+        }, delayMs);
+        return true;
       }
 
       async function attachCloudMediaStream(stream) {
@@ -5052,30 +5156,50 @@
 
         resetCloudTelemetry();
         cloudStatsTimer = setInterval(pollStats, 3000);
+        let iceRestartTimer = null;
+        let iceRestartTried = false;
 
         pc.addEventListener('iceconnectionstatechange', () => {
           if (cloudActiveCall !== call) return;
           const st = pc.iceConnectionState;
           if (st === 'connected' || st === 'completed') {
+            cloudReconnectAttempts = 0;
+            iceRestartTried = false;
+            if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
             if (cloudDisconnectGraceTimer) { clearTimeout(cloudDisconnectGraceTimer); cloudDisconnectGraceTimer = null; }
             showBanner('');
             pollStats();
           } else if (st === 'checking') {
             showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
           } else if (st === 'disconnected') {
+            if (currentMode === 'LIVE') showBanner('Signal interrupted — restoring connection…');
+            if (!iceRestartTimer && !iceRestartTried && typeof pc.restartIce === 'function') {
+              iceRestartTimer = setTimeout(() => {
+                iceRestartTimer = null;
+                if (cloudActiveCall === call && pc.iceConnectionState === 'disconnected' && !iceRestartTried) {
+                  iceRestartTried = true;
+                  try { pc.restartIce(); } catch (_) {}
+                }
+              }, 2500);
+            }
             if (!cloudDisconnectGraceTimer) {
-              if (currentMode === 'LIVE') showBanner('Signal interrupted — restoring connection…');
               cloudDisconnectGraceTimer = setTimeout(() => {
                 cloudDisconnectGraceTimer = null;
                 if (cloudActiveCall === call && pc.iceConnectionState === 'disconnected') {
-                  showBanner('PeerJS connection ended');
-                  setTimeout(() => showBanner(''), 2200);
-                  disconnectSession();
+                  if (!scheduleCloudRedial('Restoring P2P connection…')) {
+                    showBanner('PeerJS connection ended');
+                    setTimeout(() => showBanner(''), 2200);
+                    disconnectSession();
+                  }
                 }
-              }, 3500);
+              }, 12000);
             }
           } else if (st === 'failed' || st === 'closed') {
+            if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
             if (cloudDisconnectGraceTimer) { clearTimeout(cloudDisconnectGraceTimer); cloudDisconnectGraceTimer = null; }
+            if (sessionMode === 'P2P' && !intentionalDisconnect && scheduleCloudRedial('Signal lost — reconnecting P2P…')) {
+              return;
+            }
             showBanner('PeerJS connection ended');
             setTimeout(() => showBanner(''), 2200);
             disconnectSession();
@@ -5092,6 +5216,7 @@
 
         call.on('stream', (remoteStream) => {
           if (cloudActiveCall !== call) return;
+          cloudReconnectAttempts = 0;
           if (cloudStreamWatchTimer) { clearTimeout(cloudStreamWatchTimer); cloudStreamWatchTimer = null; }
           showMsg(connectMsg, 'Connected!', 'info');
           attachCloudMediaStream(remoteStream);
@@ -5099,6 +5224,9 @@
         call.on('close', () => {
           if (cloudActiveCall === call) {
             closeCloudCall();
+            if (sessionMode === 'P2P' && !intentionalDisconnect && scheduleCloudRedial('Stream interrupted — reconnecting…')) {
+              return;
+            }
             if (sessionMode === 'P2P') disconnectSession();
           }
         });
@@ -5111,10 +5239,11 @@
       async function connectViaCloudPeer(rawDigits, attemptId) {
         if (typeof attemptId !== 'number') attemptId = bumpConnectAttempt();
         intentionalDisconnect = false;
+        lastCloudDigits = rawDigits;
         setConnectBtnState(true);
         const formattedCode = formatSixDigits(rawDigits);
         const targetId = PEER_PREFIX + rawDigits;
-        showBanner('');
+        if (cloudReconnectAttempts === 0) showBanner('');
         showMsg(connectMsg, 'Connecting via P2P/Relay...', 'info');
 
         try {
@@ -5138,8 +5267,10 @@
           cloudOpenWatchTimer = setTimeout(() => {
             if (attemptId !== connectAttemptId || cloudPeer !== peer) return;
             destroyCloudPeer();
-            setConnectBtnState(false);
-            showMsg(connectMsg, 'Signaling server timed out. Check your connection and try again.', 'err');
+            if (!scheduleCloudRedial('Signaling slow — retrying…')) {
+              setConnectBtnState(false);
+              showMsg(connectMsg, 'Signaling server timed out. Check your connection and try again.', 'err');
+            }
           }, 12000);
 
           peer.on('open', () => {
@@ -5164,14 +5295,24 @@
 
             cloudStreamWatchTimer = setTimeout(() => {
               if (attemptId !== connectAttemptId || cloudActiveCall !== call || currentMode === 'LIVE') return;
+              const iceSt = call.peerConnection ? call.peerConnection.iceConnectionState : '';
+              if (iceSt === 'connected' || iceSt === 'completed') {
+                setConnectBtnState(false);
+                showBanner('Connected · Start Mirroring on LanCast to view stream');
+                showMsg(connectMsg, 'Connected! Start Mirroring on your phone to begin.', 'info');
+                return;
+              }
               closeCloudCall();
               destroyCloudPeer();
-              setConnectBtnState(false);
-              showMsg(connectMsg, 'No stream received from ' + formattedCode + '. Make sure LanCast is actively sharing.', 'err');
+              if (!scheduleCloudRedial('No stream yet — retrying ' + formattedCode + '…')) {
+                setConnectBtnState(false);
+                showMsg(connectMsg, 'No stream received from ' + formattedCode + '. Make sure LanCast is actively sharing.', 'err');
+              }
             }, 18000);
 
             call.on('stream', (remoteStream) => {
               if (attemptId !== connectAttemptId || cloudActiveCall !== call) return;
+              cloudReconnectAttempts = 0;
               if (cloudStreamWatchTimer) { clearTimeout(cloudStreamWatchTimer); cloudStreamWatchTimer = null; }
               saveRecent(formattedCode);
               showMsg(connectMsg, 'Connected!', 'info');
@@ -5181,14 +5322,19 @@
             call.on('close', () => {
               if (cloudActiveCall === call) {
                 closeCloudCall();
+                if (sessionMode === 'P2P' && !intentionalDisconnect && scheduleCloudRedial('Stream interrupted — reconnecting…')) {
+                  return;
+                }
                 if (sessionMode === 'P2P') disconnectSession();
               }
             });
             call.on('error', (err) => {
               if (attemptId !== connectAttemptId || cloudActiveCall !== call) return;
               clearConnectWatchdogs();
-              showMsg(connectMsg, 'PeerJS call error: ' + (err && err.message ? err.message : err), 'err');
-              setConnectBtnState(false);
+              if (!scheduleCloudRedial('Call error — reconnecting…')) {
+                showMsg(connectMsg, 'PeerJS call error: ' + (err && err.message ? err.message : err), 'err');
+                setConnectBtnState(false);
+              }
             });
           });
 
@@ -5198,10 +5344,28 @@
             try { call.answer(); } catch (e) {}
           });
 
+          peer.on('disconnected', () => {
+            if (attemptId !== connectAttemptId || cloudPeer !== peer || intentionalDisconnect || peer.destroyed) return;
+            if (currentMode === 'LIVE') showBanner('Signaling interrupted — reconnecting…');
+            setTimeout(() => {
+              try {
+                if (cloudPeer === peer && !peer.destroyed && !peer.open && !intentionalDisconnect) {
+                  peer.reconnect();
+                }
+              } catch (_) {}
+            }, 1000);
+          });
+
           peer.on('error', (err) => {
             if (attemptId !== connectAttemptId || cloudPeer !== peer) return;
             clearConnectWatchdogs();
             const kind = (err && err.type) || '';
+            if ((kind === 'peer-unavailable' || kind === 'network' || kind === 'socket-error' || kind === 'server-error') && !intentionalDisconnect) {
+              const reason = kind === 'peer-unavailable'
+                ? ('Device ' + formattedCode + ' busy/offline — retrying…')
+                : 'Signaling interrupted — retrying…';
+              if (scheduleCloudRedial(reason)) return;
+            }
             if (kind === 'peer-unavailable') {
               showMsg(connectMsg, 'Device ' + formattedCode + ' not found. Check that LanCast is open.', 'err');
             } else if (kind === 'network' || kind === 'socket-error') {
@@ -5214,8 +5378,10 @@
         } catch (e) {
           if (attemptId !== connectAttemptId) return;
           clearConnectWatchdogs();
-          showMsg(connectMsg, 'Connection failed: ' + (e && e.message ? e.message : e), 'err');
-          setConnectBtnState(false);
+          if (!scheduleCloudRedial('Connection error — retrying…')) {
+            showMsg(connectMsg, 'Connection failed: ' + (e && e.message ? e.message : e), 'err');
+            setConnectBtnState(false);
+          }
         }
       }
 

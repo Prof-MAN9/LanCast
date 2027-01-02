@@ -1025,7 +1025,7 @@ class WebRtcHostEngine(
                 clientId = clientId,
                 isCloud = false,
                 iceServers = iceServers,
-                attachVideo = true,
+                attachVideo = false,
                 attachAudio = false,
             ) ?: return@runOnPcExecutor
             val remoteDesc = SessionDescription(SessionDescription.Type.OFFER, sdpOffer)
@@ -1035,6 +1035,7 @@ class WebRtcHostEngine(
                         if (entry.closed.get() || entry.disposed.get() || released.get()) return@runOnPcExecutor
                         entry.remoteDescSet = true
                         flushPendingIceOnExecutor(entry)
+                        bindLocalTracksToOfferTransceiversOnExecutor(entry)
                         val constraints = MediaConstraints().apply {
                             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
                             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"))

@@ -12,8 +12,8 @@ android {
     applicationId = "com.aistudio.lancast.xktqvb"
     minSdk = 24
     targetSdk = 37
-    versionCode = 13
-    versionName = "13.0"
+    versionCode = 14
+    versionName = "14.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     if (providers.gradleProperty("enableAbiSplits").orNull != "true") {

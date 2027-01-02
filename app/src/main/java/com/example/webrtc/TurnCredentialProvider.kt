@@ -18,13 +18,14 @@ object TurnCredentialProvider {
 
     const val FALLBACK_STUN_URL = "stun:stun.l.google.com:19302"
     private const val CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val STALE_CACHE_TTL_MS = 30 * 60 * 1000L
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
-            .writeTimeout(3, TimeUnit.SECONDS)
-            .callTimeout(3, TimeUnit.SECONDS)
+            .connectTimeout(4500, TimeUnit.MILLISECONDS)
+            .readTimeout(4500, TimeUnit.MILLISECONDS)
+            .writeTimeout(4500, TimeUnit.MILLISECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -83,59 +84,81 @@ object TurnCredentialProvider {
         cachedAtMs = 0L
     }
 
+    private fun hasTurnServer(servers: List<PeerConnection.IceServer>): Boolean =
+        servers.any { srv -> srv.urls.any { it.startsWith("turn:", true) || it.startsWith("turns:", true) } }
+
+    private fun staleOrFallback(now: Long, reason: String): IceFetchResult {
+        val stale = cachedServers
+        if (stale != null && stale.isNotEmpty() && (now - cachedAtMs) < STALE_CACHE_TTL_MS) {
+            return IceFetchResult(
+                servers = stale,
+                hasTurnRelay = hasTurnServer(stale),
+                fromCache = true,
+                fallbackReason = "Reused TURN cache ($reason)",
+            )
+        }
+        return IceFetchResult(
+            servers = fallbackIceServers(),
+            hasTurnRelay = false,
+            fromCache = false,
+            fallbackReason = reason,
+        )
+    }
+
     /**
-     * Synchronously fetches dynamic Metered TURN/STUN credentials with a 3-second timeout.
+     * Synchronously fetches dynamic Metered TURN/STUN credentials with transient retry and stale-cache fallback.
      * Call from a background/IO thread before instantiating a WebRTC PeerConnection.
      */
     fun fetchIceServersBlocking(forceRefresh: Boolean = false): IceFetchResult {
         val now = System.currentTimeMillis()
         val cached = cachedServers
         if (!forceRefresh && cached != null && cached.isNotEmpty() && (now - cachedAtMs) < CACHE_TTL_MS) {
-            val hasTurn = cached.any { srv -> srv.urls.any { it.startsWith("turn:", true) || it.startsWith("turns:", true) } }
-            return IceFetchResult(servers = cached, hasTurnRelay = hasTurn, fromCache = true)
+            return IceFetchResult(servers = cached, hasTurnRelay = hasTurnServer(cached), fromCache = true)
         }
 
-        return try {
-            val req = Request.Builder()
-                .url(buildRequestUrl())
-                .get()
-                .header("Accept", "application/json")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return IceFetchResult(
-                        servers = fallbackIceServers(),
-                        hasTurnRelay = false,
-                        fromCache = false,
-                        fallbackReason = "HTTP ${resp.code}",
-                    )
-                }
-                val raw = resp.body?.string().orEmpty()
-                val parsed = parseIceServersJson(raw)
-                if (parsed.isEmpty()) {
-                    IceFetchResult(
-                        servers = fallbackIceServers(),
-                        hasTurnRelay = false,
-                        fromCache = false,
-                        fallbackReason = "Empty ICE server list",
-                    )
-                } else {
+        val req = Request.Builder()
+            .url(buildRequestUrl())
+            .get()
+            .header("Accept", "application/json")
+            .build()
+
+        var lastReason = "Unavailable"
+        for (attempt in 0..1) {
+            try {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastReason = "HTTP ${resp.code}"
+                        if (resp.code in 500..599 && attempt == 0) {
+                            Thread.sleep(250)
+                            return@use
+                        }
+                        return staleOrFallback(now, lastReason)
+                    }
+                    val raw = resp.body?.string().orEmpty()
+                    val parsed = parseIceServersJson(raw)
+                    if (parsed.isEmpty()) {
+                        return staleOrFallback(now, "Empty ICE server list")
+                    }
                     cachedServers = parsed
                     cachedAtMs = System.currentTimeMillis()
-                    val hasTurn = parsed.any { srv ->
-                        srv.urls.any { it.startsWith("turn:", true) || it.startsWith("turns:", true) }
+                    return IceFetchResult(
+                        servers = parsed,
+                        hasTurnRelay = hasTurnServer(parsed),
+                        fromCache = false,
+                    )
+                }
+            } catch (t: Throwable) {
+                lastReason = t.message ?: t.javaClass.simpleName
+                if (attempt == 0) {
+                    try {
+                        Thread.sleep(250)
+                    } catch (_: InterruptedException) {
+                        break
                     }
-                    IceFetchResult(servers = parsed, hasTurnRelay = hasTurn, fromCache = false)
                 }
             }
-        } catch (t: Throwable) {
-            IceFetchResult(
-                servers = fallbackIceServers(),
-                hasTurnRelay = false,
-                fromCache = false,
-                fallbackReason = t.message ?: t.javaClass.simpleName,
-            )
         }
+        return staleOrFallback(now, lastReason)
     }
 
     internal fun parseIceServersJson(rawJson: String): List<PeerConnection.IceServer> {

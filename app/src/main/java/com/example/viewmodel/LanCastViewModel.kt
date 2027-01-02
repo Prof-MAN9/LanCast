@@ -121,6 +121,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
 
     private var cloudHostClient: PeerJsSignalingClient? = null
     private var cloudCallerClient: PeerJsSignalingClient? = null
+    private var cloudHostReconnectJob: Job? = null
+    private var cloudHostRetryAttempt: Int = 0
     private val cloudSessions = ConcurrentHashMap<String, CloudPeerSession>()
 
     @Volatile
@@ -267,7 +269,10 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                     val unified = computeUnifiedPairingCode()
                     _uiState.update { s -> s.copy(telemetry = s.telemetry.copy(syncCode = unified)) }
                     val unifiedDigits = unified.filter { it.isDigit() }
-                    if (unifiedDigits.length == 6 && unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) {
+                    val hostOffline = cloudHostClient?.isOpen != true &&
+                        _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
+                        cloudHostReconnectJob?.isActive != true
+                    if (unifiedDigits.length == 6 && ((unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) || hostOffline)) {
                         connectCloudHost(unifiedDigits)
                     }
                     rebuildProxyUrlIfNeeded()
@@ -275,6 +280,14 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 }
             } else {
                 server.setHealthState(ServerHealthState.HEALTHY)
+                if (isAvailable &&
+                    cloudHostClient?.isOpen != true &&
+                    _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
+                    cloudHostReconnectJob?.isActive != true
+                ) {
+                    val unifiedDigits = computeUnifiedPairingCode().filter { it.isDigit() }
+                    if (unifiedDigits.length == 6) connectCloudHost(unifiedDigits)
+                }
             }
         }
     }
@@ -288,11 +301,15 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 val wifiUp = NetworkUtils.isWifiConnected(appContext)
                 if (!wifiUp && !server.isRunning.value) {
                     server.setHealthState(ServerHealthState.NO_WIFI)
-                    continue
-                }
-                if (cfg.autoReconnectEnabled && !server.isRunning.value) {
+                } else if (cfg.autoReconnectEnabled && !server.isRunning.value) {
                     startLocalServer(isRestart = true)
                     server.incrementReconnectEvent()
+                }
+                if (cloudHostClient?.isOpen != true &&
+                    _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
+                    cloudHostReconnectJob?.isActive != true
+                ) {
+                    scheduleCloudHostReconnect()
                 }
             }
         }
@@ -434,7 +451,10 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             it.copy(telemetry = it.telemetry.copy(syncCode = unified))
         }
         val unifiedDigits = unified.filter { it.isDigit() }
-        if (unifiedDigits.length == 6 && unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) {
+        val hostOffline = cloudHostClient?.isOpen != true &&
+            _uiState.value.cloudCast.phase != CloudCastPhase.REGISTERING &&
+            cloudHostReconnectJob?.isActive != true
+        if (unifiedDigits.length == 6 && ((unifiedDigits != _uiState.value.cloudCast.pairingCode && cloudSessions.isEmpty()) || hostOffline)) {
             connectCloudHost(unifiedDigits)
         }
         rebuildProxyUrlIfNeeded()
@@ -1017,9 +1037,11 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun stopMirrorService() {
-        pendingCloudTargetPeerId = null
-        disconnectCloudCast()
+    fun stopMirrorService(disconnectCloud: Boolean = true) {
+        if (disconnectCloud) {
+            pendingCloudTargetPeerId = null
+            disconnectCloudCast()
+        }
         appContext.startService(ScreenCaptureService.buildStopIntent(appContext))
         _uiState.update { it.copy(statusMessage = "Screen broadcast stopped.") }
     }
@@ -1100,6 +1122,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun connectCloudHost(code: String) {
+        cloudHostReconnectJob?.cancel()
         val digits = code.filter { it.isDigit() }.take(6).ifBlank { PeerJsSignalingClient.generateSixDigitCode() }
         val formatted = PeerJsSignalingClient.formatDisplayCode(digits)
         val peerId = "${PeerJsSignalingClient.PEER_PREFIX}$digits"
@@ -1117,8 +1140,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
 
         cloudHostClient?.release()
-        val hostClient = PeerJsSignalingClient(object : PeerJsSignalingClient.Listener {
+        lateinit var hostClient: PeerJsSignalingClient
+        hostClient = PeerJsSignalingClient(object : PeerJsSignalingClient.Listener {
             override fun onOpen(peerId: String) {
+                if (cloudHostClient !== hostClient) return
+                cloudHostRetryAttempt = 0
+                cloudHostReconnectJob?.cancel()
                 _uiState.update { s ->
                     s.copy(
                         cloudCast = s.cloudCast.copy(
@@ -1138,6 +1165,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 sdp: String,
                 metadata: JSONObject?,
             ) {
+                if (cloudHostClient !== hostClient) return
                 val clientId = "cloud_rx_$connectionId"
                 val role = metadata?.optString("role", "")?.lowercase().orEmpty()
                 val isViewerDialIn = role == "viewer"
@@ -1171,7 +1199,9 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                                 ),
                             )
                         }
-                        cloudHostClient?.sendAnswer(srcPeerId, connectionId, answerSdp)
+                        if (cloudHostClient === hostClient) {
+                            hostClient.sendAnswer(srcPeerId, connectionId, answerSdp)
+                        }
                     },
                     onFailure = { err ->
                         cloudSessions.remove(clientId)
@@ -1189,6 +1219,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             }
 
             override fun onAnswer(srcPeerId: String, connectionId: String, sdp: String) {
+                if (cloudHostClient !== hostClient) return
                 val clientId = cloudSessions.values.firstOrNull { it.connectionId == connectionId }?.clientId ?: return
                 server.webRtcEngine.handleCloudAnswer(clientId, sdp)
             }
@@ -1200,12 +1231,14 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                 sdpMid: String,
                 sdpMLineIndex: Int,
             ) {
+                if (cloudHostClient !== hostClient) return
                 val clientId = cloudSessions.values.firstOrNull { it.connectionId == connectionId }?.clientId
                     ?: "cloud_rx_$connectionId"
                 server.webRtcEngine.handleRemoteIce(clientId, candidate, sdpMid, sdpMLineIndex)
             }
 
             override fun onPeerGone(srcPeerId: String, reason: String) {
+                if (cloudHostClient !== hostClient) return
                 val matching = cloudSessions.values.filter { it.remotePeerId == srcPeerId }
                 matching.forEach {
                     cloudSessions.remove(it.clientId)
@@ -1214,10 +1247,12 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             }
 
             override fun onError(errorType: String, message: String) {
+                if (cloudHostClient !== hostClient) return
                 if (errorType == "ID-TAKEN") {
                     peerIdTakenCode = digits
                     val fresh = PeerJsSignalingClient.generateSixDigitCode()
                     unifiedFallbackDigits = fresh
+                    cloudHostRetryAttempt = 0
                     viewModelScope.launch(Dispatchers.IO) { connectCloudHost(fresh) }
                     return
                 }
@@ -1230,19 +1265,22 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
                         ),
                     )
                 }
+                if (errorType == "SOCKET" || errorType == "ERROR") {
+                    scheduleCloudHostReconnect(digits)
+                }
             }
 
             override fun onDisconnected(code: Int, reason: String) {
-                if (cloudHostClient != null) {
-                    _uiState.update { s ->
-                        s.copy(
-                            cloudCast = s.cloudCast.copy(
-                                phase = CloudCastPhase.DISCONNECTED,
-                                statusText = "PeerJS disconnected",
-                            ),
-                        )
-                    }
+                if (cloudHostClient !== hostClient) return
+                _uiState.update { s ->
+                    s.copy(
+                        cloudCast = s.cloudCast.copy(
+                            phase = CloudCastPhase.DISCONNECTED,
+                            statusText = "PeerJS reconnecting...",
+                        ),
+                    )
                 }
+                scheduleCloudHostReconnect(digits)
             }
         })
         cloudHostClient = hostClient
@@ -1251,7 +1289,26 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun scheduleCloudHostReconnect(preferredDigits: String? = null) {
+        if (cloudHostReconnectJob?.isActive == true) return
+        val attempt = cloudHostRetryAttempt
+        cloudHostRetryAttempt = (attempt + 1).coerceAtMost(6)
+        val backoffMs = (1_500L shl attempt.coerceAtMost(4)).coerceAtMost(30_000L)
+        cloudHostReconnectJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(backoffMs)
+            if (!isActive || cloudHostClient?.isOpen == true) return@launch
+            val nextDigits = (preferredDigits ?: computeUnifiedPairingCode())
+                .filter { it.isDigit() }
+                .take(6)
+            if (nextDigits.length == 6) {
+                connectCloudHost(nextDigits)
+            }
+        }
+    }
+
     fun regenerateCloudCode() {
+        cloudHostReconnectJob?.cancel()
+        cloudHostRetryAttempt = 0
         disconnectCloudCast()
         val next = PeerJsSignalingClient.generateSixDigitCode()
         unifiedFallbackDigits = next
@@ -1260,6 +1317,8 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun reconnectCloudHost() {
+        cloudHostReconnectJob?.cancel()
+        cloudHostRetryAttempt = 0
         val digits = computeUnifiedPairingCode().filter { it.isDigit() }
         connectCloudHost(digits)
     }
@@ -1909,7 +1968,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         val directAudioUrl = syncedMedia.audioUrl.orEmpty()
 
         if (target.type == ReceiverType.BROWSER_WATCH) {
-            if (_uiState.value.isMirroring) stopMirrorService()
+            if (_uiState.value.isMirroring) stopMirrorService(disconnectCloud = false)
             DiagnosticLogger.logApp(
                 "INFO",
                 "CAST",
@@ -2132,7 +2191,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         val t = _uiState.value.telemetry
         val baseUrl = "http://${t.localIp}:${t.serverPort}"
         val slideUrl = "$baseUrl/api/slides/$deckKey/$slideFileName?v=$revision"
-        if (_uiState.value.isMirroring) stopMirrorService()
+        if (_uiState.value.isMirroring) stopMirrorService(disconnectCloud = false)
         dlnaCastJob?.cancel()
         dlnaPollJob?.cancel()
         slideshowJob?.cancel()
@@ -2183,7 +2242,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
             elements = emptyList(),
         )
         val cfgJson = cfg.toJsonString()
-        if (_uiState.value.isMirroring) stopMirrorService()
+        if (_uiState.value.isMirroring) stopMirrorService(disconnectCloud = false)
         dlnaCastJob?.cancel()
         dlnaPollJob?.cancel()
         slideshowJob?.cancel()
@@ -2729,7 +2788,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         val itemLocalAudioUrl = toLocalLoopbackAudioUrl(itemAudioUrl.ifBlank { itemDirectAudioUrl })
 
         if (useWatch) {
-            if (_uiState.value.isMirroring) stopMirrorService()
+            if (_uiState.value.isMirroring) stopMirrorService(disconnectCloud = false)
             dlnaCastJob?.cancel()
             DiagnosticLogger.logApp("INFO", "CAST", "Queue play [$index] kind=${item.kind.name} title=${item.title}")
             server.updateCastState(
@@ -2977,6 +3036,7 @@ class LanCastViewModel(application: Application) : AndroidViewModel(application)
         slideshowJob?.cancel()
         sleepTimerJob?.cancel()
         boardSyncJob?.cancel()
+        cloudHostReconnectJob?.cancel()
         cloudHostClient?.release()
         cloudHostClient = null
         cloudCallerClient?.release()
